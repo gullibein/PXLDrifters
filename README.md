@@ -4,6 +4,8 @@ A cute retro pixel-art space game: fly a ship with real momentum, mine asteroids
 stations, fight pausable tactical ship battles, land on procedurally generated planets, dig
 for minerals in side view, and build and staff a colony. "Driftlings" is a working title.
 
+Play it in the browser: https://gullibein.github.io/PXLDrifters/
+
 ## Run it
 
 ```bash
@@ -12,6 +14,9 @@ npm run dev      # play at the printed localhost URL
 npm run build    # one self-contained file: dist/index.html
 npm test         # generation, economy and colony simulation tests
 ```
+
+Every push to `main` runs the tests, builds the game and publishes it to GitHub Pages
+(`.github/workflows/pages.yml`).
 
 ## Controls
 
