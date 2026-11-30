@@ -1,0 +1,215 @@
+// Overlay screens shared by all modes: event dialog, star map, ship/crew screen.
+import { g, view, rect, text, wrap, panel, button, bar, draw, outline, hover, PAL } from '../core/gfx';
+import { pressed, mouse, setTouchBtns } from '../core/input';
+import { sfx, audio } from '../core/audio';
+import { game, Mode, removeMode, enterSystem, toast, save, push, progress } from '../game';
+import { EvNode, jumpEvent } from '../events';
+import { BASE_JUMP, JUMP_PER_ENGINE, STAR_TYPES, SystemDef } from '../gen';
+import { PARTS, PART_IDS, RES, RES_IDS, SKILLS, SKILL_SHORT, SPECIES, MAX_PART, Skill } from '../data';
+import { SHIP_JOBS, cargoCap, cargoUsed, maxFuel, maxHull, Crew } from '../state';
+import { portrait } from '../art';
+import { resetSpace } from './space';
+
+// ---------------------------------------------------------------- event dialog
+export function dialog(start: EvNode): Mode {
+  let node = start;
+  const self: Mode = {
+    overlay: true,
+    update() {},
+    draw() {
+      setTouchBtns([]);
+      const W = view.w, H = view.h, w = Math.min(300, W - 12);
+      const lines = wrap(node.text, w - 16);
+      const h = 22 + lines.length * 9 + node.choices.length * 15 + 4;
+      const x = Math.floor((W - w) / 2), y = Math.max(2, Math.floor((H - h) / 2));
+      rect(0, 0, W, H, 'rgba(12,13,24,0.6)');
+      panel(x, y, w, h, node.title);
+      lines.forEach((l, i) => text(l, x + 8, y + 18 + i * 9, PAL.w));
+      let by = y + 22 + lines.length * 9;
+      node.choices.forEach((c, i) => {
+        const key = pressed('Digit' + (i + 1)) && !c.off;
+        if (button(x + 8, by, w - 16, 13, `${i + 1}. ${c.label}`, { off: c.off }) || key) {
+          sfx('ui');
+          const next = c.go();
+          if (next) node = next;
+          else removeMode(self);
+        }
+        by += 15;
+      });
+    },
+  };
+  return self;
+}
+
+// ---------------------------------------------------------------- star map
+export const jumpRange = () => BASE_JUMP + JUMP_PER_ENGINE * game.st.ship.parts.engine;
+export const jumpCost = (a: SystemDef, b: SystemDef) => Math.max(1, Math.round(Math.hypot(a.x - b.x, a.y - b.y) / 14));
+
+export function galaxyMap(): Mode {
+  let sel = -1;
+  const self: Mode = {
+    update() {
+      if (pressed('KeyM', 'Escape')) removeMode(self);
+    },
+    draw() {
+      setTouchBtns([]);
+      const W = view.w, H = view.h, st = game.st, cur = game.galaxy[st.sys];
+      rect(0, 0, W, H, '#0c0d18');
+      // fit the whole galaxy into the space above the info panel
+      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+      for (const s of game.galaxy) { x0 = Math.min(x0, s.x); x1 = Math.max(x1, s.x); y0 = Math.min(y0, s.y); y1 = Math.max(y1, s.y); }
+      const sc = Math.min((W - 30) / (x1 - x0), (H - 84) / (y1 - y0));
+      const cx = W / 2 - ((x0 + x1) / 2) * sc, cy = 18 + (H - 68) / 2 - ((y0 + y1) / 2) * sc;
+      const P = (s: SystemDef) => [Math.round(cx + s.x * sc), Math.round(cy + s.y * sc)];
+      const range = jumpRange();
+      // jump range ring
+      const [ox, oy] = P(cur);
+      g.fillStyle = PAL.t;
+      for (let i = 0; i < 120; i++) { const a = (i / 120) * 6.2832; g.fillRect(Math.round(ox + Math.cos(a) * range * sc), Math.round(oy + Math.sin(a) * range * sc), 1, 1); }
+      let hot = -1;
+      for (const s of game.galaxy) {
+        const [x, y] = P(s);
+        if (Math.hypot(mouse.x - x, mouse.y - y) < 5) hot = s.id;
+      }
+      if (hot >= 0 && mouse.clicked) { sel = hot; mouse.clicked = false; sfx('ui'); }
+      for (const s of game.galaxy) {
+        const [x, y] = P(s);
+        const seen = st.visited.includes(s.id), near = Math.hypot(s.x - cur.x, s.y - cur.y) <= range;
+        g.globalAlpha = seen || near ? 1 : 0.45;
+        rect(x - 1, y - 1, 3, 3, STAR_TYPES[s.star].color);
+        if (seen) rect(x, y - 3, 1, 1, PAL.w);
+        g.globalAlpha = 1;
+        if (s.id === st.sys) outline(x - 4, y - 4, 9, 9, PAL.l);
+        if (s.id === sel) outline(x - 3, y - 3, 7, 7, PAL.y);
+        if (s.id === hot) text(s.name, x, y - 12, PAL.w, 1, true);
+      }
+      text('STAR MAP', 4, 3, PAL.y);
+      text(`FUEL ${Math.floor(st.ship.fuel)}/${maxFuel(st)}   SEED ${st.seed}`, W - 4, 3, PAL.s, 2);
+      panel(2, H - 46, W - 4, 44);
+      if (sel < 0) {
+        text('YOU ARE IN ' + cur.name + '.', 8, H - 40, PAL.l);
+        wrap('CLICK A STAR INSIDE THE RING TO PLAN A JUMP. BETTER ENGINES JUMP FURTHER.', W - 128).slice(0, 3).forEach((l, i) => text(l, 8, H - 30 + i * 9, PAL.w));
+      } else {
+        const s = game.galaxy[sel], dist = Math.hypot(s.x - cur.x, s.y - cur.y), cost = jumpCost(cur, s);
+        const known = st.visited.includes(sel) || dist <= range;
+        text(s.name + (st.visited.includes(sel) ? ' (VISITED)' : ''), 8, H - 40, PAL.y);
+        text(known ? `${STAR_TYPES[s.star].name}, ${s.hasStation ? 'HAS A STATION' : 'NO STATION'}` : 'TOO FAR TO SCAN', 8, H - 30, PAL.w);
+        text(known ? (s.danger ? 'DANGER ' + '!'.repeat(s.danger) : 'SAFE SPACE') : '', 8, H - 20, s.danger ? PAL.o : PAL.l);
+        const ok = sel !== st.sys && dist <= range && st.ship.fuel >= cost;
+        const why = sel === st.sys ? 'YOU ARE HERE' : dist > range ? 'OUT OF RANGE' : st.ship.fuel < cost ? `NEED ${cost} FUEL` : `JUMP (${cost} FUEL)`;
+        if (button(W - 110, H - 30, 102, 14, why, { off: !ok })) {
+          st.ship.fuel -= cost;
+          st.time += 90;
+          st.stats.jumps++;
+          enterSystem(sel);
+          resetSpace();
+          const a = Math.atan2(cur.y - s.y, cur.x - s.x); // arrive on the side you came from
+          st.ship.x = Math.cos(a) * (game.sys.radius - 350); st.ship.y = Math.sin(a) * (game.sys.radius - 350);
+          st.ship.vx = st.ship.vy = 0; st.ship.angle = a + Math.PI;
+          sfx('jump');
+          progress();
+          removeMode(self);
+          save();
+          const ev = jumpEvent();
+          if (ev) push(dialog(ev));
+          return;
+        }
+      }
+      if (button(W - 110, H - 44, 102, 12, 'CLOSE (M)')) removeMode(self);
+      // never leave the player stranded with an empty tank
+      if (st.ship.fuel < 1 && button(W - 110, H - 15, 102, 12, 'FUEL DROP ~' + Math.min(40, Math.floor(st.credits)))) {
+        st.credits -= Math.min(40, Math.floor(st.credits));
+        st.ship.fuel = 3;
+        sfx('good');
+        toast('A FUEL DRONE TOPS YOU UP: +3 FUEL', PAL.l);
+      }
+    },
+  };
+  return self;
+}
+
+// ---------------------------------------------------------------- ship + crew screen
+export function crewRow(c: Crew, x: number, y: number, w: number, skills: readonly Skill[] = SKILLS) {
+  draw(portrait(c), x, y);
+  text(c.name, x + 15, y, PAL.w);
+  text(`${SPECIES[c.species]} L${c.level}`, x + 15, y + 8, PAL.s);
+  let sx = x + 88;
+  for (const s of skills) {
+    if (sx + 28 > x + w) break;
+    text(SKILL_SHORT[s] + c.skills[s], sx, y, c.skills[s] >= 3 ? PAL.l : c.skills[s] ? PAL.w : PAL.d);
+    sx += 26;
+  }
+  bar(x + 88, y + 9, 40, 3, c.hp / 100, c.hp < 30 ? PAL.r : PAL.g);
+}
+
+export function shipScreen(): Mode {
+  let tab = 0;
+  const self: Mode = {
+    overlay: true,
+    update() {
+      if (pressed('Tab', 'KeyC', 'Escape')) removeMode(self);
+    },
+    draw() {
+      setTouchBtns([]);
+      const W = view.w, H = view.h, st = game.st;
+      const w = Math.min(316, W - 4), h = Math.min(176, H - 4), x = Math.floor((W - w) / 2), y = Math.floor((H - h) / 2);
+      rect(0, 0, W, H, 'rgba(12,13,24,0.6)');
+      panel(x, y, w, h, 'YOUR SHIP');
+      if (button(x + 70, y + 2, 40, 11, 'CREW', { on: tab === 0 })) tab = 0;
+      if (button(x + 112, y + 2, 40, 11, 'SHIP', { on: tab === 1 })) tab = 1;
+      if (button(x + 154, y + 2, 46, 11, 'CARGO', { on: tab === 2 })) tab = 2;
+      if (button(x + w - 44, y + 2, 42, 11, 'CLOSE')) removeMode(self);
+      if (tab === 0) {
+        let ry = y + 18;
+        text('CREW AT A STATION BOOST THAT SYSTEM IN BATTLE', x + 6, ry, PAL.s);
+        ry += 10;
+        for (const c of st.crew) {
+          crewRow(c, x + 6, ry, w - 70);
+          if (c.loc === 'ship') {
+            if (button(x + w - 58, ry, 52, 12, c.job ? c.job : 'IDLE', { color: c.job ? PAL.y : PAL.s })) {
+              c.job = SHIP_JOBS[SHIP_JOBS.indexOf(c.job) + 1] ?? '';
+              sfx('ui');
+            }
+          } else text('AT COLONY', x + w - 6, ry + 3, PAL.t, 2);
+          ry += 16;
+          if (ry > y + h - 16) break;
+        }
+      } else if (tab === 1) {
+        let ry = y + 18;
+        text(`HULL ${Math.ceil(st.ship.hull)}/${maxHull(st)}   FUEL ${Math.floor(st.ship.fuel)}/${maxFuel(st)}   ~${Math.floor(st.credits)}`, x + 6, ry, PAL.w);
+        ry += 11;
+        for (const p of PART_IDS) {
+          const lvl = st.ship.parts[p];
+          text(PARTS[p].name, x + 6, ry, PAL.y);
+          for (let i = 0; i < MAX_PART; i++) rect(x + 66 + i * 6, ry, 5, 7, i < lvl ? PAL.l : PAL.e);
+          text(PARTS[p].desc, x + 96, ry, PAL.s);
+          ry += 9;
+        }
+        ry += 4;
+        if (st.blueprints) { text(`ANCIENT BLUEPRINTS: ${st.blueprints} (FREE UPGRADE AT A SHIPYARD)`, x + 6, ry, PAL.P); ry += 10; }
+        const gas = Math.floor(st.cargo.gas ?? 0), oil = Math.floor(st.cargo.oil ?? 0), full = st.ship.fuel >= maxFuel(st);
+        if (button(x + 6, ry, 130, 13, 'REFINE 1 GAS > 1 FUEL', { off: gas < 1 || full })) { st.cargo.gas = gas - 1; st.ship.fuel = Math.min(maxFuel(st), st.ship.fuel + 1); sfx('pick'); }
+        if (button(x + 140, ry, 130, 13, 'REFINE 1 OIL > 2 FUEL', { off: oil < 1 || full })) { st.cargo.oil = oil - 1; st.ship.fuel = Math.min(maxFuel(st), st.ship.fuel + 2); sfx('pick'); }
+        ry += 17;
+        if (button(x + 6, ry, 80, 13, audio.muted ? 'SOUND: OFF' : 'SOUND: ON')) audio.muted = !audio.muted;
+        if (button(x + 90, ry, 80, 13, 'SAVE GAME')) { save(); toast(game.storageOk ? 'GAME SAVED' : 'SAVED FOR THIS VISIT ONLY (NO BROWSER STORAGE)', PAL.l); }
+      } else {
+        let ry = y + 18;
+        text(`CARGO BAY ${cargoUsed(st)}/${cargoCap(st)}`, x + 6, ry, PAL.w);
+        ry += 11;
+        let col = 0;
+        for (const r of RES_IDS) {
+          const n = Math.floor(st.cargo[r] ?? 0);
+          const cx = x + 6 + col * Math.floor((w - 12) / 2);
+          rect(cx, ry + 1, 5, 5, RES[r].color);
+          text(RES[r].name, cx + 9, ry, n ? PAL.w : PAL.d);
+          text(String(n), cx + 110, ry, n ? PAL.y : PAL.d, 2);
+          if (hover(cx, ry, 120, 8)) text('WORTH ABOUT ~' + RES[r].price, x + 6, y + h - 12, PAL.s);
+          if (col === 1) ry += 10;
+          col = 1 - col;
+        }
+      }
+    },
+  };
+  return self;
+}

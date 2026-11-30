@@ -1,0 +1,248 @@
+// Low-res pixel renderer: integer-scaled canvas, bitmap font, sprite helpers, tiny immediate-mode UI.
+import { mouse } from './input';
+
+export const PAL = {
+  k: '#1a1c2c', p: '#5d275d', r: '#b13e53', o: '#ef7d57', y: '#ffcd75', l: '#a7f070',
+  g: '#38b764', t: '#257179', n: '#29366f', b: '#3b5dc9', c: '#41a6f6', a: '#73eff7',
+  w: '#f4f4f4', s: '#94b0c2', d: '#566c86', e: '#333c57', P: '#ff77a8', B: '#8b5a3c', T: '#c28b5a',
+} as const;
+
+export const canvas = document.getElementById('game') as HTMLCanvasElement;
+export const g = canvas.getContext('2d')!;
+export const view = { w: 320, h: 180, scale: 2 };
+
+export function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  const W = window.innerWidth, H = window.innerHeight;
+  const s = Math.max(1, Math.floor(Math.min((W * dpr) / 320, (H * dpr) / 180)));
+  view.scale = s / dpr;
+  view.w = Math.ceil((W * dpr) / s);
+  view.h = Math.ceil((H * dpr) / s);
+  canvas.width = view.w;
+  canvas.height = view.h;
+  canvas.style.width = view.w * view.scale + 'px';
+  canvas.style.height = view.h * view.scale + 'px';
+  g.imageSmoothingEnabled = false;
+}
+
+export function mk(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const x = c.getContext('2d')!;
+  x.imageSmoothingEnabled = false;
+  return [c, x];
+}
+
+/** Build a sprite from rows of palette letters ('.' = transparent). */
+export function sprite(rows: string[], map: Record<string, string> = {}): HTMLCanvasElement {
+  const [c, x] = mk(rows[0].length, rows.length);
+  for (let j = 0; j < rows.length; j++)
+    for (let i = 0; i < rows[j].length; i++) {
+      const ch = rows[j][i];
+      if (ch === '.' || ch === ' ') continue;
+      x.fillStyle = map[ch] || (PAL as Record<string, string>)[ch] || '#f0f';
+      x.fillRect(i, j, 1, 1);
+    }
+  return c;
+}
+
+export function flipX(src: HTMLCanvasElement): HTMLCanvasElement {
+  const [c, x] = mk(src.width, src.height);
+  x.translate(src.width, 0);
+  x.scale(-1, 1);
+  x.drawImage(src, 0, 0);
+  return c;
+}
+
+export function rect(x: number, y: number, w: number, h: number, c: string) {
+  g.fillStyle = c;
+  g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+}
+
+export function outline(x: number, y: number, w: number, h: number, c: string) {
+  rect(x, y, w, 1, c);
+  rect(x, y + h - 1, w, 1, c);
+  rect(x, y, 1, h, c);
+  rect(x + w - 1, y, 1, h, c);
+}
+
+export function draw(img: HTMLCanvasElement, x: number, y: number) {
+  g.drawImage(img, Math.round(x), Math.round(y));
+}
+
+export function drawRot(img: HTMLCanvasElement, x: number, y: number, ang: number) {
+  g.save();
+  g.translate(Math.round(x), Math.round(y));
+  g.rotate(ang);
+  g.drawImage(img, -img.width / 2, -img.height / 2);
+  g.restore();
+}
+
+// ---------------------------------------------------------------- bitmap font (5x7)
+const CHARS = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?:;\'"-+/()%*=<>[]#$&_^{}|~';
+// prettier-ignore
+const GLYPHS: number[][] = [
+  [0,0,0,0,0,0,0],
+  [0x0e,0x11,0x11,0x1f,0x11,0x11,0x11],[0x1e,0x11,0x11,0x1e,0x11,0x11,0x1e],[0x0e,0x11,0x10,0x10,0x10,0x11,0x0e],
+  [0x1e,0x11,0x11,0x11,0x11,0x11,0x1e],[0x1f,0x10,0x10,0x1e,0x10,0x10,0x1f],[0x1f,0x10,0x10,0x1e,0x10,0x10,0x10],
+  [0x0e,0x11,0x10,0x17,0x11,0x11,0x0f],[0x11,0x11,0x11,0x1f,0x11,0x11,0x11],[0x0e,0x04,0x04,0x04,0x04,0x04,0x0e],
+  [0x07,0x02,0x02,0x02,0x02,0x12,0x0c],[0x11,0x12,0x14,0x18,0x14,0x12,0x11],[0x10,0x10,0x10,0x10,0x10,0x10,0x1f],
+  [0x11,0x1b,0x15,0x15,0x11,0x11,0x11],[0x11,0x19,0x15,0x13,0x11,0x11,0x11],[0x0e,0x11,0x11,0x11,0x11,0x11,0x0e],
+  [0x1e,0x11,0x11,0x1e,0x10,0x10,0x10],[0x0e,0x11,0x11,0x11,0x15,0x12,0x0d],[0x1e,0x11,0x11,0x1e,0x14,0x12,0x11],
+  [0x0f,0x10,0x10,0x0e,0x01,0x01,0x1e],[0x1f,0x04,0x04,0x04,0x04,0x04,0x04],[0x11,0x11,0x11,0x11,0x11,0x11,0x0e],
+  [0x11,0x11,0x11,0x11,0x11,0x0a,0x04],[0x11,0x11,0x11,0x15,0x15,0x1b,0x11],[0x11,0x11,0x0a,0x04,0x0a,0x11,0x11],
+  [0x11,0x11,0x0a,0x04,0x04,0x04,0x04],[0x1f,0x01,0x02,0x04,0x08,0x10,0x1f],
+  [0x0e,0x11,0x13,0x15,0x19,0x11,0x0e],[0x04,0x0c,0x04,0x04,0x04,0x04,0x0e],[0x0e,0x11,0x01,0x02,0x04,0x08,0x1f],
+  [0x1f,0x02,0x04,0x02,0x01,0x11,0x0e],[0x02,0x06,0x0a,0x12,0x1f,0x02,0x02],[0x1f,0x10,0x1e,0x01,0x01,0x11,0x0e],
+  [0x06,0x08,0x10,0x1e,0x11,0x11,0x0e],[0x1f,0x01,0x02,0x04,0x08,0x08,0x08],[0x0e,0x11,0x11,0x0e,0x11,0x11,0x0e],
+  [0x0e,0x11,0x11,0x0f,0x01,0x02,0x0c],
+  [0,0,0,0,0,0x0c,0x0c],[0,0,0,0,0x0c,0x04,0x08],[0x04,0x04,0x04,0x04,0x04,0,0x04],[0x0e,0x11,0x01,0x02,0x04,0,0x04],
+  [0,0x0c,0x0c,0,0x0c,0x0c,0],[0,0x0c,0x0c,0,0x0c,0x04,0x08],[0x04,0x04,0x08,0,0,0,0],[0x0a,0x0a,0x0a,0,0,0,0],
+  [0,0,0,0x1f,0,0,0],[0,0x04,0x04,0x1f,0x04,0x04,0],[0,0x01,0x02,0x04,0x08,0x10,0],
+  [0x02,0x04,0x08,0x08,0x08,0x04,0x02],[0x08,0x04,0x02,0x02,0x02,0x04,0x08],[0x18,0x19,0x02,0x04,0x08,0x13,0x03],
+  [0,0x04,0x15,0x0e,0x15,0x04,0],[0,0,0x1f,0,0x1f,0,0],[0x02,0x04,0x08,0x10,0x08,0x04,0x02],[0x08,0x04,0x02,0x01,0x02,0x04,0x08],
+  [0x0e,0x08,0x08,0x08,0x08,0x08,0x0e],[0x0e,0x02,0x02,0x02,0x02,0x02,0x0e],[0x0a,0x0a,0x1f,0x0a,0x1f,0x0a,0x0a],
+  [0x04,0x0f,0x14,0x0e,0x05,0x1e,0x04],[0x0c,0x12,0x14,0x08,0x15,0x12,0x0d],[0,0,0,0,0,0,0x1f],
+  [0x04,0x0e,0x15,0x04,0x04,0x04,0x04], // ^ up arrow
+  [0,0x0a,0x1f,0x1f,0x0e,0x04,0],       // { heart
+  [0x04,0x04,0x1f,0x0e,0x0a,0x11,0],    // } star
+  [0x02,0x04,0x0c,0x1f,0x06,0x04,0x08], // | bolt
+  [0,0x04,0x0e,0x1f,0x0e,0x04,0],       // ~ credit gem
+];
+const CHAR_IX: Record<string, number> = {};
+for (let i = 0; i < CHARS.length; i++) CHAR_IX[CHARS[i]] = i;
+const fontCache = new Map<string, HTMLCanvasElement>();
+
+function fontAtlas(color: string): HTMLCanvasElement {
+  let a = fontCache.get(color);
+  if (a) return a;
+  const [c, x] = mk(CHARS.length * 6, 7);
+  x.fillStyle = color;
+  for (let i = 0; i < GLYPHS.length; i++)
+    for (let r = 0; r < 7; r++)
+      for (let b = 0; b < 5; b++) if (GLYPHS[i][r] & (16 >> b)) x.fillRect(i * 6 + b, r, 1, 1);
+  fontCache.set(color, c);
+  return c;
+}
+
+export function textW(s: string): number {
+  return s.length * 6 - 1;
+}
+
+// Panels drawn so far in the current mode's draw call. Text anchored inside a panel is
+// never allowed past that panel's edges: it is cut short with ".." as a last resort.
+// Anything that had to be cut is recorded in `overflow` so tests can flag it for a real fix.
+const panels: { x: number; y: number; w: number; h: number }[] = [];
+export const overflow = new Set<string>();
+export function resetPanels() {
+  panels.length = 0;
+}
+function fit(s: string, avail: number): string {
+  const max = Math.floor((avail + 1) / 6);
+  if (s.length <= max) return s;
+  overflow.add(s);
+  return max < 3 ? s.slice(0, Math.max(0, max)) : s.slice(0, max - 2) + '..';
+}
+
+/** align: 0 left, 1 centre, 2 right */
+export function text(s: string, x: number, y: number, color: string = PAL.w, align = 0, shadow = false) {
+  s = String(s).toUpperCase();
+  x = Math.round(x);
+  y = Math.round(y);
+  for (let i = panels.length - 1; i >= 0; i--) {
+    const p = panels[i];
+    if (x < p.x || x > p.x + p.w || y < p.y || y >= p.y + p.h) continue;
+    const L = p.x + 3, R = p.x + p.w - 3;
+    s = fit(s, align === 0 ? R - x : align === 2 ? x - L : 2 * Math.min(x - L, R - x));
+    break;
+  }
+  if (align === 1) x -= Math.floor(textW(s) / 2);
+  else if (align === 2) x -= textW(s);
+  if (shadow) text(s, x + 1, y + 1, PAL.k);
+  const a = fontAtlas(color);
+  for (let i = 0; i < s.length; i++) {
+    const ix = CHAR_IX[s[i]];
+    if (ix) g.drawImage(a, ix * 6, 0, 5, 7, x + i * 6, y, 5, 7);
+  }
+}
+
+/** Chunky scaled text for titles. */
+export function bigText(s: string, x: number, y: number, color: string, scale: number) {
+  s = String(s).toUpperCase();
+  const a = fontAtlas(color);
+  for (let i = 0; i < s.length; i++) {
+    const ix = CHAR_IX[s[i]];
+    if (ix) g.drawImage(a, ix * 6, 0, 5, 7, Math.round(x) + i * 6 * scale, Math.round(y), 5 * scale, 7 * scale);
+  }
+}
+
+export function wrap(s: string, maxW: number): string[] {
+  const maxC = Math.max(4, Math.floor((maxW + 1) / 6));
+  const out: string[] = [];
+  for (const para of s.split('\n')) {
+    let line = '';
+    for (const word of para.split(' ')) {
+      if (line.length + word.length + (line ? 1 : 0) > maxC) {
+        out.push(line);
+        line = word;
+      } else line += (line ? ' ' : '') + word;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+export function textWrap(s: string, x: number, y: number, maxW: number, color: string = PAL.w): number {
+  const lines = wrap(s, maxW);
+  lines.forEach((l, i) => text(l, x, y + i * 9, color));
+  return lines.length * 9;
+}
+
+// ---------------------------------------------------------------- immediate-mode UI
+export function panel(x: number, y: number, w: number, h: number, title?: string) {
+  panels.push({ x, y, w, h });
+  rect(x + 1, y + 1, w, h, 'rgba(0,0,0,0.35)');
+  rect(x, y, w, h, PAL.k);
+  outline(x, y, w, h, PAL.d);
+  outline(x + 1, y + 1, w - 2, h - 2, PAL.e);
+  if (title) {
+    rect(x + 2, y + 2, w - 4, 11, PAL.n);
+    text(title, x + 6, y + 4, PAL.y);
+  }
+}
+
+export function hover(x: number, y: number, w: number, h: number): boolean {
+  return mouse.x >= x && mouse.x < x + w && mouse.y >= y && mouse.y < y + h;
+}
+
+export function clicked(x: number, y: number, w: number, h: number): boolean {
+  if (mouse.clicked && hover(x, y, w, h)) {
+    mouse.clicked = false;
+    return true;
+  }
+  return false;
+}
+
+export function button(x: number, y: number, w: number, h: number, label: string, o: { off?: boolean; on?: boolean; color?: string } = {}): boolean {
+  const hot = !o.off && hover(x, y, w, h);
+  rect(x, y, w, h, o.off ? PAL.e : o.on ? PAL.t : hot ? PAL.b : PAL.n);
+  outline(x, y, w, h, o.off ? PAL.d : hot || o.on ? PAL.a : PAL.c);
+  text(fit(String(label).toUpperCase(), w - 3), x + w / 2, y + Math.floor((h - 7) / 2), o.off ? PAL.d : o.color || PAL.w, 1);
+  if (o.off) return false;
+  return clicked(x, y, w, h);
+}
+
+export function bar(x: number, y: number, w: number, h: number, frac: number, color: string, back: string = PAL.e) {
+  rect(x, y, w, h, back);
+  rect(x, y, Math.round(w * Math.max(0, Math.min(1, frac))), h, color);
+}
+
+/** Filled pixel circle (no anti-aliasing) drawn onto any context. */
+export function pxCircle(x: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string) {
+  x.fillStyle = color;
+  for (let j = -r; j <= r; j++) {
+    const half = Math.floor(Math.sqrt(r * r - j * j) + 0.35);
+    x.fillRect(Math.round(cx - half), Math.round(cy + j), half * 2 + 1, 1);
+  }
+}

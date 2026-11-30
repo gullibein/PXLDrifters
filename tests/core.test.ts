@@ -1,0 +1,287 @@
+import { describe, expect, test } from 'vitest';
+import { genGalaxy, genSystem, genTerrain, genPlanetMap, siteAt, siteDef, siteFromKey, defaultCell, BASE_JUMP, JUMP_PER_ENGINE, T, TW, TH, MW, MH, REGION, SEA_ROW, SURFACE_Y, tempAt, isSolid, stationPrices, PlanetDef, Site } from '../src/gen';
+import { newGame, addCargo, cargoCap, cargoUsed, planetSave, checkObjective, upgradeCost, suitRange, jetBurn } from '../src/state';
+import { colonyInfo, colonyStep, colonyCatchUp } from '../src/colony';
+import { RES, RES_IDS } from '../src/data';
+
+describe('procedural generation', () => {
+  test('same seed rebuilds the same galaxy, systems and terrain', () => {
+    const a = genGalaxy('TEST-1'), b = genGalaxy('TEST-1');
+    expect(a).toEqual(b);
+    expect(genSystem(a[5])).toEqual(genSystem(b[5]));
+    const p = genSystem(a[0]).planets.find((q) => q.landable)!;
+    expect(Array.from(genTerrain(p).tiles)).toEqual(Array.from(genTerrain(p).tiles));
+  });
+
+  test('different seeds give different galaxies', () => {
+    expect(genGalaxy('TEST-1').map((s) => s.name)).not.toEqual(genGalaxy('TEST-2').map((s) => s.name));
+  });
+
+  test('every system is reachable from home with a starter engine', () => {
+    for (const seed of ['A', 'B', 'C', 'D', 'E']) {
+      const g = genGalaxy(seed), range = BASE_JUMP + JUMP_PER_ENGINE;
+      const seen = new Set([0]);
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const s of g) if (!seen.has(s.id) && g.some((o) => seen.has(o.id) && Math.hypot(o.x - s.x, o.y - s.y) <= range)) { seen.add(s.id); grew = true; }
+      }
+      expect(seen.size).toBe(g.length);
+    }
+  });
+
+  test('home system always has a station, a belt and the starter planets', () => {
+    for (const seed of ['A', 'B', 'C']) {
+      const sys = genSystem(genGalaxy(seed)[0]);
+      expect(sys.station).not.toBeNull();
+      expect(sys.asteroids.length).toBeGreaterThan(20);
+      expect(sys.planets.map((p) => p.type)).toEqual(['desert', 'garden', 'barren', 'ice', 'gas']);
+      expect(sys.def.danger).toBe(0);
+    }
+  });
+
+  test('planets are coherent: airless worlds have no plants, gas giants cannot be landed on', () => {
+    for (const s of genGalaxy('COHERENT')) for (const p of genSystem(s).planets) {
+      if (p.atmo === 'none') expect(p.flora).toBe(0);
+      if (p.type === 'gas') expect(p.landable).toBe(false);
+      if (p.type === 'lava') expect(p.water).toBeLessThan(0.2);
+      if (p.type === 'ice') expect(p.water).toBeGreaterThan(0.8);
+    }
+  });
+
+  test('terrain has a solid landing pad, bedrock floor and a sane amount of ore', () => {
+    for (const s of genGalaxy('TERRAIN').slice(0, 8)) for (const p of genSystem(s).planets) {
+      if (!p.landable) continue;
+      const { tiles, surface } = genTerrain(p);
+      const cx = TW / 2;
+      for (let x = cx - 2; x <= cx + 2; x++) {
+        expect(surface[x]).toBe(surface[cx]);
+        expect(isSolid(tiles[surface[x] * TW + x])).toBe(true);
+        expect(tiles[(surface[x] - 1) * TW + x]).toBe(T.AIR);
+      }
+      for (let x = 0; x < TW; x++) expect(tiles[(TH - 1) * TW + x]).toBe(T.BEDROCK);
+      let ore = 0, total = 0;
+      for (let x = 0; x < TW; x++) for (let y = surface[x]; y < TH; y++) { total++; const t = tiles[y * TW + x]; if (t >= T.IRON && t <= T.RELIC) ore++; if (t === T.BIO) ore++; }
+      expect(ore / total).toBeGreaterThan(0.01);
+      expect(ore / total).toBeLessThan(0.12);
+    }
+  });
+
+  test('station prices are stable per station and stay near base value', () => {
+    const a = stationPrices(123, RES_IDS, (id) => RES[id].price);
+    expect(a).toEqual(stationPrices(123, RES_IDS, (id) => RES[id].price));
+    for (const id of RES_IDS) { expect(a[id]).toBeGreaterThanOrEqual(Math.floor(RES[id].price * 0.6)); expect(a[id]).toBeLessThanOrEqual(Math.ceil(RES[id].price * 1.5)); }
+  });
+});
+
+describe('planet maps and landing sites', () => {
+  const garden = genSystem(genGalaxy('SITES')[0]).planets[1];
+  const find = (p: PlanetDef, ok: (s: Site) => boolean): Site => {
+    for (let cy = 0; cy < MH; cy++) for (let cx = 0; cx < MW; cx++) { const s = siteAt(p, cx, cy); if (s && ok(s)) return s; }
+    throw new Error('no such site');
+  };
+  const count = (tiles: Uint8Array, t: number) => tiles.reduce((n, v) => n + (v === t ? 1 : 0), 0);
+
+  test('a garden world has seas, forests, mountains and polar caps', () => {
+    const seen = new Set(genPlanetMap(garden).cells);
+    for (const r of [REGION.SEA, REGION.FOREST, REGION.MOUNTAIN, REGION.POLAR, REGION.PLAINS]) expect(seen.has(r)).toBe(true);
+    expect(genPlanetMap(garden)).toBe(genPlanetMap(garden)); // cached, deterministic
+  });
+  test('open sea cannot be landed on; the default site always can', () => {
+    const map = genPlanetMap(garden);
+    const sea = map.cells.indexOf(REGION.SEA);
+    expect(siteAt(garden, sea % MW, Math.floor(sea / MW))).toBeNull();
+    for (const s of genGalaxy('SITES').slice(0, 6)) for (const p of genSystem(s).planets) if (p.landable) expect(siteAt(p, ...defaultCell(p))).not.toBeNull();
+  });
+  test('the same spot always gives the same ground, and a save key rebuilds it', () => {
+    const site = find(garden, (s) => s.region === REGION.FOREST);
+    const a = siteDef(garden, site), b = siteFromKey(garden, a.id)!;
+    expect(b.seed).toBe(a.seed);
+    expect(Array.from(genTerrain(a).tiles)).toEqual(Array.from(genTerrain(b).tiles));
+    expect(siteDef(garden, find(garden, (s) => s.region === REGION.FOREST && s.cx !== site.cx)).seed).not.toBe(a.seed);
+  });
+  test('where you land changes the ground: mountains are bare rock, ice caps are icy, forests are leafy', () => {
+    const mountain = genTerrain(siteDef(garden, find(garden, (s) => s.region === REGION.MOUNTAIN && !s.cap)));
+    const forest = genTerrain(siteDef(garden, find(garden, (s) => s.region === REGION.FOREST && !s.sea)));
+    const polar = genTerrain(siteDef(garden, find(garden, (s) => s.region === REGION.POLAR)));
+    expect(count(mountain.tiles, T.SOIL)).toBe(0);
+    expect(count(forest.tiles, T.SOIL)).toBeGreaterThan(400);
+    expect(count(forest.tiles, T.PLANT)).toBeGreaterThan(count(mountain.tiles, T.PLANT));
+    expect(polar.tiles[polar.surface[20] * TW + 20]).toBe(T.ICE);
+    const spread = (s: Int16Array) => Math.max(...s) - Math.min(...s);
+    expect(spread(mountain.surface)).toBeGreaterThan(spread(forest.surface));
+  });
+  test('an island has sea on both sides and dry, solid ground under the ship', () => {
+    const d = siteDef(garden, find(garden, (s) => s.sea === 2)), { tiles, surface } = genTerrain(d);
+    expect(tiles[SEA_ROW * TW + 3]).toBe(T.WATER);
+    expect(tiles[SEA_ROW * TW + TW - 4]).toBe(T.WATER);
+    const cx = TW / 2;
+    expect(surface[cx]).toBeLessThan(SEA_ROW);
+    for (let x = cx - 2; x <= cx + 2; x++) { expect(isSolid(tiles[surface[x] * TW + x])).toBe(true); expect(tiles[(surface[x] - 1) * TW + x]).toBe(T.AIR); }
+  });
+  test('ore stays scarce at every kind of site', () => {
+    for (const s of genGalaxy('SCARCE').slice(0, 5)) for (const p of genSystem(s).planets) {
+      if (!p.landable) continue;
+      for (let k = 0; k < 12; k++) {
+        const site = siteAt(p, (k * 37) % MW, (k * 11 + 3) % MH);
+        if (!site) continue;
+        const { tiles, surface } = genTerrain(siteDef(p, site));
+        let ore = 0, total = 0;
+        for (let x = 0; x < TW; x++) for (let y = surface[x]; y < TH; y++) { total++; const t = tiles[y * TW + x]; if ((t >= T.IRON && t <= T.CRYSTAL) || (t >= T.OIL && t <= T.RELIC) || t === T.BIO) ore++; }
+        expect(ore / total).toBeLessThan(0.1);
+      }
+    }
+  });
+});
+
+describe('hills, temperature and volcanoes', () => {
+  const planets = genGalaxy('HEAT').flatMap((g) => genSystem(g).planets).filter((p) => p.landable);
+  const find = (p: PlanetDef, ok: (s: Site) => boolean): Site | null => {
+    for (let cy = 0; cy < MH; cy++) for (let cx = 0; cx < MW; cx++) { const s = siteAt(p, cx, cy); if (s && ok(s)) return s; }
+    return null;
+  };
+  const garden = genSystem(genGalaxy('HEAT')[0]).planets[1];
+
+  test('hills have real peaks and valleys, far more than plains', () => {
+    const skyline = (region: number) => genTerrain(siteDef(garden, find(garden, (s) => s.region === region && !s.sea && !s.vents)!)).surface;
+    const spread = (s: Int16Array) => Math.max(...s) - Math.min(...s);
+    const turns = (s: Int16Array) => { let n = 0, dir = 0; for (let x = 1; x < s.length; x++) { const d = Math.sign(s[x] - s[x - 1]); if (d && dir && d !== dir) n++; if (d) dir = d; } return n; };
+    const hills = skyline(REGION.HILLS), plains = skyline(REGION.PLAINS);
+    expect(spread(hills)).toBeGreaterThanOrEqual(14);
+    expect(spread(hills)).toBeGreaterThan(spread(plains) * 2.5);
+    expect(turns(hills)).toBeGreaterThanOrEqual(8);
+    expect(Math.min(...hills)).toBeLessThan(SURFACE_Y - 6); // peaks well above the landing pad
+    expect(Math.max(...hills)).toBeGreaterThan(SURFACE_Y + 6); // valleys well below it
+  });
+  test('going underground cools a hot world and warms a frozen one', () => {
+    const hot = planets.find((p) => p.type === 'desert')!, cold = planets.find((p) => p.type === 'ice')!;
+    expect(tempAt(hot, 0, 0)).toBe(hot.tempC);
+    expect(tempAt(hot, 8, 0.1)).toBeLessThan(hot.tempC - 15);
+    expect(tempAt(cold, 8, 0.1)).toBeGreaterThan(cold.tempC + 30);
+  });
+  test('it gets hotter toward the core, hottest on lava worlds', () => {
+    const lava = planets.find((p) => p.type === 'lava')!;
+    for (const p of planets) {
+      expect(tempAt(p, 50, 0.95)).toBeGreaterThan(tempAt(p, 20, 0.3) + 50);
+      if (p.type !== 'lava') expect(tempAt(lava, 50, 0.95)).toBeGreaterThan(tempAt(p, 50, 0.95));
+    }
+  });
+  test('poles and peaks are colder than the lowlands', () => {
+    const polar = find(garden, (s) => s.region === REGION.POLAR)!, meadow = find(garden, (s) => s.region === REGION.PLAINS && Math.abs(s.cy - MH / 2) < 12)!;
+    expect(siteDef(garden, polar).tempC).toBeLessThan(siteDef(garden, meadow).tempC - 20);
+  });
+  test('a better suit survives a wider range of temperatures', () => {
+    const st = newGame('X');
+    expect(suitRange(st)).toEqual([-30, 50]);
+    st.ship.parts.suit = 3;
+    expect(suitRange(st)).toEqual([-80, 100]);
+  });
+  test('a better jetpack burns less fuel', () => {
+    const st = newGame('X');
+    const burns = [1, 2, 3, 4].map((l) => { st.ship.parts.jetpack = l; return jetBurn(st); });
+    for (let i = 1; i < 4; i++) expect(burns[i]).toBeLessThan(burns[i - 1]);
+    expect(100 / burns[0]).toBeGreaterThan(4); // a full tank gives several seconds of flight
+  });
+  test('lava worlds are always volcanic and only some others are', () => {
+    for (const p of planets) if (p.type === 'lava') expect(p.volcanic).toBeGreaterThan(0.5);
+    const others = planets.filter((p) => p.type !== 'lava');
+    expect(others.some((p) => p.volcanic > 0)).toBe(true);
+    expect(others.some((p) => p.volcanic === 0)).toBe(true);
+  });
+  test('a volcano site has a lava-filled vent in a raised cone, away from the ship', () => {
+    const p = planets.find((q) => q.volcanic > 0 && find(q, (s) => s.vents > 0))!;
+    const site = find(p, (s) => s.vents > 0)!, { tiles, surface, vents } = genTerrain(siteDef(p, site));
+    expect(vents.length).toBe(site.vents);
+    for (const vx of vents) {
+      expect(Math.abs(vx - TW / 2)).toBeGreaterThanOrEqual(24);
+      expect(tiles[surface[vx] * TW + vx]).toBe(T.LAVA); // crater floor is molten
+      expect(tiles[(surface[vx] + 30) * TW + vx]).toBe(T.LAVA); // fed by a pipe from below
+      expect(surface[vx - 3]).toBeLessThan(surface[vx - 10]); // the rim stands above the foot of the cone
+    }
+    // quiet worlds never get vents
+    const quiet = planets.find((q) => q.volcanic === 0)!;
+    expect(find(quiet, (s) => s.vents > 0)).toBeNull();
+  });
+  test('every world is molten near its core', () => {
+    const { tiles } = genTerrain(siteDef(garden, find(garden, (s) => s.region === REGION.PLAINS && !s.sea)!));
+    let lava = 0, n = 0;
+    for (let x = 2; x < TW - 2; x++) for (let y = TH - 6; y < TH - 2; y++) { n++; if (tiles[y * TW + x] === T.LAVA) lava++; }
+    expect(lava / n).toBeGreaterThan(0.4);
+  });
+});
+
+describe('ship + economy', () => {
+  test('a new game starts within cargo capacity', () => {
+    const st = newGame('X');
+    expect(cargoUsed(st)).toBeLessThanOrEqual(cargoCap(st));
+  });
+  test('cargo never exceeds capacity', () => {
+    const st = newGame('X');
+    const fit = addCargo(st, 'iron', 999);
+    expect(cargoUsed(st)).toBe(cargoCap(st));
+    expect(fit).toBeLessThan(999);
+    expect(addCargo(st, 'copper', 1)).toBe(0);
+  });
+  test('upgrades stop at max level', () => {
+    const st = newGame('X');
+    expect(upgradeCost(st, 'engine')!.cost).toBe(250);
+    st.ship.parts.engine = 4;
+    expect(upgradeCost(st, 'engine')).toBeNull();
+  });
+  test('objectives complete in any order', () => {
+    const st = newGame('X');
+    st.stats.landings = 1;
+    expect(checkObjective(st)).toBe(true);
+    expect(st.obj).toBe(0); // first open objective is still the asteroid one
+    st.stats.mined = 4;
+    expect(checkObjective(st)).toBe(true);
+    expect(st.obj).toBe(1);
+  });
+});
+
+describe('colony simulation', () => {
+  const setup = () => {
+    const st = newGame('COLONY');
+    const def = genSystem(genGalaxy('COLONY')[0]).planets[2]; // barren: no air
+    const ps = planetSave(st, def.id);
+    return { st, def, ps };
+  };
+  test('an unpowered generator makes nothing; adding solar fixes it', () => {
+    const { st, def, ps } = setup();
+    ps.structs.push({ id: 1, type: 'habitat', x: 10, y: 10 }, { id: 2, type: 'o2gen', x: 14, y: 10 });
+    expect(colonyInfo(st, def, ps).ratio).toBe(0);
+    colonyStep(st, def, ps, 60);
+    expect(ps.air).toBe(0);
+    ps.structs.push({ id: 3, type: 'solar', x: 18, y: 10 }, { id: 4, type: 'solar', x: 22, y: 10 });
+    expect(colonyInfo(st, def, ps).ratio).toBeGreaterThan(0.5);
+    colonyStep(st, def, ps, 60);
+    expect(ps.air).toBeGreaterThan(0);
+  });
+  test('a skilled worker beats automation', () => {
+    const { st, def, ps } = setup();
+    ps.structs.push({ id: 1, type: 'habitat', x: 10, y: 10 }, { id: 2, type: 'rig', x: 14, y: 10 }, { id: 3, type: 'solar', x: 18, y: 10 }, { id: 4, type: 'solar', x: 22, y: 10 });
+    const auto = colonyInfo(st, def, ps).rates.ore;
+    st.crew[1].loc = def.id; st.crew[1].job = '2'; st.crew[1].skills.miner = 3;
+    expect(colonyInfo(st, def, ps).rates.ore).toBeGreaterThan(auto * 2);
+  });
+  test('colonists without supplies wear down but never die; supplies restore them', () => {
+    const { st, def, ps } = setup();
+    ps.structs.push({ id: 1, type: 'habitat', x: 10, y: 10 });
+    st.crew[1].loc = def.id;
+    for (let i = 0; i < 100; i++) colonyStep(st, def, ps, 10);
+    expect(st.crew[1].hp).toBe(10);
+    ps.store.food = 20; ps.store.water = 20; ps.air = 120;
+    for (let i = 0; i < 20; i++) colonyStep(st, def, ps, 10);
+    expect(st.crew[1].hp).toBeGreaterThan(50);
+  });
+  test('catch-up simulates time away, storage is capped', () => {
+    const { st, def, ps } = setup();
+    ps.structs.push({ id: 1, type: 'habitat', x: 10, y: 10 }, { id: 2, type: 'rig', x: 14, y: 10 }, { id: 3, type: 'solar', x: 18, y: 10 }, { id: 4, type: 'solar', x: 22, y: 10 });
+    st.time += 100000;
+    colonyCatchUp(st, def, ps, () => 0.5);
+    const info = colonyInfo(st, def, ps);
+    const total = RES_IDS.reduce((n, r) => n + (ps.store[r] ?? 0), 0);
+    expect(total).toBeGreaterThan(0);
+    expect(total).toBeLessThanOrEqual(info.storeCap);
+    expect(ps.lastT).toBe(st.time);
+  });
+});

@@ -1,0 +1,62 @@
+# Driftlings
+
+A cute retro pixel-art space game: fly a ship with real momentum, mine asteroids, trade at
+stations, fight pausable tactical ship battles, land on procedurally generated planets, dig
+for minerals in side view, and build and staff a colony. "Driftlings" is a working title.
+
+## Run it
+
+```bash
+npm install
+npm run dev      # play at the printed localhost URL
+npm run build    # one self-contained file: dist/index.html
+npm test         # generation, economy and colony simulation tests
+```
+
+## Controls
+
+| Where  | Keys |
+| ------ | ---- |
+| Space  | `A`/`D` turn, `W` thrust, `S` brake, `Space` mining laser, `E` dock / land / salvage, `M` star map, `C` ship + crew. Thrusting and braking burn fuel; coasting is free |
+| Landing | `A`/`D` steer, `W` thrust over the planet's map, `E` land on the spot under the ship, `Q` back to orbit |
+| Planet | `A`/`D` walk, `W` jetpack (limited fuel: recharges slowly on the ground, fast at the ship or a habitat), hold `S` to dig down, walk into a wall to tunnel, `Space` zapper, `E` use, `B` build, `C` base |
+| Battle | `Space` pause, click an enemy room to aim, click crew then a room to move them, `+`/`-` to route power |
+
+Touch screens get on-screen buttons. Everything in menus is clickable.
+
+## How it is put together
+
+- `src/gen.ts` — the world definition. Galaxy, star systems, planets, each planet's world map
+  and the terrain at every landing site are pure functions of the seed, so the same seed
+  always rebuilds the same universe. `ORE_BASE` / `ORE_RICH` set how scarce ore is.
+- `src/state.ts` — the save file. Only what the player changed is stored (dug tiles,
+  buildings, mined asteroids, crew, cargo), keyed by seed-derived ids.
+- `src/colony.ts` — colony simulation as pure functions, run live while you are on the planet
+  and fast-forwarded when you come back.
+- `src/events.ts` — encounter framework: text nodes, choices, crew skill checks, loot, battles.
+- `src/modes/` — one file per way of playing: `space`, `descent` (choosing a landing site),
+  `planet`, `combat`, `station`, plus shared `screens` (dialogs, star map, ship screen).
+- `src/art.ts`, `src/core/gfx.ts` — every sprite, tile and the font are drawn in code from one
+  palette at one pixel scale. Text drawn inside a panel or button can never leave it: it is
+  cut short as a last resort and logged in `overflow`, which the play-tests check is empty. `src/data.ts` holds resources, parts, weapons and buildings.
+
+## What is in, and what is not
+
+Playable now: seeded 40-system galaxy; star systems with orbiting planets, an asteroid belt,
+a station, wrecks and pirates; momentum flight; asteroid mining; station market with
+per-station prices, shipyard with 10 upgradeable parts, crew for hire; tactical battles with
+power routing, shields, room targeting, crew stations and repairs; six landable planet types
+with their own air, gravity, weather, ore mix, wildlife and ruins; a world map per planet
+where you steer the lander to a landing site (forest, island, mountain peak, ice cap, dunes,
+crater...) that changes the soil, rock, ice, water, plants and ore you find there; digging,
+backpack, oxygen, storms, lava, swimming; ground temperature that the suit only tolerates
+within a range (rock shelters you from surface heat and cold, lava and the core are hot);
+volcanic worlds with smoking vents that erupt and throw lava bombs; 7 colony buildings with power, air, water, food and crew jobs; relics that
+turn into free upgrades; objectives; autosave.
+
+Simplified on purpose: one galaxy (not several); no boarding parties; wildlife has two body
+plans and three temperaments; weather is calm/storm cycles; crew have skills and levels but
+no traits, relationships or dialogue; one faction of pirates.
+
+Not started: factions and quests, crafting and research trees, music, underground colony
+automation beyond the mining rig, multiplayer.

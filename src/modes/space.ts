@@ -1,0 +1,348 @@
+// Mode A: top-down space flight inside one star system. Rotate + thrust with real momentum.
+import { g, view, rect, draw, drawRot, text, textW, button, bar, PAL, outline } from '../core/gfx';
+import { down, pressed, setTouchBtns, touch } from '../core/input';
+import { sfx } from '../core/audio';
+import { hash2 } from '../core/rng';
+import { game, Mode, push, toast, save, progress } from '../game';
+import { planetPos, PlanetDef, AsteroidDef, PirateDef, siteFromKey } from '../gen';
+import { addCargo, cargoCap, cargoUsed, maxHull, maxFuel, sysSave } from '../state';
+import { ResId, OBJECTIVES } from '../data';
+import { shipSprite, pirateSprite, wreckSprite, stationSprite, planetSprite, starSprite, asteroidSprite, resIcon } from '../art';
+import { galaxyMap, shipScreen, dialog } from './screens';
+import { stationMode } from './station';
+import { planetMode } from './planet';
+import { descentMode } from './descent';
+import { wreckEvent, pirateEvent, shipLost } from '../events';
+
+interface Ast { def: AsteroidDef; x: number; y: number; hp: number; rot: number }
+interface Pirate { def: PirateDef; x: number; y: number; vx: number; vy: number; angle: number; calm: number }
+interface Pickup { x: number; y: number; vx: number; vy: number; res: ResId; t: number }
+interface Bolt { x: number; y: number; vx: number; vy: number; t: number }
+interface Part { x: number; y: number; vx: number; vy: number; t: number; c: string }
+
+let asts: Ast[] = [], pirates: Pirate[] = [], pickups: Pickup[] = [], bolts: Bolt[] = [], parts: Part[] = [];
+let loadedSys = -1, fireCd = 0, bumpCd = 0, banner = 0, scoopCd = 0, autosave = 0, edgeWarn = 0;
+let prompt: { label: string; act: () => void } | null = null;
+
+function loadSystem() {
+  const sys = game.sys, ss = sysSave(game.st, sys.def.id);
+  asts = sys.asteroids.filter((a) => !ss.ast.includes(a.i)).map((a) => ({ def: a, x: Math.cos(a.ang) * a.r, y: Math.sin(a.ang) * a.r, hp: a.size * 2, rot: a.rot }));
+  pirates = sys.pirates.filter((p) => !ss.pirates.includes(p.i)).map((p) => ({ def: p, x: p.x, y: p.y, vx: 0, vy: 0, angle: 0, calm: 0 }));
+  pickups = []; bolts = []; parts = [];
+  loadedSys = sys.def.id;
+  banner = 4;
+}
+
+/** Put the ship just outside a body so it does not instantly re-trigger a landing. */
+export function placeShipNear(x: number, y: number, dist: number) {
+  const sh = game.st.ship, a = Math.atan2(y, x);
+  sh.x = x + Math.cos(a) * dist; sh.y = y + Math.sin(a) * dist; sh.vx = 0; sh.vy = 0;
+}
+export function resetSpace() {
+  loadedSys = -1;
+}
+
+function puff(x: number, y: number, n: number, c: string, sp = 40) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * 6.28, v = Math.random() * sp;
+    parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0.3 + Math.random() * 0.4, c });
+  }
+}
+
+/** Fuel burned per second of main-engine thrust (braking burns half). Coasting is free. */
+const FUEL_BURN = 0.05;
+let cargoFullShown = false; // the "cargo full" notice shows once each time the bay fills up
+
+function landOn(p: PlanetDef) {
+  sfx('ui');
+  push(descentMode(p)); // pick a landing site on the planet's map first
+}
+
+export const spaceMode: Mode = {
+  enter() {
+    if (loadedSys !== game.sys.def.id) loadSystem();
+    const st = game.st;
+    if (st.ship.x === 0 && st.ship.y === 0) {
+      const stn = game.sys.station;
+      const p = stn ? planetPos(stn, st.time) : planetPos(game.sys.planets[0], st.time);
+      placeShipNear(p.x, p.y, 90);
+    }
+    // resume a save made while standing on a planet
+    if (st.landed) {
+      const key = st.landed;
+      const p = game.sys.planets.find((q) => key.startsWith(q.id + '@'));
+      const def = p && siteFromKey(p, key, st.planets[key]?.legacy);
+      if (def) push(planetMode(def));
+      else st.landed = null;
+    }
+  },
+  resume() {
+    if (loadedSys !== game.sys.def.id) loadSystem();
+    save();
+  },
+  update(dt) {
+    const st = game.st, sh = st.ship, sys = game.sys;
+    st.time += dt;
+    fireCd -= dt; bumpCd -= dt; banner -= dt; scoopCd -= dt; edgeWarn -= dt;
+    if ((autosave += dt) > 20) { autosave = 0; save(); }
+
+    // ---- flight
+    const eng = sh.parts.engine, turn = 2.3 + 0.5 * sh.parts.gyro, acc = 70 + 28 * eng, vmax = 170 + 35 * eng;
+    if (down('ArrowLeft', 'KeyA')) sh.angle -= turn * dt;
+    if (down('ArrowRight', 'KeyD')) sh.angle += turn * dt;
+    const thrust = down('ArrowUp', 'KeyW'), dry = sh.fuel <= 0;
+    if (thrust) {
+      // an empty tank is never a dead end: emergency thrusters give a quarter of the push
+      const a = acc * (dry ? 0.25 : 1);
+      sh.vx += Math.cos(sh.angle) * a * dt;
+      sh.vy += Math.sin(sh.angle) * a * dt;
+      sh.fuel = Math.max(0, sh.fuel - FUEL_BURN * dt);
+      if (Math.random() < (dry ? 0.2 : 0.7))
+        parts.push({ x: sh.x - Math.cos(sh.angle) * 7, y: sh.y - Math.sin(sh.angle) * 7, vx: sh.vx - Math.cos(sh.angle) * 50 + (Math.random() - 0.5) * 20, vy: sh.vy - Math.sin(sh.angle) * 50 + (Math.random() - 0.5) * 20, t: 0.3, c: Math.random() < 0.5 ? PAL.y : PAL.o });
+    }
+    const brake = down('ArrowDown', 'KeyS');
+    if (brake && Math.hypot(sh.vx, sh.vy) > 4) sh.fuel = Math.max(0, sh.fuel - FUEL_BURN * 0.5 * dt);
+    if (dry) toast('OUT OF FUEL! LIMPING ON EMERGENCY THRUSTERS', PAL.r, 25);
+    else if (sh.fuel < 3) toast('FUEL IS LOW - REFUEL AT A STATION', PAL.y, 90);
+    const damp = Math.max(0, 1 - (brake ? 2.2 : 0.05) * dt);
+    sh.vx *= damp; sh.vy *= damp;
+    const sp = Math.hypot(sh.vx, sh.vy);
+    if (sp > vmax) { sh.vx *= vmax / sp; sh.vy *= vmax / sp; }
+    sh.x += sh.vx * dt; sh.y += sh.vy * dt;
+    const dC = Math.hypot(sh.x, sh.y);
+    if (dC > sys.radius) {
+      sh.vx -= (sh.x / dC) * 120 * dt; sh.vy -= (sh.y / dC) * 120 * dt;
+      if (edgeWarn <= 0) { toast('EDGE OF THE SYSTEM - PRESS M TO JUMP AWAY', PAL.y); edgeWarn = 8; }
+    }
+    if (dC < sys.star.r + 30) {
+      sh.hull -= 3 * dt;
+      toast('TOO CLOSE TO THE STAR!', PAL.r);
+      if (sh.hull <= 0) { shipLost('Your ship melted a little. A lot, actually.'); return; }
+    }
+
+    // ---- mining laser
+    if (down('Space') && fireCd <= 0) {
+      fireCd = 0.28;
+      bolts.push({ x: sh.x + Math.cos(sh.angle) * 8, y: sh.y + Math.sin(sh.angle) * 8, vx: sh.vx + Math.cos(sh.angle) * 280, vy: sh.vy + Math.sin(sh.angle) * 280, t: 0.55 });
+      sfx('shoot');
+    }
+    const ss = sysSave(st, sys.def.id);
+    for (const b of bolts) {
+      b.x += b.vx * dt; b.y += b.vy * dt; b.t -= dt;
+      for (const a of asts) {
+        const R = [0, 5, 7, 10][a.def.size];
+        if (Math.abs(a.x - b.x) < R && Math.abs(a.y - b.y) < R) {
+          b.t = 0;
+          a.hp -= 1 + (sh.parts.weapon - 1) * 0.5;
+          puff(b.x, b.y, 4, PAL.s);
+          sfx('hit');
+          if (a.hp <= 0) {
+            ss.ast.push(a.def.i);
+            puff(a.x, a.y, 12, '#9a8c8c', 60);
+            sfx('boom');
+            const n = a.def.size + (Math.random() < 0.4 ? 1 : 0);
+            for (let i = 0; i < n; i++) {
+              const an = Math.random() * 6.28;
+              pickups.push({ x: a.x, y: a.y, vx: Math.cos(an) * 25, vy: Math.sin(an) * 25, res: Math.random() < 0.75 ? a.def.ore : 'iron', t: 40 });
+            }
+          }
+          break;
+        }
+      }
+      for (const p of pirates) if (Math.hypot(p.x - b.x, p.y - b.y) < 9) { b.t = 0; p.calm = 0; puff(b.x, b.y, 4, PAL.r); }
+    }
+    bolts = bolts.filter((b) => b.t > 0);
+    asts = asts.filter((a) => a.hp > 0);
+
+    // ---- asteroid bumps
+    for (const a of asts) {
+      const R = [0, 5, 7, 10][a.def.size] + 4, dx = sh.x - a.x, dy = sh.y - a.y, d = Math.hypot(dx, dy);
+      if (d < R && d > 0) {
+        sh.x = a.x + (dx / d) * R; sh.y = a.y + (dy / d) * R;
+        const hard = Math.hypot(sh.vx, sh.vy) > 110;
+        sh.vx *= -0.3; sh.vy *= -0.3;
+        if (hard && bumpCd <= 0) { sh.hull -= 1; bumpCd = 1; sfx('hit'); toast('OUCH! HULL -1', PAL.r); if (sh.hull <= 0) { shipLost('You parked inside an asteroid.'); return; } }
+      }
+    }
+
+    // ---- pickups
+    const bayFull = cargoUsed(st) >= cargoCap(st);
+    if (!bayFull) cargoFullShown = false;
+    else if (!cargoFullShown) { cargoFullShown = true; toast('CARGO BAY FULL - SELL AT A STATION', PAL.y); } // once, as it fills
+    for (const p of pickups) {
+      const dx = sh.x - p.x, dy = sh.y - p.y, d = Math.hypot(dx, dy);
+      if (d < 46 && !bayFull) { p.vx += (dx / d) * 300 * dt; p.vy += (dy / d) * 300 * dt; }
+      p.vx *= 1 - 1.2 * dt; p.vy *= 1 - 1.2 * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.t -= dt;
+      if (d < 9) {
+        if (addCargo(st, p.res, 1)) { p.t = 0; st.stats.mined++; sfx('pick'); progress(); }
+      }
+    }
+    pickups = pickups.filter((p) => p.t > 0);
+    for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.t -= dt; }
+    parts = parts.filter((p) => p.t > 0);
+
+    // ---- pirates
+    for (const p of pirates) {
+      p.calm -= dt;
+      const dx = sh.x - p.x, dy = sh.y - p.y, d = Math.hypot(dx, dy);
+      if (p.calm <= 0 && d < 340) {
+        p.angle = Math.atan2(dy, dx);
+        p.vx += Math.cos(p.angle) * 85 * dt; p.vy += Math.sin(p.angle) * 85 * dt;
+      } else { p.vx *= 1 - dt; p.vy *= 1 - dt; }
+      const ps = Math.hypot(p.vx, p.vy), pmax = 120 + p.def.level * 12;
+      if (ps > pmax) { p.vx *= pmax / ps; p.vy *= pmax / ps; }
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      if (p.calm <= 0 && d < 16) {
+        sh.vx = sh.vy = p.vx = p.vy = 0;
+        p.calm = 25;
+        push(dialog(pirateEvent(p.def.level, (won) => {
+          if (won) { ss.pirates.push(p.def.i); pirates = pirates.filter((q) => q !== p); puff(p.x, p.y, 20, PAL.o, 80); }
+          else placeShipNear(sh.x, sh.y, 60);
+        })));
+        return;
+      }
+    }
+
+    // ---- what can we interact with?
+    prompt = null;
+    if (sys.station) {
+      const sp2 = planetPos(sys.station, st.time);
+      if (Math.hypot(sh.x - sp2.x, sh.y - sp2.y) < 46) prompt = { label: 'DOCK AT ' + sys.station.name, act: () => { sh.vx = sh.vy = 0; sfx('ui'); push(stationMode()); } };
+    }
+    for (const p of sys.planets) {
+      const pp = planetPos(p, st.time);
+      if (Math.hypot(sh.x - pp.x, sh.y - pp.y) < p.radius + 14) {
+        if (p.landable) prompt = { label: 'LAND ON ' + p.name, act: () => { sh.vx = sh.vy = 0; landOn(p); } };
+        else prompt = {
+          label: 'SCOOP GAS FROM ' + p.name,
+          act: () => {
+            if (scoopCd > 0) return toast('SCOOP IS RECHARGING', PAL.s);
+            const n = addCargo(st, 'gas', 4);
+            scoopCd = 30;
+            toast(n ? `SCOOPED ${n} GAS` : 'CARGO BAY FULL', n ? PAL.a : PAL.y);
+            if (n) sfx('pick');
+          },
+        };
+      }
+    }
+    for (const w of sys.wrecks) {
+      if (ss.wrecks.includes(w.i)) continue;
+      if (Math.hypot(sh.x - w.x, sh.y - w.y) < 30) prompt = { label: 'SALVAGE WRECK', act: () => { ss.wrecks.push(w.i); sh.vx = sh.vy = 0; push(dialog(wreckEvent(w.seed))); } };
+    }
+    if (prompt && pressed('KeyE', 'Enter')) prompt.act();
+    if (pressed('KeyM')) push(galaxyMap());
+    if (pressed('Tab', 'KeyC')) push(shipScreen());
+  },
+
+  draw() {
+    const st = game.st, sh = st.ship, sys = game.sys, W = view.w, H = view.h;
+    const camX = sh.x - W / 2, camY = sh.y - H / 2;
+    rect(0, 0, W, H, '#0c0d18');
+    // parallax starfield, hashed per cell so it is endless and stable
+    for (let layer = 0; layer < 3; layer++) {
+      const f = [0.15, 0.35, 0.6][layer], cell = 48, ox = camX * f, oy = camY * f;
+      const x0 = Math.floor(ox / cell), y0 = Math.floor(oy / cell);
+      for (let cy = y0; cy <= y0 + Math.ceil(H / cell) + 1; cy++)
+        for (let cx = x0; cx <= x0 + Math.ceil(W / cell) + 1; cx++) {
+          const h = hash2(sys.def.seed + layer * 31, cx, cy);
+          if (h > 0.62) continue;
+          const sx = cx * cell + hash2(layer + 5, cx, cy) * cell - ox, sy = cy * cell + hash2(layer + 9, cx, cy) * cell - oy;
+          rect(sx, sy, 1, 1, layer === 2 ? (h < 0.08 ? PAL.y : PAL.w) : layer === 1 ? PAL.s : PAL.d);
+          if (layer === 2 && h < 0.03) { rect(sx - 1, sy, 3, 1, PAL.w); rect(sx, sy - 1, 1, 3, PAL.w); }
+        }
+    }
+    const on = (x: number, y: number, r: number) => x - camX > -r && x - camX < W + r && y - camY > -r && y - camY < H + r;
+    // orbits
+    g.fillStyle = 'rgba(86,108,134,0.35)';
+    for (const p of sys.planets) {
+      const steps = Math.floor(p.orbitR * 0.5);
+      for (let i = 0; i < steps; i += 2) {
+        const a = (i / steps) * 6.2832, x = Math.cos(a) * p.orbitR - camX, y = Math.sin(a) * p.orbitR - camY;
+        if (x >= 0 && x < W && y >= 0 && y < H) g.fillRect(Math.round(x), Math.round(y), 1, 1);
+      }
+    }
+    const star = starSprite(sys.star.color, sys.star.r);
+    if (on(0, 0, star.width)) draw(star, -camX - star.width / 2, -camY - star.height / 2);
+    for (const p of sys.planets) {
+      const pp = planetPos(p, st.time);
+      if (!on(pp.x, pp.y, 60)) continue;
+      const s = planetSprite(p);
+      draw(s, pp.x - camX - s.width / 2, pp.y - camY - s.height / 2);
+      text(p.name, pp.x - camX, pp.y - camY + p.radius + 6, PAL.s, 1, true);
+    }
+    if (sys.station) {
+      const sp = planetPos(sys.station, st.time);
+      if (on(sp.x, sp.y, 40)) {
+        drawRot(stationSprite(), sp.x - camX, sp.y - camY, st.time * 0.15);
+        text(sys.station.name, sp.x - camX, sp.y - camY + 27, PAL.y, 1, true);
+      }
+    }
+    const ss = sysSave(st, sys.def.id);
+    for (const w of sys.wrecks) if (!ss.wrecks.includes(w.i) && on(w.x, w.y, 20)) drawRot(wreckSprite(), w.x - camX, w.y - camY, (w.seed % 628) / 100);
+    for (const a of asts) if (on(a.x, a.y, 14)) drawRot(asteroidSprite(a.def.size, a.def.ore, a.def.i % 3), a.x - camX, a.y - camY, a.rot + st.time * 0.1 * ((a.def.i % 5) - 2));
+    for (const p of pickups) if (p.t > 4 || Math.floor(p.t * 6) % 2) draw(resIcon(p.res), p.x - camX - 2, p.y - camY - 2);
+    for (const p of parts) rect(p.x - camX, p.y - camY, 1, 1, p.c);
+    for (const b of bolts) rect(b.x - camX - 1, b.y - camY - 1, 2, 2, PAL.l);
+    for (const p of pirates) if (on(p.x, p.y, 20)) {
+      drawRot(pirateSprite(), p.x - camX, p.y - camY, p.angle + Math.PI / 2);
+      if (p.calm <= 0 && Math.hypot(sh.x - p.x, sh.y - p.y) < 340 && Math.floor(st.time * 4) % 2) text('!', p.x - camX, p.y - camY - 16, PAL.r, 1);
+    }
+    drawRot(shipSprite(), W / 2, H / 2, sh.angle + Math.PI / 2);
+
+    // ---- edge markers for things off screen
+    const mark = (x: number, y: number, c: string, label: string) => {
+      const dx = x - sh.x, dy = y - sh.y;
+      if (Math.abs(dx) < W / 2 - 4 && Math.abs(dy) < H / 2 - 4) return;
+      const k = Math.min((W / 2 - 8) / Math.abs(dx || 1), (H / 2 - 22) / Math.abs(dy || 1));
+      const mx = W / 2 + dx * k, my = H / 2 + dy * k;
+      rect(mx - 2, my - 2, 4, 4, PAL.k); rect(mx - 1, my - 1, 2, 2, c);
+      if (label) text(label, Math.max(2, Math.min(W - textW(label) - 2, mx - textW(label) / 2)), my + (dy > 0 ? -10 : 4), c);
+    };
+    for (const p of sys.planets) { const pp = planetPos(p, st.time); mark(pp.x, pp.y, p.landable ? PAL.c : PAL.o, ''); }
+    if (sys.station) { const sp = planetPos(sys.station, st.time); mark(sp.x, sp.y, PAL.y, 'STATION'); }
+    if (st.obj === 0 && asts.length) {
+      let best = asts[0], bd = 1e9;
+      for (const a of asts) { const d = Math.hypot(a.x - sh.x, a.y - sh.y); if (d < bd) { bd = d; best = a; } }
+      mark(best.x, best.y, PAL.s, 'BELT');
+    }
+    for (const p of pirates) if (Math.hypot(sh.x - p.x, sh.y - p.y) < 500) mark(p.x, p.y, PAL.r, '');
+
+    // ---- HUD
+    rect(0, 0, W, 12, 'rgba(12,13,24,0.8)');
+    text('HULL', 3, 3, PAL.s); bar(29, 3, 34, 6, sh.hull / maxHull(st), sh.hull < maxHull(st) * 0.35 ? PAL.r : PAL.g);
+    text('FUEL', 68, 3, sh.fuel < 3 && Math.floor(st.time * 3) % 2 ? PAL.r : PAL.s); bar(94, 3, 26, 6, sh.fuel / maxFuel(st), sh.fuel < 3 ? PAL.r : PAL.o);
+    text(`CARGO ${cargoUsed(st)}/${cargoCap(st)}`, 126, 3, cargoUsed(st) >= cargoCap(st) ? PAL.y : PAL.w);
+    text(`~${Math.floor(st.credits)}`, 210, 3, PAL.y);
+    if (button(W - 56, 1, 24, 10, 'MAP')) push(galaxyMap());
+    if (button(W - 30, 1, 28, 10, 'SHIP')) push(shipScreen());
+    text('> ' + OBJECTIVES[st.obj], 3, 15, PAL.y, 0, true);
+
+    // minimap
+    const mr = 24, mx = W - mr - 4, my = H - mr - 4, sc = mr / sys.radius;
+    rect(mx - mr - 1, my - mr - 1, mr * 2 + 3, mr * 2 + 3, PAL.k);
+    outline(mx - mr - 1, my - mr - 1, mr * 2 + 3, mr * 2 + 3, PAL.e);
+    rect(mx - 1, my - 1, 2, 2, sys.star.color);
+    for (const p of sys.planets) { const pp = planetPos(p, st.time); rect(mx + pp.x * sc, my + pp.y * sc, p.landable ? 1 : 2, p.landable ? 1 : 2, p.landable ? PAL.c : PAL.o); }
+    if (sys.station) { const sp = planetPos(sys.station, st.time); rect(mx + sp.x * sc - 1, my + sp.y * sc - 1, 2, 2, PAL.y); }
+    for (const p of pirates) rect(mx + p.x * sc, my + p.y * sc, 1, 1, PAL.r);
+    if (Math.floor(st.time * 3) % 2) rect(Math.max(mx - mr, Math.min(mx + mr, mx + sh.x * sc)), Math.max(my - mr, Math.min(my + mr, my + sh.y * sc)), 1, 1, PAL.w);
+
+    if (prompt) {
+      const label = 'E: ' + prompt.label, w = textW(label) + 10;
+      if (button(W / 2 - w / 2, H / 2 + 22, w, 13, label)) prompt.act();
+    }
+    if (banner > 0) {
+      text(sys.def.name + ' SYSTEM', W / 2, 34, PAL.w, 1, true);
+      text(sys.star.name + (sys.def.danger ? ' - DANGER ' + '!'.repeat(sys.def.danger) : ' - SAFE SPACE'), W / 2, 44, sys.def.danger ? PAL.o : PAL.l, 1, true);
+    }
+    if (st.time < 25 && !touch.on) text('TURN: A/D  THRUST: W  BRAKE: S  LASER: SPACE', W / 2 - 26, H - 12, PAL.s, 1, true);
+    if (st.time < 25 && !touch.on) text('M: STAR MAP   C: SHIP + CREW', W / 2 - 26, H - 22, PAL.s, 1, true);
+    setTouchBtns([
+      { x: 4, y: H - 30, w: 26, h: 26, code: 'ArrowLeft', label: '<' }, { x: 34, y: H - 30, w: 26, h: 26, code: 'ArrowRight', label: '>' },
+      { x: W - 118, y: H - 30, w: 26, h: 26, code: 'ArrowDown', label: 'BRK' }, { x: W - 88, y: H - 30, w: 26, h: 26, code: 'Space', label: 'ZAP' },
+      { x: W - 118, y: H - 60, w: 56, h: 26, code: 'ArrowUp', label: 'THRUST' },
+    ]);
+  },
+};
+

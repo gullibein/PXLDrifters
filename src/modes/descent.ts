@@ -1,0 +1,126 @@
+// Landing approach: fly the lander over the planet's world map and pick where to set down.
+// The region you choose (forest, mountain peak, island, ice cap...) shapes the ground you get.
+import { g, view, rect, text, panel, button, draw, drawRot, outline, PAL } from '../core/gfx';
+import { down, pressed, setTouchBtns } from '../core/input';
+import { sfx } from '../core/audio';
+import { game, Mode, push, removeMode, toast } from '../game';
+import { PlanetDef, MW, MH, Site, siteAt, siteDef, siteKey, siteFromKey, planetPos } from '../gen';
+import { RES, ResId } from '../data';
+import { suitRange } from '../state';
+import { planetMapCanvas, MAP_CELL, shipSprite, flagSprite } from '../art';
+import { planetMode } from './planet';
+import { placeShipNear } from './space';
+
+export function descentMode(planet: PlanetDef): Mode {
+  const st = game.st, C = MAP_CELL, WW = MW * C, WH = MH * C;
+  const { big, mini } = planetMapCanvas(planet);
+  // your bases on this world (sites with at least one building)
+  const bases = Object.keys(st.planets)
+    .filter((k) => k.startsWith(planet.id + '@') && st.planets[k].structs.length)
+    .map((k) => { const m = /@(\d+),(\d+)$/.exec(k)!; return { key: k, cx: +m[1], cy: +m[2] }; });
+  // start over your first base, or over the middle of the map
+  const sh = { x: (bases[0]?.cx ?? MW / 2) * C + 3, y: (bases[0]?.cy ?? MH / 2) * C + 3 - (bases[0] ? 30 : 0), vx: 0, vy: 0, a: Math.PI / 2 };
+  sh.y = Math.max(10, sh.y);
+  let t = 0, cellKey = '', site: Site | null = null, base: (typeof bases)[number] | null = null;
+  game.dbg.lander = sh;
+  game.dbg.siteAt = (cx: number, cy: number) => siteAt(planet, cx, cy);
+
+  const backToOrbit = () => {
+    const p = planetPos(planet, st.time);
+    placeShipNear(p.x, p.y, planet.radius + 34);
+    removeMode(self);
+  };
+  const land = () => {
+    const def = base ? siteFromKey(planet, base.key, st.planets[base.key].legacy) : site ? siteDef(planet, site) : null;
+    if (!def) { toast('CANNOT LAND ON OPEN ' + (planet.type === 'lava' ? 'LAVA' : 'SEA'), PAL.y, 3); sfx('bad'); return; }
+    st.landed = def.id;
+    st.stats.landings++;
+    sfx('jump');
+    removeMode(self);
+    push(planetMode(def));
+  };
+
+  const self: Mode = {
+    update(dt) {
+      t += dt;
+      // same stick as in space, just slower and with air drag
+      if (down('ArrowLeft', 'KeyA')) sh.a -= 3 * dt;
+      if (down('ArrowRight', 'KeyD')) sh.a += 3 * dt;
+      if (down('ArrowUp', 'KeyW')) { sh.vx += Math.cos(sh.a) * 150 * dt; sh.vy += Math.sin(sh.a) * 150 * dt; }
+      const damp = Math.max(0, 1 - (down('ArrowDown', 'KeyS') ? 4 : 1.1) * dt);
+      sh.vx *= damp; sh.vy *= damp;
+      const sp = Math.hypot(sh.vx, sh.vy);
+      if (sp > 90) { sh.vx *= 90 / sp; sh.vy *= 90 / sp; }
+      sh.x = (sh.x + sh.vx * dt + WW) % WW; // the world wraps east-west
+      sh.y = Math.max(4, Math.min(WH - 4, sh.y + sh.vy * dt));
+      const cx = Math.floor(sh.x / C), cy = Math.floor(sh.y / C);
+      if (cx + ',' + cy !== cellKey) {
+        cellKey = cx + ',' + cy;
+        site = siteAt(planet, cx, cy);
+        base = bases.find((b) => Math.min(Math.abs(b.cx - cx), MW - Math.abs(b.cx - cx)) <= 2 && Math.abs(b.cy - cy) <= 2) ?? null;
+      }
+      if (pressed('KeyE', 'Enter')) land();
+      if (pressed('Escape', 'KeyQ')) backToOrbit();
+    },
+    draw() {
+      const W = view.w, H = view.h, PH = 40;
+      rect(0, 0, W, H, '#0c0d18');
+      const viewH = H - PH;
+      const camX = Math.round(sh.x - W / 2);
+      const camY = Math.round(WH <= viewH ? (WH - viewH) / 2 : Math.max(0, Math.min(WH - viewH, sh.y - viewH / 2)));
+      g.save();
+      g.beginPath(); g.rect(0, 0, W, viewH); g.clip();
+      for (let ox = -(((camX % WW) + WW) % WW); ox < W; ox += WW) draw(big, ox, -camY);
+      const sx = W / 2, sy = Math.round(sh.y - camY);
+      for (const b of bases) {
+        let bx = b.cx * C + 3 - camX;
+        bx = ((bx % WW) + WW) % WW;
+        if (bx > W) bx -= WW;
+        draw(flagSprite(), bx - 2, b.cy * C - camY - 4);
+      }
+      // landing marker on the ground, lander floating above its shadow
+      const ok = !!(site || base);
+      const pulse = Math.floor(t * 4) % 2;
+      outline(sx - 4 - pulse, sy - 4 - pulse, 9 + pulse * 2, 9 + pulse * 2, ok ? PAL.w : PAL.r);
+      rect(sx - 1, sy, 3, 1, ok ? PAL.w : PAL.r); rect(sx, sy - 1, 1, 3, ok ? PAL.w : PAL.r);
+      g.fillStyle = 'rgba(12,13,24,0.35)';
+      g.fillRect(Math.round(sx) - 4, sy - 2, 9, 5);
+      drawRot(shipSprite(), sx, sy - 14 + Math.sin(t * 3), sh.a + Math.PI / 2);
+      g.restore();
+
+      text('CHOOSE WHERE TO LAND ON ' + planet.name, 4, 3, PAL.w, 0, true);
+      // overview in the corner
+      const mx = W - mini.width - 4, my = 14;
+      rect(mx - 1, my - 1, mini.width + 2, mini.height + 2, PAL.k);
+      draw(mini, mx, my);
+      if (Math.floor(t * 3) % 2) rect(mx + Math.floor(sh.x / C / 2) - 1, my + Math.floor(sh.y / C / 2) - 1, 3, 3, PAL.w);
+      for (const b of bases) rect(mx + Math.floor(b.cx / 2), my + Math.floor(b.cy / 2), 1, 1, PAL.o);
+
+      panel(0, H - PH, W, PH);
+      const label = base ? 'YOUR BASE' : site ? site.label : planet.type === 'lava' ? 'LAVA SEA' : 'OPEN SEA';
+      text(label, 6, H - PH + 5, base ? PAL.o : site ? PAL.y : PAL.r);
+      if (site && !base) {
+        // local temperature, coloured by whether your suit can take it
+        const tC = siteDef(planet, site).tempC, [lo, hi] = suitRange(st);
+        text(`${tC}C`, W - 6, H - PH + 5, tC > hi ? PAL.r : tC < lo ? PAL.a : PAL.l, 2);
+      }
+      let info = 'NOWHERE TO SET DOWN HERE';
+      if (base) info = 'LAND NEXT TO YOUR BUILDINGS';
+      else if (site) {
+        const good = (Object.keys(site.mult) as ResId[]).filter((k) => site!.mult[k]! > 1.15 && (planet.rich[k] ?? 0) > 0.05).concat(Object.keys(site.add) as ResId[]);
+        info = good.length ? 'MORE ' + good.slice(0, 3).map((k) => RES[k].short).join(', ') : 'ORDINARY GROUND';
+        if (site.sea) info += '. BY THE ' + (planet.type === 'lava' ? 'LAVA' : 'SEA');
+        if (site.vents) info += '. ACTIVE VOLCANO';
+      }
+      text(info, 6, H - PH + 15, PAL.s);
+      if (button(W - 152, H - 17, 72, 13, 'LAND [E]', { off: !ok })) land();
+      if (button(W - 76, H - 17, 72, 13, 'ORBIT [Q]')) backToOrbit();
+      text('STEER: A/D   THRUST: W', 6, H - 13, PAL.d);
+      setTouchBtns([
+        { x: 4, y: H - PH - 30, w: 26, h: 26, code: 'ArrowLeft', label: '<' }, { x: 34, y: H - PH - 30, w: 26, h: 26, code: 'ArrowRight', label: '>' },
+        { x: W - 60, y: H - PH - 30, w: 56, h: 26, code: 'ArrowUp', label: 'THRUST' },
+      ]);
+    },
+  };
+  return self;
+}
