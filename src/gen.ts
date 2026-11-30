@@ -3,6 +3,7 @@
 // are stored separately in the save file and layered on top at runtime.
 import { RNG, hashStr, noise2, fbm, hash2 } from './core/rng';
 import { ResId, placeName, crewName, Skill, SKILLS } from './data';
+import { ALIENS, AlienKind } from './aliens';
 
 // ---------------------------------------------------------------- galaxy
 export interface SystemDef { id: number; name: string; x: number; y: number; seed: number; danger: number; star: number; hasStation: boolean }
@@ -73,7 +74,7 @@ export function genGalaxy(seed: string, count = 40): SystemDef[] {
 export type PlanetType = 'garden' | 'desert' | 'ice' | 'lava' | 'toxic' | 'barren' | 'gas';
 export type Atmo = 'breathable' | 'thin' | 'toxic' | 'none';
 export interface Lifeform {
-  name: string; kind: 'crawler' | 'floater'; temper: 'peaceful' | 'territorial' | 'hostile';
+  name: string; kind: AlienKind; look: number; temper: 'peaceful' | 'territorial' | 'hostile';
   zone: 'surface' | 'cave'; c1: string; c2: string; hp: number; dmg: number;
 }
 export interface PlanetDef {
@@ -108,25 +109,55 @@ const TEMP_RANGE: Record<Exclude<PlanetType, 'gas'>, [number, number]> = {
   garden: [8, 24], desert: [36, 62], ice: [-95, -45], lava: [110, 190], toxic: [30, 52], barren: [-85, 25],
 };
 const VOLCANIC_CHANCE: Record<Exclude<PlanetType, 'gas'>, number> = { garden: 0.15, desert: 0.25, ice: 0.15, lava: 1, toxic: 0.3, barren: 0.2 };
-const LIFE_NAMES = ['HOPPER', 'WOBBLE', 'SNOOT', 'GLIMMER', 'NIBBLER', 'PUFF', 'SKITTER', 'MOPE', 'BLORB', 'ZIZZ', 'GRUMP', 'TWITCH'];
 const LIFE_COLORS: [string, string][] = [['#a7f070', '#38b764'], ['#ff77a8', '#b13e53'], ['#73eff7', '#3b5dc9'], ['#ffcd75', '#ef7d57'], ['#f4f4f4', '#94b0c2'], ['#c28b5a', '#8b5a3c'], ['#b13e53', '#5d275d']];
+// how likely each kind is to be gentle, wary or aggressive
+const TEMPERS: Record<AlienKind, [Lifeform['temper'], number][]> = {
+  hopper: [['peaceful', 5], ['territorial', 2]],
+  grazer: [['peaceful', 1]],
+  flyer: [['peaceful', 4], ['hostile', 2]],
+  burrower: [['peaceful', 3], ['territorial', 3]],
+  climber: [['territorial', 3], ['hostile', 3]],
+  drake: [['territorial', 3], ['hostile', 2]],
+};
+const BASE_HP: Record<AlienKind, number> = { hopper: 1, grazer: 2, flyer: 1, burrower: 2, climber: 2, drake: 3 };
 
-function genLife(r: RNG, type: PlanetType, atmo: Atmo, chance: number): Lifeform[] {
+/**
+ * Which aliens live on a world. Each species has a body plan that decides how it behaves.
+ * The rules keep it believable: flyers need air to fly in, grazers need plants to eat,
+ * fire-breathers live where it is hot, and nothing that flies lives underground.
+ */
+function genLife(r: RNG, type: PlanetType, atmo: Atmo, chance: number, flora: number, volcanic: number): Lifeform[] {
   const out: Lifeform[] = [];
-  for (const zone of ['surface', 'cave'] as const) {
-    if (!r.chance(zone === 'surface' ? chance : chance * 0.7 + 0.2)) continue;
-    // Coherence rule: nothing peaceful grazes an airless surface; caves are meaner than meadows.
-    const hostileBias = (zone === 'cave' ? 2 : 0) + (type === 'toxic' || type === 'lava' ? 2 : 0) + (type === 'garden' ? -1 : 0);
-    if (zone === 'surface' && atmo === 'none' && !r.chance(0.3)) continue;
-    const temper = r.weighted([['peaceful', Math.max(0.5, 4 - hostileBias)], ['territorial', 2], ['hostile', 1 + hostileBias]] as const);
+  const hot = type === 'lava' || type === 'desert' || volcanic > 0;
+  const harsh = (type === 'toxic' || type === 'lava' ? 1 : 0) + (type === 'garden' ? -1 : 0);
+  const add = (kind: AlienKind, zone: 'surface' | 'cave') => {
+    const temper = r.weighted(TEMPERS[kind].map(([t, w]) => [t, t === 'peaceful' ? Math.max(0.5, w - harsh * 1.5) : w + harsh] as const));
     const [c1, c2] = r.pick(LIFE_COLORS);
     out.push({
-      name: placeName(r).slice(0, 4) + ' ' + r.pick(LIFE_NAMES),
-      kind: zone === 'cave' && r.chance(0.5) ? 'floater' : r.chance(0.2) ? 'floater' : 'crawler',
-      temper, zone, c1, c2,
-      hp: temper === 'peaceful' ? 1 : r.int(1, 3),
+      name: placeName(r).slice(0, 4) + ' ' + r.pick(ALIENS[kind].names),
+      kind, look: r.int(0, ALIENS[kind].looks.length - 1), temper, zone, c1, c2,
+      hp: BASE_HP[kind] + (temper === 'hostile' ? 1 : 0),
       dmg: temper === 'peaceful' ? 0 : r.int(6, 14),
     });
+  };
+  const pickSome = (opts: [AlienKind, number][], n: number, zone: 'surface' | 'cave') => {
+    for (let i = 0; i < n && opts.length; i++) {
+      const kind = r.weighted(opts);
+      opts.splice(opts.findIndex((o) => o[0] === kind), 1); // no two species of the same kind in one zone
+      add(kind, zone);
+    }
+  };
+  if (r.chance(atmo === 'none' ? chance * 0.3 : chance)) {
+    const opts: [AlienKind, number][] = [['hopper', 3], ['burrower', 1.5]];
+    if (flora > 0) opts.push(['grazer', 3]);
+    if (atmo !== 'none') opts.push(['flyer', 2.5]);
+    if (hot) opts.push(['drake', 2]);
+    pickSome(opts, r.int(1, flora > 1 ? 3 : 2), 'surface');
+  }
+  if (r.chance(chance * 0.7 + 0.2)) {
+    const opts: [AlienKind, number][] = [['climber', 4], ['burrower', 2]];
+    if (hot) opts.push(['drake', 2.5]);
+    pickSome(opts, r.int(1, 2), 'cave');
   }
   return out;
 }
@@ -152,7 +183,7 @@ export function genPlanet(sysSeed: number, sysId: number, index: number, orbitR:
   const weather = r.weighted(rule.weather);
   const rich: Partial<Record<ResId, number>> = {};
   for (const k in rule.rich) rich[k as ResId] = Math.max(0, rule.rich[k as ResId]! * r.range(0.6, 1.3));
-  return {
+  const planet: PlanetDef = {
     ...base, radius, landable: true,
     gravity: Math.round((0.55 + ((radius - 20) / 14) * 0.9) * 100) / 100, // bigger world = heavier
     atmo, temp: rule.temp, weather,
@@ -164,8 +195,10 @@ export function genPlanet(sysSeed: number, sysId: number, index: number, orbitR:
     // derived from the seed without drawing from `r`, so older worlds keep everything else unchanged
     tempC: Math.round(TEMP_RANGE[type][0] + (TEMP_RANGE[type][1] - TEMP_RANGE[type][0]) * Math.max(0, Math.min(1, heatHere / 1.2))),
     volcanic: type === 'lava' ? 0.6 + 0.4 * hash2(seed, 91, 17) : hash2(seed, 91, 17) < VOLCANIC_CHANCE[type] ? 0.35 + 0.5 * hash2(seed, 92, 17) : 0,
-    fauna: genLife(r, type, atmo, rule.life),
+    fauna: [], // filled in below, once flora and volcanism are known
   };
+  planet.fauna = genLife(r, type, atmo, rule.life, planet.flora, planet.volcanic);
+  return planet;
 }
 
 // ---------------------------------------------------------------- star systems

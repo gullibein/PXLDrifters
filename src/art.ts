@@ -3,6 +3,7 @@ import { PAL, sprite, flipX, mk, pxCircle } from './core/gfx';
 import { hash2, noise2, fbm } from './core/rng';
 import { PlanetDef, PlanetType, T, Lifeform, genPlanetMap, MW, MH, REGION } from './gen';
 import { ResId, RES, StructId } from './data';
+import { ALIENS } from './aliens';
 
 type Cv = HTMLCanvasElement;
 const cache = new Map<string, Cv>();
@@ -200,13 +201,11 @@ export function astronaut(frame: number, left: boolean): Cv {
   });
 }
 
-export function creatureSprite(lf: Lifeform, frame: number, left: boolean): Cv {
-  return memo(`crit:${lf.name}:${frame}:${left}`, () => {
-    const rows = lf.kind === 'crawler'
-      ? ['..1111..', '.111111.', '11wk1wk1', '11111111', '.222222.', frame ? '.2.22.2.' : '2..22..2']
-      : ['..111..', '.11111.', '1wk1wk1', '1111111', '1111111', frame ? '1.1.1.1' : '.1.1.1.', frame ? '.2.2.2.' : '2.2.2.2'];
-    const mad = lf.temper === 'hostile';
-    const s = sprite(mad ? rows.map((r, i) => (i === 2 ? r.replace(/w/g, 'y') : r)) : rows, { '1': lf.c1, '2': lf.c2 });
+export function creatureSprite(lf: Pick<Lifeform, 'kind' | 'look' | 'temper' | 'c1' | 'c2'>, frame: number, left: boolean): Cv {
+  return memo(`alien:${lf.kind}:${lf.look}:${lf.temper}:${lf.c1}:${lf.c2}:${frame}:${left}`, () => {
+    const look = ALIENS[lf.kind].looks[lf.look % ALIENS[lf.kind].looks.length];
+    // hostile species get yellow eyes so you can tell at a glance
+    const s = sprite(frame ? look.f1 : look.f0, { '1': lf.c1, '2': lf.c2, e: lf.temper === 'hostile' ? PAL.y : PAL.w, k: PAL.k, o: PAL.o });
     return left ? flipX(s) : s;
   });
 }

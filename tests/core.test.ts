@@ -3,6 +3,7 @@ import { genGalaxy, genSystem, genTerrain, genPlanetMap, siteAt, siteDef, siteFr
 import { newGame, addCargo, cargoCap, cargoUsed, planetSave, checkObjective, upgradeCost, suitRange, jetBurn } from '../src/state';
 import { colonyInfo, colonyStep, colonyCatchUp } from '../src/colony';
 import { RES, RES_IDS } from '../src/data';
+import { ALIENS, ALIEN_KINDS } from '../src/aliens';
 
 describe('procedural generation', () => {
   test('same seed rebuilds the same galaxy, systems and terrain', () => {
@@ -206,6 +207,42 @@ describe('hills, temperature and volcanoes', () => {
     let lava = 0, n = 0;
     for (let x = 2; x < TW - 2; x++) for (let y = TH - 6; y < TH - 2; y++) { n++; if (tiles[y * TW + x] === T.LAVA) lava++; }
     expect(lava / n).toBeGreaterThan(0.4);
+  });
+});
+
+describe('aliens', () => {
+  const planets = genGalaxy('ALIENS').flatMap((g) => genSystem(g).planets).filter((p) => p.landable);
+  const all = planets.flatMap((p) => p.fauna.map((f) => ({ p, f })));
+
+  test('every alien drawing is a clean rectangle and both frames match', () => {
+    for (const kind of ALIEN_KINDS) {
+      expect(ALIENS[kind].looks.length).toBeGreaterThanOrEqual(2);
+      for (const look of ALIENS[kind].looks) {
+        for (const frame of [look.f0, look.f1]) for (const row of frame) expect(row.length, `${kind}: "${row}"`).toBe(look.f0[0].length);
+        expect(look.f1.length).toBe(look.f0.length);
+        expect(look.f0.join('')).toMatch(/e/); // has an eye
+      }
+    }
+  });
+  test('a galaxy holds every kind of alien', () => {
+    const seen = new Set(all.map((x) => x.f.kind));
+    for (const kind of ALIEN_KINDS) expect(seen.has(kind), kind).toBe(true);
+  });
+  test('nothing flies underground, and flyers only live where there is air', () => {
+    for (const { p, f } of all) if (f.kind === 'flyer') { expect(f.zone).toBe('surface'); expect(p.atmo).not.toBe('none'); }
+  });
+  test('fire-breathers only live on hot or volcanic worlds, grazers only where plants grow', () => {
+    for (const { p, f } of all) {
+      if (f.kind === 'drake') expect(p.type === 'lava' || p.type === 'desert' || p.volcanic > 0).toBe(true);
+      if (f.kind === 'grazer') { expect(p.flora).toBeGreaterThan(0); expect(f.temper).toBe('peaceful'); expect(f.dmg).toBe(0); }
+      if (f.kind === 'climber') expect(f.zone).toBe('cave');
+    }
+  });
+  test('a world never has two species of the same kind in one zone', () => {
+    for (const p of planets) for (const zone of ['surface', 'cave']) {
+      const kinds = p.fauna.filter((f) => f.zone === zone).map((f) => f.kind);
+      expect(new Set(kinds).size).toBe(kinds.length);
+    }
   });
 });
 

@@ -46,6 +46,23 @@ Touch screens get on-screen buttons. Everything in menus is clickable.
   palette at one pixel scale. Text drawn inside a panel or button can never leave it: it is
   cut short as a last resort and logged in `overflow`, which the play-tests check is empty. `src/data.ts` holds resources, parts, weapons and buildings.
 
+## Aliens
+
+Six body plans, each with two looks and its own way of getting about (`src/aliens.ts` holds
+the drawings, `src/modes/wildlife.ts` the behaviour). Add `#aliens` to the page address to
+see them all side by side.
+
+| Kind | Where | What it does |
+| ---- | ----- | ------------ |
+| Hopper | surface | bounces across open ground in arcs |
+| Grazer | surface, where plants grow | plods about; always harmless |
+| Flyer | open sky, where there is air | glides above the ground and never goes under it; hostile ones swoop |
+| Climber | caves | clings to walls and ceilings and walks round corners |
+| Burrower | surface and caves | digs its own tunnels through soil and soft rock |
+| Fire drake | hot or volcanic worlds | breathes a jet of fire at anything close |
+
+Each species is peaceful, territorial or hostile; hostile ones have yellow eyes.
+
 ## What is in, and what is not
 
 Playable now: seeded 40-system galaxy; star systems with orbiting planets, an asteroid belt,
@@ -60,8 +77,7 @@ within a range (rock shelters you from surface heat and cold, lava and the core 
 volcanic worlds with smoking vents that erupt and throw lava bombs; 7 colony buildings with power, air, water, food and crew jobs; relics that
 turn into free upgrades; objectives; autosave.
 
-Simplified on purpose: one galaxy (not several); no boarding parties; wildlife has two body
-plans and three temperaments; weather is calm/storm cycles; crew have skills and levels but
+Simplified on purpose: one galaxy (not several); no boarding parties; weather is calm/storm cycles; crew have skills and levels but
 no traits, relationships or dialogue; one faction of pirates.
 
 Not started: factions and quests, crafting and research trees, music, underground colony

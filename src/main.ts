@@ -3,11 +3,13 @@ import { canvas, view, resize, rect, text, outline, textW, wrap, resetPanels, ov
 import { initInput, endFrame, touch, touchBtns, keys } from './core/input';
 import { game, setRoot, save } from './game';
 import { titleMode } from './modes/title';
+import { bestiaryMode } from './modes/bestiary';
 
 resize();
 window.addEventListener('resize', resize);
 initInput(canvas, view);
-setRoot(titleMode);
+// open the page with #aliens on the end to see every alien drawing side by side
+setRoot(location.hash === '#aliens' ? bestiaryMode : titleMode);
 window.addEventListener('beforeunload', save);
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 

@@ -5,17 +5,18 @@ import { down, pressed, setTouchBtns, touch } from '../core/input';
 import { sfx } from '../core/audio';
 import { RNG, hash2 } from '../core/rng';
 import { game, Mode, push, removeMode, toast, save, progress } from '../game';
-import { PlanetDef, genTerrain, planetPos, tempAt, STORM_TEMP, T, TW, TH, TILE, TILE_INFO, SEA_ROW, isSolid, Lifeform } from '../gen';
+import { PlanetDef, genTerrain, planetPos, tempAt, STORM_TEMP, T, TW, TH, TILE, TILE_INFO, SEA_ROW, isSolid } from '../gen';
 import { Bag, RES, RES_IDS, ResId, STRUCTS, STRUCT_IDS, StructId, OBJECTIVES } from '../data';
 import { addCargo, bagText, bagTotal, bestSkill, cargoCap, cargoUsed, o2Cap, packCap, planetSave, suitRange, jetBurn, Struct } from '../state';
 import { colonyCatchUp, colonyInfo, colonyStep, colonists } from '../colony';
-import { astronaut, BIOMES, AIRLESS, creatureSprite, hills, landedShip, structSprite, tileSet, chip, treeSprite } from '../art';
+import { astronaut, BIOMES, AIRLESS, hills, landedShip, structSprite, tileSet, chip, treeSprite } from '../art';
 import { dialog, crewRow } from './screens';
 import { relicEvent } from '../events';
 import { placeShipNear } from './space';
+import { makeWildlife } from './wildlife';
+import { ALIENS } from '../aliens';
 
 const PW = 6, PH = 8;
-interface Crit { lf: Lifeform; x: number; y: number; vy: number; dir: number; hp: number; t: number; gift: boolean; stun: number }
 interface Part { x: number; y: number; vx: number; vy: number; t: number; c: string }
 interface Wx { x: number; y: number; vx: number; vy: number; s: number; ph: number }
 /** How each kind of storm looks: particle count, wind (px/s), fall speed, side-to-side sway, shape, colours, and the haze it throws over the sky. */
@@ -65,6 +66,7 @@ export function planetMode(def: PlanetDef): Mode {
   game.dbg.astro = () => ({ jet: pl.jet, temp, hp: pl.hp, erupting, bombs: bombs.length, vents, x: pl.x, y: pl.y });
   game.dbg.erupt = () => { eruptT = 4.5; };
   game.dbg.storm = () => { stormOn = true; stormT = 30; };
+  game.dbg.warpPx = (x: number, y: number) => { pl.x = x; pl.y = y; pl.vx = pl.vy = 0; pl.hp = 100; };
   game.dbg.warp = (tx: number) => { pl.x = tx * 8; pl.y = surface[tx] * 8 - 40; pl.vy = 0; };
   const floats: { x: number; y: number; msg: string; c: string; t: number }[] = [];
 
@@ -94,22 +96,16 @@ export function planetMode(def: PlanetDef): Mode {
     return true;
   };
 
-  // ---- wildlife: spawned from the planet seed each visit
-  const crits: Crit[] = [];
-  {
-    const r = new RNG(def.seed + 5);
-    for (const lf of def.fauna) {
-      const want = lf.zone === 'surface' ? 5 : 8;
-      for (let i = 0, tries = 0; i < want && tries < 400; tries++) {
-        const tx = r.int(3, TW - 4);
-        const ty = lf.zone === 'surface' ? surface[tx] - 1 : r.int(surface[tx] + 8, TH - 6);
-        if (Math.abs(tx - shipTx) < 12 || isSolid(tileAt(tx, ty)) || tileAt(tx, ty) === T.LAVA || tileAt(tx, ty) === T.WATER) continue;
-        if (lf.zone === 'cave' && lf.kind === 'crawler' && !isSolid(tileAt(tx, ty + 1))) continue;
-        crits.push({ lf, x: tx * 8, y: ty * 8 + (lf.kind === 'crawler' ? 2 : 0), vy: 0, dir: r.chance(0.5) ? 1 : -1, hp: lf.hp, t: r.range(0, 6), gift: r.chance(0.4), stun: 0 });
-        i++;
-      }
-    }
-  }
+  // ---- wildlife: see wildlife.ts for how each kind of alien behaves
+  const wild = makeWildlife({
+    def, surface, shipTx, grav, tileAt, setTile, pl, say, puff,
+    safe: () => nearShip() || !!inStruct(['habitat']),
+    noDig: (tx, ty) => protectedTile(tx, ty) || Math.abs(tx - shipTx) < 8 || ps.structs.some((s) => tx >= s.x - 1 && tx <= s.x + 3 && ty >= s.y - 2 && ty <= s.y + 2),
+  });
+  const crits = wild.crits;
+  game.dbg.wild = wild;
+  game.dbg.surface = surface;
+  const petTarget = () => crits.find((c) => c.hp > 0 && c.lf.temper === 'peaceful' && Math.hypot(c.x + c.w / 2 - pl.x - 3, c.y + c.h / 2 - pl.y - 4) < 14);
 
   function deposit() {
     if (!packN()) return;
@@ -289,51 +285,25 @@ export function planetMode(def: PlanetDef): Mode {
       for (const z of zaps) {
         z.x += z.vx * dt; z.t -= dt;
         if (solidPx(z.x, z.y)) z.t = 0;
-        for (const c of crits) if (c.hp > 0 && Math.abs(c.x + 4 - z.x) < 6 && Math.abs(c.y + 3 - z.y) < 6) {
+        for (const c of crits) if (c.hp > 0 && Math.abs(c.x + c.w / 2 - z.x) < c.w / 2 + 2 && Math.abs(c.y + c.h / 2 - z.y) < c.h / 2 + 2) {
           z.t = 0; c.hp--; c.stun = 0.6;
-          puff(c.x + 4, c.y + 3, 6, c.lf.c1);
+          puff(c.x + c.w / 2, c.y + c.h / 2, 6, c.lf.c1);
           sfx('hit');
           if (c.hp <= 0) { toPack('bio'); if (c.lf.temper === 'peaceful') say('...OH NO', PAL.s); }
         }
       }
       zaps = zaps.filter((z) => z.t > 0);
 
-      // ---- creatures
-      for (const c of crits) {
-        if (c.hp <= 0) continue;
-        c.t += dt; c.stun -= dt;
-        const dx = pl.x - c.x, dy = pl.y - c.y, dist = Math.hypot(dx, dy);
-        const angry = c.lf.temper === 'hostile' ? dist < 80 : c.lf.temper === 'territorial' ? dist < 30 : false;
-        if (c.stun > 0) continue;
-        if (c.lf.kind === 'crawler') {
-          if (angry && Math.abs(dy) < 20) c.dir = Math.sign(dx) || 1;
-          const sp = angry ? 30 : 9;
-          const fx = c.x + (c.dir > 0 ? 8 : -1) + c.dir * sp * dt;
-          if (solidPx(fx, c.y + 3) || fx < 8 || fx > TW * 8 - 9) c.dir = -c.dir;
-          else c.x += c.dir * sp * dt;
-          if (!solidPx(c.x + 1, c.y + 6) && !solidPx(c.x + 6, c.y + 6)) { c.vy = Math.min(200, c.vy + grav * dt); c.y += c.vy * dt; }
-          else { c.vy = 0; c.y = Math.floor((c.y + 6) / 8) * 8 - 6; }
-        } else {
-          let vx = c.dir * 10, vy = Math.sin(c.t * 2) * 8;
-          if (angry) { vx = (dx / (dist || 1)) * 28; vy = (dy / (dist || 1)) * 28; }
-          if (solidPx(c.x + 3 + Math.sign(vx) * 5 + vx * dt, c.y + 3)) { c.dir = -c.dir; vx = 0; }
-          if (solidPx(c.x + 3, c.y + 3 + Math.sign(vy) * 5 + vy * dt)) vy = 0;
-          c.x += vx * dt; c.y += vy * dt;
-        }
-        if (c.lf.dmg > 0 && angry && pl.hurt <= 0 && Math.abs(dx) < 7 && Math.abs(dy) < 8) {
-          pl.hp -= c.lf.dmg; pl.hurt = 1; pl.vy = -70;
-          sfx('hit'); say('-' + c.lf.dmg, PAL.r);
-        }
-      }
+      wild.update(dt);
 
       // ---- interactions
       const here = tileAt(cx, cy), habitat = inStruct(['habitat']);
-      const pet = crits.find((c) => c.hp > 0 && c.lf.temper === 'peaceful' && Math.hypot(c.x - pl.x, c.y - pl.y) < 12);
+      const pet = petTarget();
       if (nearShip() || inStruct(['habitat', 'depot'])) deposit();
       if (pressed('KeyE', 'Enter') && ui === 'none') {
         if (nearShip()) return launch();
         if (pet) {
-          floats.push({ x: pet.x + 4, y: pet.y - 6, msg: '{', c: PAL.P, t: 1 });
+          floats.push({ x: pet.x + pet.w / 2, y: pet.y - 6, msg: '{', c: PAL.P, t: 1 });
           sfx('pick');
           if (pet.gift) { pet.gift = false; if (toPack('bio')) toast('THE ' + pet.lf.name + ' GIVES YOU A SLIMY GIFT', PAL.l); }
         } else if (here === T.PLANT) {
@@ -364,7 +334,7 @@ export function planetMode(def: PlanetDef): Mode {
             if (tileAt(cx + dx, cy + dy) === T.LAVA) { const d = Math.hypot(dx, dy); if (d < 6.5) lavaHeat += 16 * Math.pow(1 - d / 6.5, 2); }
         lavaHeat = Math.min(260, lavaHeat);
       }
-      let target = tempAt(def, depthT, frac) + lavaHeat;
+      let target = tempAt(def, depthT, frac) + lavaHeat + wild.heat; // fire breath counts too
       if (stormOn && exposed) target += STORM_TEMP[def.weather] ?? 0;
       if (erupting > 0 && exposed && Math.abs(cx - ventX) < 30) target += 35;
       if (here === T.WATER) target = (target + 12) / 2; // water takes the edge off
@@ -498,10 +468,7 @@ export function planetMode(def: PlanetDef): Mode {
         outline(gx * 8 - camX, (gy - 1) * 8 - camY, 24, 16, canPlace(gx, gy) ? PAL.l : PAL.r);
       }
       // creatures, player
-      for (const c of crits) if (c.hp > 0) {
-        if (c.stun > 0 && Math.floor(time * 12) % 2) continue;
-        draw(creatureSprite(c.lf, Math.floor(c.t * 4) % 2, c.dir < 0), c.x - camX, c.y - camY);
-      }
+      wild.draw(camX, camY, time);
       if (pl.hurt <= 0 || Math.floor(time * 14) % 2) draw(astronaut(pl.ground && pl.vx ? 1 + (Math.floor(pl.walk) % 2) : 0, pl.face < 0), pl.x - camX - (pl.face < 0 ? 1 : 0), pl.y - camY);
       for (const z of zaps) rect(z.x - camX - 2, z.y - camY, 4, 1, PAL.a);
       for (const p of smoke) rect(p.x - camX, p.y - camY, p.t > 0.8 ? 2 : 1, p.t > 0.8 ? 2 : 1, p.c);
@@ -585,7 +552,7 @@ export function planetMode(def: PlanetDef): Mode {
         text((def.site ? def.site.label + ' ON ' : 'PLANET ') + def.name, W / 2, 38, PAL.w, 1, true);
         text(`${def.type.toUpperCase()} - ${def.temp} ${def.tempC}C - GRAVITY ${def.gravity}G`, W / 2, 48, PAL.s, 1, true);
         text(`AIR: ${def.atmo.toUpperCase()}   WEATHER: ${def.weather}`, W / 2, 58, breathable ? PAL.l : PAL.o, 1, true);
-        if (def.fauna.length) text('LIFE SIGNS: ' + def.fauna.map((f) => f.temper.toUpperCase()).join(', '), W / 2, 68, PAL.P, 1, true);
+        if (def.fauna.length) text('LIFE: ' + [...new Set(def.fauna.map((f) => ALIENS[f.kind].plural))].join(', '), W / 2, 68, PAL.P, 1, true);
         const okT = def.tempC <= hotLim && def.tempC >= coldLim;
         text(okT ? `YOUR SUIT IS SAFE FROM ${coldLim}C TO ${hotLim}C` : `TOO ${def.tempC > hotLim ? 'HOT' : 'COLD'} FOR YOUR SUIT (SAFE ${coldLim}C TO ${hotLim}C)`, W / 2, 78, okT ? PAL.l : PAL.o, 1, true);
         if (vents.length) text('ACTIVE VOLCANO NEARBY!', W / 2, 88, PAL.o, 1, true);
@@ -597,7 +564,7 @@ export function planetMode(def: PlanetDef): Mode {
       }
       if (ui === 'none') {
         const here = tileAt(Math.floor((pl.x + 3) / 8), Math.floor((pl.y + 4) / 8));
-        const hint = nearShip() ? 'E: LAUNCH INTO ORBIT' : here === T.PLANT ? 'E: PICK PLANT' : here === T.WATER && def.type !== 'toxic' ? 'E: COLLECT WATER' : crits.some((c) => c.hp > 0 && c.lf.temper === 'peaceful' && Math.hypot(c.x - pl.x, c.y - pl.y) < 12) ? 'E: SAY HELLO' : '';
+        const hint = nearShip() ? 'E: LAUNCH INTO ORBIT' : here === T.PLANT ? 'E: PICK PLANT' : here === T.WATER && def.type !== 'toxic' ? 'E: COLLECT WATER' : petTarget() ? 'E: SAY HELLO' : '';
         if (hint) { const w = textW(hint) + 10; if (button(W / 2 - w / 2, H / 2 + 20, w, 13, hint) && nearShip()) launch(); }
       }
 
