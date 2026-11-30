@@ -17,6 +17,8 @@ import { makeWildlife } from './wildlife';
 import { ALIENS } from '../aliens';
 
 const PW = 6, PH = 8;
+/** Touch: how far (game pixels) a swipe must go to count, and how far its start point lets the finger get ahead. */
+const SWIPE_MIN = 5, SWIPE_REACH = 16;
 interface Part { x: number; y: number; vx: number; vy: number; t: number; c: string }
 interface Wx { x: number; y: number; vx: number; vy: number; s: number; ph: number }
 /** How each kind of storm looks: particle count, wind (px/s), fall speed, side-to-side sway, shape, colours, and the haze it throws over the sky. */
@@ -53,6 +55,7 @@ export function planetMode(def: PlanetDef): Mode {
   let pack: Bag = {};
   let digKey = -1, digT = 0, digNeed = 1;
   let packFullShown = false;
+  let zapsFired = 0;
   let wantUse = false; // the on-screen prompt button was pressed
   const camSeen = { x: 0, y: 0 }; // where the camera was when last drawn (to read finger positions) // the "backpack full" notice shows once each time it fills up
   let ui: 'none' | 'build' | 'colony' = 'none', buildSel = 0;
@@ -67,6 +70,7 @@ export function planetMode(def: PlanetDef): Mode {
   let wxRamp = 0, wxTime = 0, flash = 0;
   game.dbg.astro = () => ({ jet: pl.jet, temp, hp: pl.hp, erupting, bombs: bombs.length, vents, x: pl.x, y: pl.y });
   game.dbg.erupt = () => { eruptT = 4.5; };
+  game.dbg.zapCount = () => zapsFired;
   game.dbg.storm = () => { stormOn = true; stormT = 30; };
   game.dbg.warpPx = (x: number, y: number) => { pl.x = x; pl.y = y; pl.vx = pl.vy = 0; pl.hp = 100; };
   game.dbg.warp = (tx: number) => { pl.x = tx * 8; pl.y = surface[tx] * 8 - 40; pl.vy = 0; };
@@ -235,11 +239,17 @@ export function planetMode(def: PlanetDef): Mode {
       // ---- movement
       let L = down('ArrowLeft', 'KeyA'), R = down('ArrowRight', 'KeyD'), U = down('ArrowUp', 'KeyW'), D = down('ArrowDown', 'KeyS');
       if (gest.n >= 1) {
-        // touch: hold a finger where you want to go, relative to the astronaut -
-        // to one side to walk (and tunnel), above to use the jetpack, below to dig down
-        const fx = gest.pts[0].x - (pl.x + 3 - camSeen.x), fy = gest.pts[0].y - (pl.y + 4 - camSeen.y);
-        if (fx < -8) L = true; else if (fx > 8) R = true;
-        if (fy < -14) U = true; else if (fy > 14 && Math.abs(fx) < 20) D = true;
+        // touch: swipe and keep the finger down - sideways walks (and tunnels), up flies,
+        // down drills. The swipe is measured from where the finger started; on a long swipe
+        // that start point trails along behind, so reversing only takes a short flick back.
+        const f = gest.pts[0];
+        let sx = f.x - f.sx, sy = f.y - f.sy;
+        const far = Math.hypot(sx, sy);
+        if (far > SWIPE_REACH) { f.sx = f.x - (sx / far) * SWIPE_REACH; f.sy = f.y - (sy / far) * SWIPE_REACH; sx = f.x - f.sx; sy = f.y - f.sy; }
+        const ax = Math.abs(sx), ay = Math.abs(sy);
+        if (ax > SWIPE_MIN && ax >= ay * 0.6) { if (sx < 0) L = true; else R = true; }
+        if (sy < -SWIPE_MIN && ay >= ax * 0.6) U = true;
+        if (sy > SWIPE_MIN && ay > ax) D = true; // drilling down wants a clearly downward swipe
       }
       const locked = ui === 'colony';
       if (packN() < packCap(st)) packFullShown = false;
@@ -290,8 +300,15 @@ export function planetMode(def: PlanetDef): Mode {
       if (!digging) { digKey = -1; digT = 0; }
 
       // ---- zapper
-      if (pressed('Space', 'KeyX') && pl.zapCd <= 0 && !locked) {
+      // touch: a second finger on the screen shoots, toward whichever side of you it is on
+      const twoFingers = gest.n >= 2 && !locked;
+      if (twoFingers && pl.zapCd <= 0) {
+        const side = gest.pts[1].x - (pl.x + 3 - camSeen.x);
+        if (Math.abs(side) > 10) pl.face = Math.sign(side);
+      }
+      if ((pressed('Space', 'KeyX') || twoFingers) && pl.zapCd <= 0 && !locked) {
         pl.zapCd = 0.35;
+        zapsFired++;
         zaps.push({ x: pl.x + 3 + pl.face * 4, y: pl.y + 3, vx: pl.face * 170, t: 0.32 });
         sfx('zap');
       }
@@ -486,6 +503,13 @@ export function planetMode(def: PlanetDef): Mode {
       wild.draw(camX, camY, time);
       if (pl.hurt <= 0 || Math.floor(time * 14) % 2) draw(astronaut(pl.ground && pl.vx ? 1 + (Math.floor(pl.walk) % 2) : 0, pl.face < 0), pl.x - camX - (pl.face < 0 ? 1 : 0), pl.y - camY);
       for (const z of zaps) rect(z.x - camX - 2, z.y - camY, 4, 1, PAL.a);
+      if (gest.n >= 1 && ui !== 'colony') {
+        // show the swipe: a ring where it started and a knob where the finger is now
+        const f = gest.pts[0];
+        for (let k = 0; k < 12; k++) rect(f.sx + Math.cos((k / 12) * 6.283) * SWIPE_REACH, f.sy + Math.sin((k / 12) * 6.283) * SWIPE_REACH, 1, 1, 'rgba(244,244,244,0.5)');
+        rect(f.x - 2, f.y - 2, 5, 5, 'rgba(244,244,244,0.55)');
+        rect(f.sx, f.sy, 1, 1, 'rgba(244,244,244,0.5)');
+      }
       for (const p of smoke) rect(p.x - camX, p.y - camY, p.t > 0.8 ? 2 : 1, p.t > 0.8 ? 2 : 1, p.c);
       for (const b of bombs) { rect(b.x - camX - 1, b.y - camY - 1, 3, 3, PAL.o); rect(b.x - camX, b.y - camY, 1, 1, PAL.y); }
       for (const p of parts) rect(p.x - camX, p.y - camY, 1, 1, p.c);
@@ -582,9 +606,9 @@ export function planetMode(def: PlanetDef): Mode {
         else if (def.volcanic > 0) notes.push(['THIS WORLD IS VOLCANIC', PAL.o]);
         let by = hudBottom + 14;
         for (const [msg, colr] of notes) for (const line of wrap(msg, W - 10)) { text(line, W / 2, by, colr, 1, true); by += 10; }
-        const tips = touch.on ? ['HOLD A FINGER WHERE YOU WANT TO GO:', 'TO THE SIDE TO WALK, ABOVE TO FLY, BELOW TO DIG'] : ['MOVE: A/D   JETPACK: W   ZAP: SPACE', 'DIG: HOLD S, OR WALK INTO A WALL'];
+        const tips = touch.on ? ['SWIPE AND HOLD: SIDEWAYS TO WALK, UP TO FLY, DOWN TO DRILL', 'TOUCH WITH A SECOND FINGER TO SHOOT'] : ['MOVE: A/D   JETPACK: W   ZAP: SPACE', 'DIG: HOLD S, OR WALK INTO A WALL'];
         const help = tips.flatMap((l) => wrap(l, W - 8));
-        help.forEach((l, i) => text(l, W / 2, H - 4 - (help.length - i) * 10 - (touch.on ? 24 : 0), PAL.w, 1, true));
+        help.forEach((l, i) => text(l, W / 2, H - 4 - (help.length - i) * 10, PAL.w, 1, true));
       }
       if (ui === 'none') {
         const here = tileAt(Math.floor((pl.x + 3) / 8), Math.floor((pl.y + 4) / 8));
@@ -615,8 +639,7 @@ export function planetMode(def: PlanetDef): Mode {
       }
       if (ui === 'colony' && W >= 300) drawColony(W, H);
 
-      // the only button left on a touch screen: moving, flying and digging are a held finger
-      setTouchBtns([{ x: W - 44, y: H - 24, w: 40, h: 20, code: 'Space', label: 'ZAP' }]);
+      setTouchBtns([]); // no buttons on a touch screen: it is all swipes, plus a second finger to shoot
     },
   };
 

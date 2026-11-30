@@ -32,8 +32,8 @@ On a touch screen:
 
 - **Ship and lander:** swipe sideways to turn, hold two fingers down to thrust. The mining
   laser fires by itself when a rock is lined up. One small BRAKE button.
-- **Astronaut:** hold a finger where you want to go, relative to the astronaut: to the side
-  to walk (and tunnel), above to use the jetpack, below to dig down. One small ZAP button.
+- **Astronaut:** swipe and keep your finger down: sideways to walk (and tunnel), up to fly,
+  down to drill. Lift to stop. Touch with a second finger to shoot, toward the side it is on.
 - **Everything else:** tap it. Prompts such as LAND or LAUNCH are buttons.
 
 On a small screen held upright, the flying, landing and walking screens zoom in so a game

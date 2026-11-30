@@ -12,8 +12,9 @@ export const touch = { on: false };
 // A finger that lands on a button or panel is "ui" and plays no part in steering. The rest
 // are gesture fingers: gest.n is how many are down, gest.pts where they are, and gest.dx/dy
 // how far they have slid since the last frame (a swipe).
-const fingers = new Map<number, { x: number; y: number; ui: boolean }>();
-export const gest = { n: 0, dx: 0, dy: 0, pts: [] as { x: number; y: number }[] };
+// (sx, sy) is where the finger came down; a screen may move it to follow a long swipe.
+const fingers = new Map<number, { x: number; y: number; sx: number; sy: number; ui: boolean }>();
+export const gest = { n: 0, dx: 0, dy: 0, pts: [] as { x: number; y: number; sx: number; sy: number }[] };
 function syncGest() {
   gest.pts = [...fingers.values()].filter((f) => !f.ui);
   gest.n = gest.pts.length;
@@ -84,7 +85,7 @@ export function initInput(canvas: HTMLCanvasElement, view: { w: number; h: numbe
         }
     }
     if (e.pointerType === 'touch') {
-      fingers.set(e.pointerId, { x: mouse.x, y: mouse.y, ui: false });
+      fingers.set(e.pointerId, { x: mouse.x, y: mouse.y, sx: mouse.x, sy: mouse.y, ui: false });
       mouse.id = e.pointerId;
     }
     mouse.down = true;
