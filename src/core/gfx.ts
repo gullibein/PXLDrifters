@@ -11,20 +11,15 @@ export const canvas = document.getElementById('game') as HTMLCanvasElement;
 export const g = canvas.getContext('2d')!;
 export const view = { w: 320, h: 180, scale: 2 };
 
-/** Panels are laid out for a view at least this wide; play screens can make do with less. */
-export const PANEL_W = 320, PLAY_W = 190;
-let needW = PANEL_W;
 /**
- * Size the canvas. Normally the view is at least 320x180 game pixels. On a small screen
- * (a phone held upright) that would make each game pixel tiny, so a screen that can work in
- * a narrower view (minW) is zoomed in until a game pixel is about two screen points across.
+ * Size the canvas: one grid of game pixels for the whole game, the same on every screen.
+ * The view is at least 320x180 game pixels, and each game pixel is a whole number of real
+ * screen pixels, so nothing is ever blurred or drawn at a different resolution.
  */
-export function resize(minW: number = needW) {
-  needW = minW;
+export function resize() {
   const dpr = window.devicePixelRatio || 1;
   const W = window.innerWidth, H = window.innerHeight;
-  let s = Math.max(1, Math.floor(Math.min((W * dpr) / PANEL_W, (H * dpr) / 180)));
-  if (s / dpr < 2 && minW < PANEL_W) s = Math.max(s, Math.min(Math.floor(Math.min((W * dpr) / minW, (H * dpr) / 180)), Math.ceil(2 * dpr)));
+  const s = Math.max(1, Math.floor(Math.min((W * dpr) / 320, (H * dpr) / 180)));
   view.scale = s / dpr;
   view.w = Math.ceil((W * dpr) / s);
   view.h = Math.ceil((H * dpr) / s);
@@ -235,7 +230,7 @@ export function panel(x: number, y: number, w: number, h: number, title?: string
  * ui.kbNav   - the focus was last moved with the arrow keys.
  * ui.spaceReserved - a panel that keeps Space for itself (battle pause) unless the arrows are in use.
  */
-export const ui = { enabled: true, nav: false, miss: '', kbNav: false, spaceReserved: false };
+export const ui = { enabled: true, nav: false, miss: '', kbNav: false, spaceReserved: false, overButton: false };
 interface Zone { x: number; y: number; w: number; h: number; def: boolean }
 let zones: Zone[] = [], prevZones: Zone[] = [], focus: Zone | null = null, act = false;
 const sameZone = (a: Zone, x: number, y: number, w: number, h: number) => a.x === x && a.y === y && a.w === w && a.h === h;
@@ -245,6 +240,7 @@ export function uiBegin() {
   prevZones = zones;
   zones = [];
   ui.miss = '';
+  ui.overButton = false;
   act = false;
   const spaceReserved = ui.spaceReserved;
   ui.spaceReserved = false;
@@ -292,6 +288,7 @@ export function hover(x: number, y: number, w: number, h: number): boolean {
 export function press(x: number, y: number, w: number, h: number, def = false): boolean {
   x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
   if (!ui.enabled) return false;
+  if (hover(x, y, w, h)) ui.overButton = true; // the pixel cursor lights up over anything pressable
   if (ui.nav) {
     zones.push({ x, y, w, h, def });
     if (input.kb && focus && sameZone(focus, x, y, w, h)) {

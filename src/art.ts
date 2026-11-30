@@ -486,3 +486,11 @@ export function treeSprite(type: PlanetType, variant: number): Cv {
     return c;
   });
 }
+
+/** The mouse pointer, drawn in game pixels. It turns yellow over anything you can press. */
+export function cursorSprite(over: boolean): Cv {
+  return memo('cursor:' + over, () => sprite(
+    ['k.......', 'kk......', 'kwk.....', 'kwwk....', 'kwwwk...', 'kwwwwk..', 'kwwwwwk.', 'kwwwkkkk', 'kwkwk...', 'kk.kwk..', '....kk..'],
+    { w: over ? PAL.y : PAL.w, k: PAL.k },
+  ));
+}

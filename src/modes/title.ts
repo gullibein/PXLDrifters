@@ -1,5 +1,5 @@
 // Title screen: continue, or start a new seeded universe.
-import { view, rect, text, wrap, bigText, button, drawRot, draw, ui, PAL, PLAY_W } from '../core/gfx';
+import { view, rect, text, wrap, bigText, button, drawRot, draw, ui, PAL } from '../core/gfx';
 import { setTouchBtns } from '../core/input';
 import { sfx } from '../core/audio';
 import { hash2 } from '../core/rng';
@@ -24,7 +24,6 @@ function begin(st: ReturnType<typeof newGame>) {
 }
 
 export const titleMode: Mode = {
-  minW: PLAY_W,
   enter() {
     saved = loadGame();
   },

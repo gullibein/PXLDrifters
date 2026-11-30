@@ -1,6 +1,6 @@
 // Landing approach: fly the lander over the planet's world map and pick where to set down.
 // The region you choose (forest, mountain peak, island, ice cap...) shapes the ground you get.
-import { g, view, rect, text, wrap, panel, button, draw, drawRot, outline, PAL, PLAY_W } from '../core/gfx';
+import { g, view, rect, text, wrap, panel, button, draw, drawRot, outline, PAL } from '../core/gfx';
 import { down, pressed, setTouchBtns, touch, gest } from '../core/input';
 import { sfx } from '../core/audio';
 import { game, Mode, push, removeMode, toast } from '../game';
@@ -41,13 +41,12 @@ export function descentMode(planet: PlanetDef): Mode {
   };
 
   const self: Mode = {
-    minW: PLAY_W,
     update(dt) {
       t += dt;
       // same stick as in space, just slower and with air drag
       if (down('ArrowLeft', 'KeyA')) sh.a -= 3 * dt;
       if (down('ArrowRight', 'KeyD')) sh.a += 3 * dt;
-      sh.a += gest.dx * 0.02; // touch: swipe sideways to turn, hold two fingers to thrust
+      sh.a += gest.dx * view.scale * 0.012; // touch: swipe sideways to turn, hold two fingers to thrust
       if (down('ArrowUp', 'KeyW') || gest.n >= 2) { sh.vx += Math.cos(sh.a) * 150 * dt; sh.vy += Math.sin(sh.a) * 150 * dt; }
       const damp = Math.max(0, 1 - (down('ArrowDown', 'KeyS') ? 4 : 1.1) * dt);
       sh.vx *= damp; sh.vy *= damp;

@@ -3,7 +3,7 @@ import { initAudio } from './audio';
 
 export const keys: Record<string, boolean> = {};
 const pressedSet = new Set<string>();
-export const mouse = { x: 0, y: 0, down: false, clicked: false, moved: false, id: -1 };
+export const mouse = { x: 0, y: 0, down: false, clicked: false, moved: false, id: -1, inside: false };
 /** kb = the last thing the player touched was the keyboard (so panels show a keyboard focus box). */
 export const input = { kb: false };
 export const touch = { on: false };
@@ -66,6 +66,7 @@ export function initInput(canvas: HTMLCanvasElement, view: { w: number; h: numbe
     const r = canvas.getBoundingClientRect();
     const nx = ((e.clientX - r.left) / r.width) * view.w, ny = ((e.clientY - r.top) / r.height) * view.h;
     if (Math.abs(nx - mouse.x) + Math.abs(ny - mouse.y) >= 1) { mouse.moved = true; input.kb = false; }
+    if (e.pointerType === 'mouse') mouse.inside = true;
     mouse.x = nx;
     mouse.y = ny;
   };
@@ -116,6 +117,8 @@ export function initInput(canvas: HTMLCanvasElement, view: { w: number; h: numbe
   };
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
+  canvas.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') mouse.inside = true; });
+  canvas.addEventListener('pointerleave', () => { mouse.inside = false; });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   // iPhone Safari starts selecting the page, zooming or showing a menu on a long or double
   // press unless these are cancelled. (Pointer events, which the game uses, still arrive.)

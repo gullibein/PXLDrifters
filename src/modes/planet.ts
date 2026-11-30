@@ -1,6 +1,6 @@
 // Mode C: side-view planet surface. Walk, jetpack, dig for minerals, meet the locals,
 // and build + run a colony. The cross-section shows the base above and the tunnels below.
-import { g, ui as gui, view, rect, wrap, text, textW, panel, button, bar, draw, outline, hover, clicked, PAL, PANEL_W, PLAY_W } from '../core/gfx';
+import { g, ui as gui, view, rect, wrap, text, textW, panel, button, bar, draw, outline, hover, clicked, PAL } from '../core/gfx';
 import { down, pressed, setTouchBtns, touch, gest } from '../core/input';
 import { sfx } from '../core/audio';
 import { RNG, hash2 } from '../core/rng';
@@ -19,8 +19,8 @@ import { ALIENS } from '../aliens';
 const PW = 6, PH = 8;
 /** How far out of line (pixels) the astronaut can be and still be eased into a tunnel or round a corner, and how fast. */
 const SLIP = 6, SLIP_SPEED = 90;
-/** Touch: how far (game pixels) a swipe must go to count, and how far its start point lets the finger get ahead. */
-const SWIPE_MIN = 5, SWIPE_REACH = 16;
+/** Touch: how far (screen points of finger travel) a swipe must go to count, and how far its start point lets the finger get ahead. */
+const SWIPE_MIN_PT = 9, SWIPE_REACH_PT = 28;
 interface Part { x: number; y: number; vx: number; vy: number; t: number; c: string }
 interface Wx { x: number; y: number; vx: number; vy: number; s: number; ph: number }
 /** How each kind of storm looks: particle count, wind (px/s), fall speed, side-to-side sway, shape, colours, and the haze it throws over the sky. */
@@ -58,6 +58,7 @@ export function planetMode(def: PlanetDef): Mode {
   let digKey = -1, digT = 0, digNeed = 1;
   let packFullShown = false;
   let zapsFired = 0;
+  let groundT = 0; // how long she has had her feet on the ground
   let wantUse = false; // the on-screen prompt button was pressed
   const camSeen = { x: 0, y: 0 }; // where the camera was when last drawn (to read finger positions) // the "backpack full" notice shows once each time it fills up
   let ui: 'none' | 'build' | 'colony' = 'none', buildSel = 0;
@@ -220,8 +221,6 @@ export function planetMode(def: PlanetDef): Mode {
   }
 
   const self: Mode = {
-    // the base panel and the build bar need more room than walking about does
-    minW: () => (ui === 'colony' ? PANEL_W : ui === 'build' ? 254 : PLAY_W),
     update(dt) {
       st.time += dt; time += dt;
       banner -= dt; pl.hurt -= dt; pl.zapCd -= dt;
@@ -245,7 +244,7 @@ export function planetMode(def: PlanetDef): Mode {
         // touch: swipe and keep the finger down - sideways walks (and tunnels), up flies,
         // down drills. The swipe is measured from where the finger started; on a long swipe
         // that start point trails along behind, so reversing only takes a short flick back.
-        const f = gest.pts[0];
+        const f = gest.pts[0], SWIPE_MIN = SWIPE_MIN_PT / view.scale, SWIPE_REACH = SWIPE_REACH_PT / view.scale;
         let sx = f.x - f.sx, sy = f.y - f.sy;
         const far = Math.hypot(sx, sy);
         if (far > SWIPE_REACH) { f.sx = f.x - (sx / far) * SWIPE_REACH; f.sy = f.y - (sy / far) * SWIPE_REACH; sx = f.x - f.sx; sy = f.y - f.sy; }
@@ -278,7 +277,8 @@ export function planetMode(def: PlanetDef): Mode {
       if (boxHits(nx, pl.y)) {
         // flying past the mouth of a side tunnel: ease up or down into line with it and go in
         const r0 = Math.floor(pl.y / 8);
-        const fit = pl.ground ? undefined : nearest([r0 * 8, (r0 + 1) * 8].filter((y) => Math.abs(y - pl.y) <= SLIP && !boxHits(nx, y) && !boxHits(pl.x, y)), pl.y);
+        // (only upward when she is actually flying up: someone dropping into a hole must not be lifted back onto its lip)
+        const fit = pl.ground ? undefined : nearest([r0 * 8, (r0 + 1) * 8].filter((y) => Math.abs(y - pl.y) <= SLIP && (y >= pl.y || pl.vy < 0) && !boxHits(nx, y) && !boxHits(pl.x, y)), pl.y);
         if (fit !== undefined) {
           pl.y += ease(fit, pl.y);
           pl.vy = 0;
@@ -312,6 +312,16 @@ export function planetMode(def: PlanetDef): Mode {
       }
       pl.y = Math.max(-60, ny);
       if (pl.vx && pl.ground) pl.walk += dt * 9;
+
+      // ---- dropping into holes: once she is more than half over an open shaft she slides in,
+      // whether walking across it or standing on its edge. Use the jetpack to cross one.
+      // (Not in the first moments after landing: someone who has just flown or fallen onto the
+      // lip of a side tunnel is on her way in, and must not be dragged back into the shaft.)
+      groundT = pl.ground ? groundT + dt : 0;
+      if (pl.ground && groundT > 0.3 && !jet && !locked) {
+        const mid = Math.floor((pl.x + 3) / 8), under = Math.floor((pl.y + PH) / 8);
+        if (!isSolid(tileAt(mid, under))) pl.x += ease(mid * 8 + 1, pl.x);
+      }
 
       // ---- digging: only with both feet on the ground - down, or sideways into a wall
       const cx = Math.floor((pl.x + 3) / 8), cy = Math.floor((pl.y + 4) / 8);
@@ -536,7 +546,7 @@ export function planetMode(def: PlanetDef): Mode {
       for (const z of zaps) rect(z.x - camX - 2, z.y - camY, 4, 1, PAL.a);
       if (gest.n >= 1 && ui !== 'colony') {
         // show the swipe: a ring where it started and a knob where the finger is now
-        const f = gest.pts[0];
+        const f = gest.pts[0], SWIPE_REACH = SWIPE_REACH_PT / view.scale;
         for (let k = 0; k < 12; k++) rect(f.sx + Math.cos((k / 12) * 6.283) * SWIPE_REACH, f.sy + Math.sin((k / 12) * 6.283) * SWIPE_REACH, 1, 1, 'rgba(244,244,244,0.5)');
         rect(f.x - 2, f.y - 2, 5, 5, 'rgba(244,244,244,0.55)');
         rect(f.sx, f.sy, 1, 1, 'rgba(244,244,244,0.5)');
@@ -648,8 +658,7 @@ export function planetMode(def: PlanetDef): Mode {
         if (hint) { const label = (touch.on ? '' : 'E: ') + hint, w = textW(label) + 10; if (button(W / 2 - w / 2, H / 2 + 20, w, 13, label)) wantUse = true; }
       }
 
-      // (a panel that needs a wider view waits one frame for the view to zoom out to fit it)
-      if (ui === 'build' && W >= 254) {
+      if (ui === 'build') {
         // compact bar under the HUD so the building site stays visible
         const n = STRUCT_IDS.length, bw = 34, w = n * bw + 8, x = Math.floor((W - w) / 2), y = hudBottom + 2;
         panel(x, y, w, 52);
@@ -668,7 +677,7 @@ export function planetMode(def: PlanetDef): Mode {
         text(bagText(d.cost), x + w - 6, y + 4, ok ? PAL.l : PAL.o, 2);
         text(d.desc, x + 6, y + 41, PAL.s);
       }
-      if (ui === 'colony' && W >= 300) drawColony(W, H);
+      if (ui === 'colony') drawColony(W, H);
 
       setTouchBtns([]); // no buttons on a touch screen: it is all swipes, plus a second finger to shoot
     },

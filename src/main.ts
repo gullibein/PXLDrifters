@@ -1,6 +1,8 @@
 // Boot + main loop. Modes live on a stack; overlays draw on top of the mode beneath them.
-import { canvas, view, resize, rect, text, outline, textW, wrap, resetPanels, overflow, ui, uiBegin, PANEL_W, PAL } from './core/gfx';
-import { initInput, endFrame, touch, touchBtns, keys } from './core/input';
+import { canvas, view, resize, rect, text, outline, textW, wrap, resetPanels, overflow, ui, uiBegin, draw, PAL } from './core/gfx';
+import { initInput, endFrame, touch, touchBtns, keys, mouse, input } from './core/input';
+import { cursorSprite } from './art';
+import { toast } from './game';
 import { game, setRoot, save } from './game';
 import { titleMode } from './modes/title';
 import { bestiaryMode } from './modes/bestiary';
@@ -13,7 +15,7 @@ setRoot(location.hash === '#aliens' ? bestiaryMode : titleMode);
 window.addEventListener('beforeunload', save);
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
-let last = performance.now(), viewNeed = PANEL_W;
+let last = performance.now(), sidewaysHint = false;
 function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
@@ -22,10 +24,6 @@ function frame(now: number) {
   // draw from the lowest mode still visible beneath the overlays
   let from = game.stack.length - 1;
   while (from > 0 && game.stack[from].overlay) from--;
-  // zoom to suit what is on screen: play screens can go narrower than panels (see gfx.resize)
-  let need = 0;
-  for (let i = from; i < game.stack.length; i++) { const m = game.stack[i].minW; need = Math.max(need, typeof m === 'function' ? m() : m ?? PANEL_W); }
-  if (need !== viewNeed) { viewNeed = need; resize(need); }
   uiBegin();
   for (let i = from; i < game.stack.length; i++) {
     resetPanels();
@@ -59,6 +57,10 @@ function frame(now: number) {
       outline(b.x, b.y, b.w, b.h, 'rgba(244,244,244,0.5)');
       text(b.label, b.x + b.w / 2, b.y + b.h / 2 - 3, PAL.w, 1);
     }
+  // the mouse pointer is drawn by the game, on the same pixel grid as everything else
+  if (mouse.inside && !touch.on && !input.kb) draw(cursorSprite(ui.overButton), Math.floor(mouse.x), Math.floor(mouse.y));
+  // an upright phone gives small pixels; say so once rather than changing the resolution
+  if (touch.on && !sidewaysHint && view.h > view.w && view.scale < 1.5) { sidewaysHint = true; toast('TURN YOUR PHONE SIDEWAYS FOR A BIGGER PICTURE', PAL.y); }
   endFrame();
   requestAnimationFrame(frame);
 }

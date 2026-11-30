@@ -24,7 +24,7 @@ Every push to `main` runs the tests, builds the game and publishes it to GitHub 
 | ------ | ---- |
 | Space  | `A`/`D` turn, `W` thrust, `S` brake, `Space` mining laser, `E` dock / land / salvage, `M` star map, `C` ship + crew. Thrusting and braking burn fuel; coasting is free |
 | Landing | `A`/`D` steer, `W` thrust over the planet's map, `E` land on the spot under the ship, `Q` back to orbit |
-| Planet | `A`/`D` walk, `W` jetpack (limited fuel: recharges slowly on the ground, fast at the ship or a habitat), hold `S` to dig down, walk into a wall to tunnel (drilling needs both feet on the ground; in the air she is eased round corners and into side tunnels instead), `Space` zapper, `E` use, `B` build, `C` base |
+| Planet | `A`/`D` walk, `W` jetpack (limited fuel: recharges slowly on the ground, fast at the ship or a habitat), hold `S` to dig down, walk into a wall to tunnel (drilling needs both feet on the ground; in the air she is eased round corners and into side tunnels instead; walking more than half over an open shaft drops her in), `Space` zapper, `E` use, `B` build, `C` base |
 | Battle | `Space` or `P` pause, click an enemy room to aim, click crew then a room to move them, `+`/`-` to route power |
 | Panels | arrow keys move between buttons, `Enter` or `Space` presses one, `Esc` closes. Everything is clickable too |
 
@@ -36,9 +36,9 @@ On a touch screen:
   down to drill. Lift to stop. Touch with a second finger to shoot, toward the side it is on.
 - **Everything else:** tap it. Prompts such as LAND or LAUNCH are buttons.
 
-On a small screen held upright, the flying, landing and walking screens zoom in so a game
-pixel is about two screen points across; panels zoom back out to fit. Everything in menus is
-clickable.
+The whole game is drawn on one grid of game pixels (at least 320x180), the same on every
+screen, with each game pixel a whole number of real screen pixels. The mouse pointer is
+drawn on that grid too. On a phone, holding it sideways gives the bigger picture.
 
 ## How it is put together
 

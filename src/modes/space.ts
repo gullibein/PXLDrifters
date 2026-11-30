@@ -1,5 +1,5 @@
 // Mode A: top-down space flight inside one star system. Rotate + thrust with real momentum.
-import { g, view, rect, draw, drawRot, text, textMid, textW, wrap, button, bar, PAL, outline, PLAY_W } from '../core/gfx';
+import { g, view, rect, draw, drawRot, text, textMid, textW, wrap, button, bar, PAL, outline } from '../core/gfx';
 import { down, pressed, setTouchBtns, touch, gest } from '../core/input';
 import { sfx } from '../core/audio';
 import { hash2 } from '../core/rng';
@@ -49,8 +49,8 @@ function puff(x: number, y: number, n: number, c: string, sp = 40) {
   }
 }
 
-/** Radians turned per game pixel of sideways swipe: a swipe across a phone screen is a bit over half a turn. */
-const SWIPE_TURN = 0.02;
+/** Radians turned per screen point of sideways swipe (finger travel, whatever the zoom): about a third of a turn for a thumb-length swipe. */
+const SWIPE_TURN = 0.012;
 /** Fuel burned per second of main-engine thrust (braking burns half). Coasting is free. */
 const FUEL_BURN = 0.05;
 let cargoFullShown = false; // the "cargo full" notice shows once each time the bay fills up
@@ -61,7 +61,6 @@ function landOn(p: PlanetDef) {
 }
 
 export const spaceMode: Mode = {
-  minW: PLAY_W,
   enter() {
     if (loadedSys !== game.sys.def.id) loadSystem();
     const st = game.st;
@@ -92,7 +91,7 @@ export const spaceMode: Mode = {
     // ---- flight
     const eng = sh.parts.engine, turn = 2.3 + 0.5 * sh.parts.gyro, acc = 70 + 28 * eng, vmax = 170 + 35 * eng;
     if (down('ArrowLeft', 'KeyA')) sh.angle -= turn * dt;
-    sh.angle += gest.dx * SWIPE_TURN; // touch: swipe sideways to turn
+    sh.angle += gest.dx * view.scale * SWIPE_TURN; // touch: swipe sideways to turn
     if (down('ArrowRight', 'KeyD')) sh.angle += turn * dt;
     const thrust = down('ArrowUp', 'KeyW') || gest.n >= 2, dry = sh.fuel <= 0; // touch: two fingers down = thrust
     if (thrust) {
