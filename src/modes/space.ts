@@ -1,6 +1,6 @@
 // Mode A: top-down space flight inside one star system. Rotate + thrust with real momentum.
-import { g, view, rect, draw, drawRot, text, textW, button, bar, PAL, outline } from '../core/gfx';
-import { down, pressed, setTouchBtns, touch } from '../core/input';
+import { g, view, rect, draw, drawRot, text, textMid, textW, wrap, button, bar, PAL, outline, PLAY_W } from '../core/gfx';
+import { down, pressed, setTouchBtns, touch, gest } from '../core/input';
 import { sfx } from '../core/audio';
 import { hash2 } from '../core/rng';
 import { game, Mode, push, toast, save, progress } from '../game';
@@ -49,6 +49,8 @@ function puff(x: number, y: number, n: number, c: string, sp = 40) {
   }
 }
 
+/** Radians turned per game pixel of sideways swipe: a swipe across a phone screen is a bit over half a turn. */
+const SWIPE_TURN = 0.02;
 /** Fuel burned per second of main-engine thrust (braking burns half). Coasting is free. */
 const FUEL_BURN = 0.05;
 let cargoFullShown = false; // the "cargo full" notice shows once each time the bay fills up
@@ -59,6 +61,7 @@ function landOn(p: PlanetDef) {
 }
 
 export const spaceMode: Mode = {
+  minW: PLAY_W,
   enter() {
     if (loadedSys !== game.sys.def.id) loadSystem();
     const st = game.st;
@@ -89,8 +92,9 @@ export const spaceMode: Mode = {
     // ---- flight
     const eng = sh.parts.engine, turn = 2.3 + 0.5 * sh.parts.gyro, acc = 70 + 28 * eng, vmax = 170 + 35 * eng;
     if (down('ArrowLeft', 'KeyA')) sh.angle -= turn * dt;
+    sh.angle += gest.dx * SWIPE_TURN; // touch: swipe sideways to turn
     if (down('ArrowRight', 'KeyD')) sh.angle += turn * dt;
-    const thrust = down('ArrowUp', 'KeyW'), dry = sh.fuel <= 0;
+    const thrust = down('ArrowUp', 'KeyW') || gest.n >= 2, dry = sh.fuel <= 0; // touch: two fingers down = thrust
     if (thrust) {
       // an empty tank is never a dead end: emergency thrusters give a quarter of the push
       const a = acc * (dry ? 0.25 : 1);
@@ -121,7 +125,14 @@ export const spaceMode: Mode = {
     }
 
     // ---- mining laser
-    if (down('Space') && fireCd <= 0) {
+    // on a touch screen the mining laser fires by itself when a rock is lined up
+    let lined = false;
+    if (touch.on)
+      for (const a of asts) {
+        const dx = a.x - sh.x, dy = a.y - sh.y, d = Math.hypot(dx, dy);
+        if (d < 150 && Math.abs(Math.atan2(Math.sin(Math.atan2(dy, dx) - sh.angle), Math.cos(Math.atan2(dy, dx) - sh.angle))) < 0.2 + 8 / d) { lined = true; break; }
+      }
+    if ((down('Space') || lined) && fireCd <= 0) {
       fireCd = 0.28;
       bolts.push({ x: sh.x + Math.cos(sh.angle) * 8, y: sh.y + Math.sin(sh.angle) * 8, vx: sh.vx + Math.cos(sh.angle) * 280, vy: sh.vy + Math.sin(sh.angle) * 280, t: 0.55 });
       sfx('shoot');
@@ -269,13 +280,13 @@ export const spaceMode: Mode = {
       if (!on(pp.x, pp.y, 60)) continue;
       const s = planetSprite(p);
       draw(s, pp.x - camX - s.width / 2, pp.y - camY - s.height / 2);
-      text(p.name, pp.x - camX, pp.y - camY + p.radius + 6, PAL.s, 1, true);
+      textMid(p.name, pp.x - camX, pp.y - camY + p.radius + 6, PAL.s, true);
     }
     if (sys.station) {
       const sp = planetPos(sys.station, st.time);
       if (on(sp.x, sp.y, 40)) {
         drawRot(stationSprite(), sp.x - camX, sp.y - camY, st.time * 0.15);
-        text(sys.station.name, sp.x - camX, sp.y - camY + 27, PAL.y, 1, true);
+        textMid(sys.station.name, sp.x - camX, sp.y - camY + 27, PAL.y, true);
       }
     }
     const ss = sysSave(st, sys.def.id);
@@ -308,15 +319,18 @@ export const spaceMode: Mode = {
     }
     for (const p of pirates) if (Math.hypot(sh.x - p.x, sh.y - p.y) < 500) mark(p.x, p.y, PAL.r, '');
 
-    // ---- HUD
-    rect(0, 0, W, 12, 'rgba(12,13,24,0.8)');
+    // ---- HUD (two rows when the view is narrow, as on a phone held upright)
+    const narrow = W < 300, top = narrow ? 22 : 12;
+    rect(0, 0, W, top, 'rgba(12,13,24,0.8)');
     text('HULL', 3, 3, PAL.s); bar(29, 3, 34, 6, sh.hull / maxHull(st), sh.hull < maxHull(st) * 0.35 ? PAL.r : PAL.g);
     text('FUEL', 68, 3, sh.fuel < 3 && Math.floor(st.time * 3) % 2 ? PAL.r : PAL.s); bar(94, 3, 26, 6, sh.fuel / maxFuel(st), sh.fuel < 3 ? PAL.r : PAL.o);
-    text(`CARGO ${cargoUsed(st)}/${cargoCap(st)}`, 126, 3, cargoUsed(st) >= cargoCap(st) ? PAL.y : PAL.w);
-    text(`~${Math.floor(st.credits)}`, 210, 3, PAL.y);
+    text(`CARGO ${cargoUsed(st)}/${cargoCap(st)}`, narrow ? 3 : 126, narrow ? 13 : 3, cargoUsed(st) >= cargoCap(st) ? PAL.y : PAL.w);
+    text(`~${Math.floor(st.credits)}`, narrow ? 87 : 210, narrow ? 13 : 3, PAL.y);
     if (button(W - 56, 1, 24, 10, 'MAP')) push(galaxyMap());
     if (button(W - 30, 1, 28, 10, 'SHIP')) push(shipScreen());
-    text('> ' + OBJECTIVES[st.obj], 3, 15, PAL.y, 0, true);
+    const goal = wrap('> ' + OBJECTIVES[st.obj], W - 6);
+    goal.forEach((l, i) => text(l, 3, top + 3 + i * 9, PAL.y, 0, true));
+    const bannerY = top + 6 + goal.length * 9;
 
     // minimap
     const mr = 24, mx = W - mr - 4, my = H - mr - 4, sc = mr / sys.radius;
@@ -329,20 +343,22 @@ export const spaceMode: Mode = {
     if (Math.floor(st.time * 3) % 2) rect(Math.max(mx - mr, Math.min(mx + mr, mx + sh.x * sc)), Math.max(my - mr, Math.min(my + mr, my + sh.y * sc)), 1, 1, PAL.w);
 
     if (prompt) {
-      const label = 'E: ' + prompt.label, w = textW(label) + 10;
+      const label = (touch.on ? '' : 'E: ') + prompt.label, w = Math.min(W - 8, textW(label) + 10);
       if (button(W / 2 - w / 2, H / 2 + 22, w, 13, label)) prompt.act();
     }
     if (banner > 0) {
-      text(sys.def.name + ' SYSTEM', W / 2, 34, PAL.w, 1, true);
-      text(sys.star.name + (sys.def.danger ? ' - DANGER ' + '!'.repeat(sys.def.danger) : ' - SAFE SPACE'), W / 2, 44, sys.def.danger ? PAL.o : PAL.l, 1, true);
+      text(sys.def.name + ' SYSTEM', W / 2, bannerY, PAL.w, 1, true);
+      text(sys.star.name, W / 2, bannerY + 10, PAL.s, 1, true);
+      text(sys.def.danger ? 'DANGER ' + '!'.repeat(sys.def.danger) : 'SAFE SPACE', W / 2, bannerY + 20, sys.def.danger ? PAL.o : PAL.l, 1, true);
     }
-    if (st.time < 25 && !touch.on) text('TURN: A/D  THRUST: W  BRAKE: S  LASER: SPACE', W / 2 - 26, H - 12, PAL.s, 1, true);
-    if (st.time < 25 && !touch.on) text('M: STAR MAP   C: SHIP + CREW', W / 2 - 26, H - 22, PAL.s, 1, true);
-    setTouchBtns([
-      { x: 4, y: H - 30, w: 26, h: 26, code: 'ArrowLeft', label: '<' }, { x: 34, y: H - 30, w: 26, h: 26, code: 'ArrowRight', label: '>' },
-      { x: W - 118, y: H - 30, w: 26, h: 26, code: 'ArrowDown', label: 'BRK' }, { x: W - 88, y: H - 30, w: 26, h: 26, code: 'Space', label: 'ZAP' },
-      { x: W - 118, y: H - 60, w: 56, h: 26, code: 'ArrowUp', label: 'THRUST' },
-    ]);
+    if (st.time < 25) {
+      // how to fly, above the minimap and the brake button
+      const tips = touch.on ? ['SWIPE SIDEWAYS TO TURN', 'HOLD TWO FINGERS TO THRUST', 'THE LASER FIRES AT ROCKS AHEAD'] : ['TURN: A/D   THRUST: W', 'BRAKE: S   LASER: SPACE', 'M: STAR MAP   C: SHIP + CREW'];
+      const help = tips.flatMap((l) => wrap(l, W - 8)), low = W < 380 || touch.on ? 58 : 4;
+      help.forEach((l, i) => text(l, W < 380 || touch.on ? W / 2 : (W - 52) / 2, H - low - (help.length - i) * 10, PAL.s, 1, true));
+    }
+    // the only button left on a touch screen: everything else is a gesture
+    setTouchBtns([{ x: 4, y: H - 24, w: 40, h: 20, code: 'ArrowDown', label: 'BRAKE' }]);
   },
 };
 

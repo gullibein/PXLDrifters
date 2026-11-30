@@ -1,5 +1,5 @@
 // Low-res pixel renderer: integer-scaled canvas, bitmap font, sprite helpers, tiny immediate-mode UI.
-import { mouse, input, pressed } from './input';
+import { mouse, input, pressed, consumeTouch } from './input';
 
 export const PAL = {
   k: '#1a1c2c', p: '#5d275d', r: '#b13e53', o: '#ef7d57', y: '#ffcd75', l: '#a7f070',
@@ -11,10 +11,20 @@ export const canvas = document.getElementById('game') as HTMLCanvasElement;
 export const g = canvas.getContext('2d')!;
 export const view = { w: 320, h: 180, scale: 2 };
 
-export function resize() {
+/** Panels are laid out for a view at least this wide; play screens can make do with less. */
+export const PANEL_W = 320, PLAY_W = 190;
+let needW = PANEL_W;
+/**
+ * Size the canvas. Normally the view is at least 320x180 game pixels. On a small screen
+ * (a phone held upright) that would make each game pixel tiny, so a screen that can work in
+ * a narrower view (minW) is zoomed in until a game pixel is about two screen points across.
+ */
+export function resize(minW: number = needW) {
+  needW = minW;
   const dpr = window.devicePixelRatio || 1;
   const W = window.innerWidth, H = window.innerHeight;
-  const s = Math.max(1, Math.floor(Math.min((W * dpr) / 320, (H * dpr) / 180)));
+  let s = Math.max(1, Math.floor(Math.min((W * dpr) / PANEL_W, (H * dpr) / 180)));
+  if (s / dpr < 2 && minW < PANEL_W) s = Math.max(s, Math.min(Math.floor(Math.min((W * dpr) / minW, (H * dpr) / 180)), Math.ceil(2 * dpr)));
   view.scale = s / dpr;
   view.w = Math.ceil((W * dpr) / s);
   view.h = Math.ceil((H * dpr) / s);
@@ -167,6 +177,12 @@ export function text(s: string, x: number, y: number, color: string = PAL.w, ali
   }
 }
 
+/** Centred text that is nudged sideways rather than running off the edge of the view. */
+export function textMid(s: string, x: number, y: number, color: string = PAL.w, shadow = false) {
+  const w = textW(String(s));
+  text(s, Math.max(2, Math.min(view.w - w - 2, Math.round(x - w / 2))), y, color, 0, shadow);
+}
+
 /** Chunky scaled text for titles. */
 export function bigText(s: string, x: number, y: number, color: string, scale: number) {
   s = String(s).toUpperCase();
@@ -290,6 +306,7 @@ export function clicked(x: number, y: number, w: number, h: number): boolean {
   if (!ui.enabled) return false;
   if (mouse.clicked && hover(x, y, w, h)) {
     mouse.clicked = false;
+    consumeTouch();
     return true;
   }
   return false;

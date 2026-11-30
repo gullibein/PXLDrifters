@@ -1,19 +1,19 @@
 // Boot + main loop. Modes live on a stack; overlays draw on top of the mode beneath them.
-import { canvas, view, resize, rect, text, outline, textW, wrap, resetPanels, overflow, ui, uiBegin, PAL } from './core/gfx';
+import { canvas, view, resize, rect, text, outline, textW, wrap, resetPanels, overflow, ui, uiBegin, PANEL_W, PAL } from './core/gfx';
 import { initInput, endFrame, touch, touchBtns, keys } from './core/input';
 import { game, setRoot, save } from './game';
 import { titleMode } from './modes/title';
 import { bestiaryMode } from './modes/bestiary';
 
 resize();
-window.addEventListener('resize', resize);
+window.addEventListener('resize', () => resize());
 initInput(canvas, view);
 // open the page with #aliens on the end to see every alien drawing side by side
 setRoot(location.hash === '#aliens' ? bestiaryMode : titleMode);
 window.addEventListener('beforeunload', save);
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
-let last = performance.now();
+let last = performance.now(), viewNeed = PANEL_W;
 function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
@@ -22,6 +22,10 @@ function frame(now: number) {
   // draw from the lowest mode still visible beneath the overlays
   let from = game.stack.length - 1;
   while (from > 0 && game.stack[from].overlay) from--;
+  // zoom to suit what is on screen: play screens can go narrower than panels (see gfx.resize)
+  let need = 0;
+  for (let i = from; i < game.stack.length; i++) { const m = game.stack[i].minW; need = Math.max(need, typeof m === 'function' ? m() : m ?? PANEL_W); }
+  if (need !== viewNeed) { viewNeed = need; resize(need); }
   uiBegin();
   for (let i = from; i < game.stack.length; i++) {
     resetPanels();

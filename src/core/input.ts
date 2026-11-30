@@ -3,10 +3,26 @@ import { initAudio } from './audio';
 
 export const keys: Record<string, boolean> = {};
 const pressedSet = new Set<string>();
-export const mouse = { x: 0, y: 0, down: false, clicked: false, moved: false };
+export const mouse = { x: 0, y: 0, down: false, clicked: false, moved: false, id: -1 };
 /** kb = the last thing the player touched was the keyboard (so panels show a keyboard focus box). */
 export const input = { kb: false };
 export const touch = { on: false };
+
+// ---- finger gestures on a touch screen
+// A finger that lands on a button or panel is "ui" and plays no part in steering. The rest
+// are gesture fingers: gest.n is how many are down, gest.pts where they are, and gest.dx/dy
+// how far they have slid since the last frame (a swipe).
+const fingers = new Map<number, { x: number; y: number; ui: boolean }>();
+export const gest = { n: 0, dx: 0, dy: 0, pts: [] as { x: number; y: number }[] };
+function syncGest() {
+  gest.pts = [...fingers.values()].filter((f) => !f.ui);
+  gest.n = gest.pts.length;
+}
+/** The finger that just pressed a button belongs to the interface, not to steering. */
+export function consumeTouch() {
+  const f = fingers.get(mouse.id);
+  if (f && !f.ui) { f.ui = true; syncGest(); }
+}
 
 export function down(...codes: string[]): boolean {
   for (const c of codes) if (keys[c]) return true;
@@ -20,6 +36,7 @@ export function endFrame() {
   pressedSet.clear();
   mouse.clicked = false;
   mouse.moved = false;
+  gest.dx = gest.dy = 0;
 }
 
 export interface TouchBtn { x: number; y: number; w: number; h: number; code: string; label: string }
@@ -66,19 +83,42 @@ export function initInput(canvas: HTMLCanvasElement, view: { w: number; h: numbe
           return;
         }
     }
+    if (e.pointerType === 'touch') {
+      fingers.set(e.pointerId, { x: mouse.x, y: mouse.y, ui: false });
+      mouse.id = e.pointerId;
+    }
     mouse.down = true;
     mouse.clicked = true;
     input.kb = false;
+    syncGest();
   });
-  canvas.addEventListener('pointermove', pos);
+  canvas.addEventListener('pointermove', (e) => {
+    const f = fingers.get(e.pointerId);
+    if (f) {
+      // each finger keeps its own position: several can be down at once
+      const r = canvas.getBoundingClientRect();
+      const nx = ((e.clientX - r.left) / r.width) * view.w, ny = ((e.clientY - r.top) / r.height) * view.h;
+      if (!f.ui) { gest.dx += nx - f.x; gest.dy += ny - f.y; }
+      f.x = nx; f.y = ny;
+      syncGest();
+    }
+    pos(e);
+  });
   const up = (e: PointerEvent) => {
     const code = pointerCode.get(e.pointerId);
     if (code) {
       keys[code] = false;
       pointerCode.delete(e.pointerId);
     } else mouse.down = false;
+    fingers.delete(e.pointerId);
+    syncGest();
   };
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  // iPhone Safari starts selecting the page, zooming or showing a menu on a long or double
+  // press unless these are cancelled. (Pointer events, which the game uses, still arrive.)
+  for (const ev of ['touchstart', 'touchmove', 'touchend', 'gesturestart', 'gesturechange', 'dblclick'])
+    canvas.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+  document.addEventListener('selectstart', (e) => e.preventDefault());
 }

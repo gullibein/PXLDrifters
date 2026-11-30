@@ -28,7 +28,17 @@ Every push to `main` runs the tests, builds the game and publishes it to GitHub 
 | Battle | `Space` or `P` pause, click an enemy room to aim, click crew then a room to move them, `+`/`-` to route power |
 | Panels | arrow keys move between buttons, `Enter` or `Space` presses one, `Esc` closes. Everything is clickable too |
 
-Touch screens get on-screen buttons. Everything in menus is clickable.
+On a touch screen:
+
+- **Ship and lander:** swipe sideways to turn, hold two fingers down to thrust. The mining
+  laser fires by itself when a rock is lined up. One small BRAKE button.
+- **Astronaut:** hold a finger where you want to go, relative to the astronaut: to the side
+  to walk (and tunnel), above to use the jetpack, below to dig down. One small ZAP button.
+- **Everything else:** tap it. Prompts such as LAND or LAUNCH are buttons.
+
+On a small screen held upright, the flying, landing and walking screens zoom in so a game
+pixel is about two screen points across; panels zoom back out to fit. Everything in menus is
+clickable.
 
 ## How it is put together
 

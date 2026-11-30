@@ -7,6 +7,8 @@ import { PAL } from './core/gfx';
 
 export interface Mode {
   overlay?: boolean; // draw the mode underneath first
+  /** narrowest view this screen can work in (default: the 320 that panels need) */
+  minW?: number | (() => number);
   enter?(): void;
   resume?(): void;
   update(dt: number): void;

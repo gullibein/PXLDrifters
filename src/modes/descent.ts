@@ -1,7 +1,7 @@
 // Landing approach: fly the lander over the planet's world map and pick where to set down.
 // The region you choose (forest, mountain peak, island, ice cap...) shapes the ground you get.
-import { g, view, rect, text, panel, button, draw, drawRot, outline, PAL } from '../core/gfx';
-import { down, pressed, setTouchBtns } from '../core/input';
+import { g, view, rect, text, wrap, panel, button, draw, drawRot, outline, PAL, PLAY_W } from '../core/gfx';
+import { down, pressed, setTouchBtns, touch, gest } from '../core/input';
 import { sfx } from '../core/audio';
 import { game, Mode, push, removeMode, toast } from '../game';
 import { PlanetDef, MW, MH, Site, siteAt, siteDef, siteKey, siteFromKey, planetPos } from '../gen';
@@ -41,12 +41,14 @@ export function descentMode(planet: PlanetDef): Mode {
   };
 
   const self: Mode = {
+    minW: PLAY_W,
     update(dt) {
       t += dt;
       // same stick as in space, just slower and with air drag
       if (down('ArrowLeft', 'KeyA')) sh.a -= 3 * dt;
       if (down('ArrowRight', 'KeyD')) sh.a += 3 * dt;
-      if (down('ArrowUp', 'KeyW')) { sh.vx += Math.cos(sh.a) * 150 * dt; sh.vy += Math.sin(sh.a) * 150 * dt; }
+      sh.a += gest.dx * 0.02; // touch: swipe sideways to turn, hold two fingers to thrust
+      if (down('ArrowUp', 'KeyW') || gest.n >= 2) { sh.vx += Math.cos(sh.a) * 150 * dt; sh.vy += Math.sin(sh.a) * 150 * dt; }
       const damp = Math.max(0, 1 - (down('ArrowDown', 'KeyS') ? 4 : 1.1) * dt);
       sh.vx *= damp; sh.vy *= damp;
       const sp = Math.hypot(sh.vx, sh.vy);
@@ -63,7 +65,7 @@ export function descentMode(planet: PlanetDef): Mode {
       if (pressed('Escape', 'KeyQ')) backToOrbit();
     },
     draw() {
-      const W = view.w, H = view.h, PH = 40;
+      const W = view.w, H = view.h, narrow = W < 300, PH = narrow ? 52 : 40;
       rect(0, 0, W, H, '#0c0d18');
       const viewH = H - PH;
       const camX = Math.round(sh.x - W / 2);
@@ -88,13 +90,15 @@ export function descentMode(planet: PlanetDef): Mode {
       drawRot(shipSprite(), sx, sy - 14 + Math.sin(t * 3), sh.a + Math.PI / 2);
       g.restore();
 
-      text('CHOOSE WHERE TO LAND ON ' + planet.name, 4, 3, PAL.w, 0, true);
+      const head = wrap('CHOOSE WHERE TO LAND ON ' + planet.name, W - 8);
+      head.forEach((l, i) => text(l, 4, 3 + i * 9, PAL.w, 0, true));
       // overview in the corner
-      const mx = W - mini.width - 4, my = 14;
+      const mx = W - mini.width - 4, my = 6 + head.length * 9;
       rect(mx - 1, my - 1, mini.width + 2, mini.height + 2, PAL.k);
       draw(mini, mx, my);
       if (Math.floor(t * 3) % 2) rect(mx + Math.floor(sh.x / C / 2) - 1, my + Math.floor(sh.y / C / 2) - 1, 3, 3, PAL.w);
       for (const b of bases) rect(mx + Math.floor(b.cx / 2), my + Math.floor(b.cy / 2), 1, 1, PAL.o);
+      if (t < 12 && touch.on) ['SWIPE SIDEWAYS TO TURN', 'HOLD TWO FINGERS TO THRUST'].forEach((l, i) => text(l, W / 2, H - PH - 24 + i * 10, PAL.w, 1, true));
 
       panel(0, H - PH, W, PH);
       const label = base ? 'YOUR BASE' : site ? site.label : planet.type === 'lava' ? 'LAVA SEA' : 'OPEN SEA';
@@ -112,14 +116,11 @@ export function descentMode(planet: PlanetDef): Mode {
         if (site.sea) info += '. BY THE ' + (planet.type === 'lava' ? 'LAVA' : 'SEA');
         if (site.vents) info += '. ACTIVE VOLCANO';
       }
-      text(info, 6, H - PH + 15, PAL.s);
-      if (button(W - 152, H - 17, 72, 13, 'LAND [E]', { off: !ok })) land();
-      if (button(W - 76, H - 17, 72, 13, 'ORBIT [Q]')) backToOrbit();
-      text('STEER: A/D   THRUST: W', 6, H - 13, PAL.d);
-      setTouchBtns([
-        { x: 4, y: H - PH - 30, w: 26, h: 26, code: 'ArrowLeft', label: '<' }, { x: 34, y: H - PH - 30, w: 26, h: 26, code: 'ArrowRight', label: '>' },
-        { x: W - 60, y: H - PH - 30, w: 56, h: 26, code: 'ArrowUp', label: 'THRUST' },
-      ]);
+      wrap(info, W - 12).slice(0, narrow ? 2 : 1).forEach((l, i) => text(l, 6, H - PH + 15 + i * 9, PAL.s));
+      if (button(W - 152, H - 17, 72, 13, touch.on ? 'LAND' : 'LAND [E]', { off: !ok })) land();
+      if (button(W - 76, H - 17, 72, 13, touch.on ? 'ORBIT' : 'ORBIT [Q]')) backToOrbit();
+      if (!touch.on && !narrow) text('STEER: A/D   THRUST: W', 6, H - 13, PAL.d);
+      setTouchBtns([]);
     },
   };
   return self;

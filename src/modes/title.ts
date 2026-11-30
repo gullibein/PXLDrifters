@@ -1,5 +1,5 @@
 // Title screen: continue, or start a new seeded universe.
-import { view, rect, text, bigText, button, drawRot, draw, ui, PAL } from '../core/gfx';
+import { view, rect, text, wrap, bigText, button, drawRot, draw, ui, PAL, PLAY_W } from '../core/gfx';
 import { setTouchBtns } from '../core/input';
 import { sfx } from '../core/audio';
 import { hash2 } from '../core/rng';
@@ -24,6 +24,7 @@ function begin(st: ReturnType<typeof newGame>) {
 }
 
 export const titleMode: Mode = {
+  minW: PLAY_W,
   enter() {
     saved = loadGame();
   },
@@ -43,13 +44,13 @@ export const titleMode: Mode = {
     draw(planetSprite(deco), 10, H - 94);
     draw(astronaut(0, false), 34, H - 102 + Math.round(Math.sin(t * 1.5) * 2));
     drawRot(shipSprite(), W / 2 + Math.cos(t * 0.7) * 90, 44 + Math.sin(t * 1.1) * 8, Math.PI / 2 + Math.sin(t * 1.1) * 0.2);
-    const title = 'PXLDRIFTERS';
+    const title = 'PXLDRIFTERS', big = W < 210 ? 2 : 3; // a smaller logo on a narrow screen
     for (let i = 0; i < title.length; i++) {
-      const x = W / 2 - title.length * 9 + i * 18, y = 58 + Math.round(Math.sin(t * 2 + i * 0.6) * 2);
-      bigText(title[i], x + 1, y + 1, PAL.p, 3);
-      bigText(title[i], x, y, [PAL.y, PAL.o, PAL.P, PAL.a, PAL.l][i % 5], 3);
+      const x = W / 2 - title.length * big * 3 + i * big * 6, y = 58 + Math.round(Math.sin(t * 2 + i * 0.6) * 2);
+      bigText(title[i], x + 1, y + 1, PAL.p, big);
+      bigText(title[i], x, y, [PAL.y, PAL.o, PAL.P, PAL.a, PAL.l][i % 5], big);
     }
-    text('A TINY CREW IN A VERY BIG GALAXY', W / 2, 86, PAL.s, 1);
+    wrap('A TINY CREW IN A VERY BIG GALAXY', W - 8).forEach((l, i) => text(l, W / 2, 84 + i * 9, PAL.s, 1));
     let y = 104;
     if (saved) {
       if (button(W / 2 - 60, y, 120, 15, 'CONTINUE', { def: true })) { sfx('good'); begin(saved); }
@@ -65,7 +66,7 @@ export const titleMode: Mode = {
         begin(newGame(seed));
       }
     }
-    text('EVERY NEW GAME IS A NEW PROCEDURAL GALAXY', W / 2, H - 22, PAL.d, 1);
-    text('KEYBOARD + MOUSE, OR TOUCH', W / 2, H - 12, PAL.d, 1);
+    const foot = wrap('EVERY NEW GAME IS A NEW PROCEDURAL GALAXY', W - 8).concat('KEYBOARD + MOUSE, OR TOUCH');
+    foot.forEach((l, i) => text(l, W / 2, H - 3 - (foot.length - i) * 10, PAL.d, 1));
   },
 };
