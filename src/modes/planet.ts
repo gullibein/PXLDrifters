@@ -17,6 +17,8 @@ import { makeWildlife } from './wildlife';
 import { ALIENS } from '../aliens';
 
 const PW = 6, PH = 8;
+/** How far out of line (pixels) the astronaut can be and still be eased into a tunnel or round a corner, and how fast. */
+const SLIP = 6, SLIP_SPEED = 90;
 /** Touch: how far (game pixels) a swipe must go to count, and how far its start point lets the finger get ahead. */
 const SWIPE_MIN = 5, SWIPE_REACH = 16;
 interface Part { x: number; y: number; vx: number; vy: number; t: number; c: string }
@@ -111,6 +113,7 @@ export function planetMode(def: PlanetDef): Mode {
   const crits = wild.crits;
   game.dbg.wild = wild;
   game.dbg.tileAt = tileAt;
+  game.dbg.setTile = setTile;
   game.dbg.zap = (x: number, y: number) => { zaps.push({ x, y, vx: 0, t: 0.1 }); };
   game.dbg.surface = surface;
   const petTarget = () => crits.find((c) => c.hp > 0 && c.lf.temper === 'peaceful' && Math.hypot(c.x + c.w / 2 - pl.x - 3, c.y + c.h / 2 - pl.y - 4) < 14);
@@ -265,37 +268,65 @@ export function planetMode(def: PlanetDef): Mode {
         if (Math.random() < 0.6) parts.push({ x: pl.x + 3, y: pl.y + PH, vx: (Math.random() - 0.5) * 16, vy: 40, t: 0.25, c: Math.random() < 0.5 ? PAL.y : PAL.o });
       }
       pl.vy = swim ? Math.max(-50, Math.min(40, pl.vy + grav * 0.3 * dt)) : Math.max(-85 / Math.sqrt(def.gravity), Math.min(270, pl.vy + grav * dt));
+      // The astronaut is exactly as tall as a tunnel and nearly as wide, so without help she
+      // would have to line up to the pixel. Instead she is eased round corners: `slip` is how
+      // far off she may be and still be slid into an opening.
+      const nearest = (opts: number[], from: number) => opts.sort((p, q) => Math.abs(p - from) - Math.abs(q - from))[0];
+      const ease = (to: number, from: number) => Math.max(-SLIP_SPEED * dt, Math.min(SLIP_SPEED * dt, to - from));
       let wall = 0;
       let nx = pl.x + pl.vx * dt;
       if (boxHits(nx, pl.y)) {
-        wall = Math.sign(pl.vx);
-        nx = pl.vx > 0 ? Math.floor((nx + PW - E) / 8) * 8 - PW : Math.floor(nx / 8) * 8 + 8;
-        if (boxHits(nx, pl.y)) nx = pl.x;
+        // flying past the mouth of a side tunnel: ease up or down into line with it and go in
+        const r0 = Math.floor(pl.y / 8);
+        const fit = pl.ground ? undefined : nearest([r0 * 8, (r0 + 1) * 8].filter((y) => Math.abs(y - pl.y) <= SLIP && !boxHits(nx, y) && !boxHits(pl.x, y)), pl.y);
+        if (fit !== undefined) {
+          pl.y += ease(fit, pl.y);
+          pl.vy = 0;
+          if (boxHits(nx, pl.y)) nx = pl.x; // not lined up yet: hold position this frame
+        } else {
+          wall = Math.sign(pl.vx);
+          nx = pl.vx > 0 ? Math.floor((nx + PW - E) / 8) * 8 - PW : Math.floor(nx / 8) * 8 + 8;
+          if (boxHits(nx, pl.y)) nx = pl.x;
+        }
       }
       pl.x = Math.max(8, Math.min(TW * 8 - 8 - PW, nx));
-      let ny = pl.y + pl.vy * dt, ceil = false;
+      let ny = pl.y + pl.vy * dt;
       pl.ground = false;
       if (boxHits(pl.x, ny)) {
-        if (pl.vy > 0) {
-          if (pl.vy > 205) { const d = (pl.vy - 205) * 0.3 * def.gravity; pl.hp -= d; pl.hurt = 0.4; sfx('hit'); say('OOF', PAL.r); }
-          ny = Math.floor((ny + PH - E) / 8) * 8 - PH;
-          pl.ground = true;
-        } else { ny = Math.floor(ny / 8) * 8 + 8; ceil = true; }
-        pl.vy = 0;
-        if (boxHits(pl.x, ny)) ny = pl.y;
+        // flying up and catching the corner of a block: slide sideways round it and carry on up
+        const c0 = Math.floor((pl.x - 1) / 8);
+        // (never against the way she is steering: heading right into a side tunnel must not pull her back left)
+        const gap = pl.vy < 0 ? nearest([c0 * 8 + 1, (c0 + 1) * 8 + 1].filter((x) => Math.abs(x - pl.x) <= SLIP && (x - pl.x) * pl.vx >= 0 && !boxHits(x, ny) && !boxHits(x, pl.y)), pl.x) : undefined;
+        if (gap !== undefined) {
+          pl.x += ease(gap, pl.x);
+          if (boxHits(pl.x, ny)) ny = pl.y; // still under the corner: wait there, keeping the upward speed
+        } else {
+          if (pl.vy > 0) {
+            if (pl.vy > 205) { const d = (pl.vy - 205) * 0.3 * def.gravity; pl.hp -= d; pl.hurt = 0.4; sfx('hit'); say('OOF', PAL.r); }
+            ny = Math.floor((ny + PH - E) / 8) * 8 - PH;
+            pl.ground = true;
+          } else ny = Math.floor(ny / 8) * 8 + 8;
+          pl.vy = 0;
+          if (boxHits(pl.x, ny)) ny = pl.y;
+        }
       }
       pl.y = Math.max(-60, ny);
       if (pl.vx && pl.ground) pl.walk += dt * 9;
 
-      // ---- digging (hold a direction against the ground / a wall / the ceiling)
+      // ---- digging: only with both feet on the ground - down, or sideways into a wall
       const cx = Math.floor((pl.x + 3) / 8), cy = Math.floor((pl.y + 4) / 8);
       let digging = false;
-      if (!locked) {
-        if (D && pl.ground) {
-          digging = dig(cx, cy + 1, dt);
-          if (digging) pl.x += Math.max(-30 * dt, Math.min(30 * dt, cx * 8 + 1 - pl.x)); // centre over the hole
-        } else if (wall && (pl.ground || jet)) digging = dig(cx + wall, cy, dt); // hovering works too, to cut a ledge
-        else if (U && ceil) digging = dig(cx, cy - 1, dt);
+      if (!locked && pl.ground) {
+        if (D) {
+          // standing half over an open shaft: step into it rather than drilling its edge
+          const cL = Math.floor(pl.x / 8), cR = Math.floor((pl.x + PW - E) / 8), under = Math.floor((pl.y + PH) / 8);
+          const openL = !isSolid(tileAt(cL, under)), openR = !isSolid(tileAt(cR, under));
+          if (cL !== cR && openL !== openR) pl.x += ease((openL ? cL : cR) * 8 + 1, pl.x);
+          else {
+            digging = dig(cx, cy + 1, dt);
+            if (digging) pl.x += Math.max(-30 * dt, Math.min(30 * dt, cx * 8 + 1 - pl.x)); // centre over the hole
+          }
+        } else if (wall) digging = dig(cx + wall, cy, dt);
       }
       if (!digging) { digKey = -1; digT = 0; }
 
