@@ -64,7 +64,7 @@ export function descentMode(planet: PlanetDef): Mode {
       if (pressed('Escape', 'KeyQ')) backToOrbit();
     },
     draw() {
-      const W = view.w, H = view.h, narrow = W < 300, PH = narrow ? 52 : 40;
+      const W = view.w, H = view.h, narrow = W < 320, PH = narrow ? 52 : 40;
       rect(0, 0, W, H, '#0c0d18');
       const viewH = H - PH;
       const camX = Math.round(sh.x - W / 2);

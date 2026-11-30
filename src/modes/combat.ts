@@ -1,7 +1,7 @@
 // Mode B: pausable tactical ship battle. Route reactor power between systems, aim weapons at
 // enemy rooms, move crew to man stations and repair damage.
-import { view, rect, text, wrap, panel, button, bar, draw, outline, hover, press, ui, PAL } from '../core/gfx';
-import { pressed, setTouchBtns } from '../core/input';
+import { view, rect, text, wrap, panel, button, bar, draw, outline, hover, press, ui, narrow, PAL } from '../core/gfx';
+import { pressed, setTouchBtns, touch } from '../core/input';
 import { sfx } from '../core/audio';
 import { game, Mode, removeMode, progress, save } from '../game';
 import { WeaponDef, weaponsFor } from '../data';
@@ -68,11 +68,11 @@ export function combatMode(level: number, ambush: boolean, done: (won: boolean) 
   };
 
   // layout (recomputed each frame so resizing works)
+  // wide: the two ships side by side. narrow (a phone held upright): enemy above, you below, controls under that.
   let ox = 0, oy = 0;
-  const roomRect = (isP: boolean, i: number): [number, number, number, number] => {
-    const bx = isP ? ox + 6 : ox + 320 - 6 - 126;
-    return [bx + (i % 2) * 64, oy + 28 + Math.floor(i / 2) * 32, 62, 30];
-  };
+  const lay = { px: 0, py: 0, ex: 0, ey: 0, rh: 30 };
+  const roomRect = (isP: boolean, i: number): [number, number, number, number] =>
+    [(isP ? lay.px : lay.ex) + (i % 2) * 64, (isP ? lay.py : lay.ey) + Math.floor(i / 2) * (lay.rh + 2), 62, lay.rh];
   const roomMid = (isP: boolean, i: number) => { const [x, y, w, h] = roomRect(isP, i); return [x + w / 2, y + h / 2]; };
   const float = (isP: boolean, room: number, msg: string, c: string) => { const [x, y] = roomMid(isP, room); floats.push({ x, y: y - 4, msg, c, t: 1.2 }); };
 
@@ -186,26 +186,48 @@ export function combatMode(level: number, ambush: boolean, done: (won: boolean) 
       ui.nav = true;
       ui.enabled = live && !over;
       if (!over) ui.spaceReserved = true;
+      const slim = narrow();
       ox = Math.floor((W - 320) / 2); oy = Math.floor((H - 180) / 2);
+      if (slim) {
+        lay.rh = 24 + Math.max(0, Math.min(6, Math.floor((H - 296) / 4))); // rooms grow a little on a taller screen
+        lay.ex = lay.px = Math.floor((W - 126) / 2);
+        lay.ey = 21; lay.py = lay.ey + 2 * lay.rh + 2 + 26;
+      } else { lay.rh = 30; lay.px = ox + 6; lay.ex = ox + 188; lay.py = lay.ey = oy + 28; }
+      const shipH = 2 * lay.rh + 2;
       rect(0, 0, W, H, '#0c0d18');
       for (let i = 0; i < 60; i++) rect((i * 97 + Math.floor(time * (3 + (i % 3) * 4))) % W, (i * 53) % H, 1, 1, i % 4 ? PAL.e : PAL.d);
       const sx = shake > 0 ? Math.round((Math.random() - 0.5) * 3) : 0;
 
       for (const [s, isP] of [[player, true], [enemy, false]] as [Side, boolean][]) {
         const [x0, y0] = roomRect(isP, 0), bx = x0 + (isP ? sx : 0);
-        text(s.name, isP ? ox + 6 : ox + 314, oy + 3, isP ? PAL.a : PAL.P, isP ? 0 : 2);
-        bar(isP ? ox + 6 : ox + 188, oy + 11, 126, 5, s.hull / s.maxHull, s.hull < s.maxHull * 0.35 ? PAL.r : PAL.g);
-        text(`HULL ${Math.max(0, Math.ceil(s.hull))}`, isP ? ox + 132 : ox + 188, oy + 3, PAL.s, isP ? 2 : 0);
         const maxSh = isP ? Math.min(s.sys[1].power, usable(s.sys[1])) : usable(s.sys[1]);
-        for (let i = 0; i < maxSh; i++) {
-          const px = isP ? ox + 6 + i * 8 : ox + 308 - i * 8;
-          outline(px, oy + 17, 6, 5, PAL.c);
-          if (i < s.shields) rect(px + 1, oy + 18, 4, 3, PAL.a);
+        const hullCol = s.hull < s.maxHull * 0.35 ? PAL.r : PAL.g;
+        if (slim) {
+          // one header line across the view, then the hull bar with the shield pips at its right end
+          const hy = y0 - 19;
+          text(s.name, 4, hy, isP ? PAL.a : PAL.P);
+          if (isP) text(`DODGE ${Math.round(evade(player, true) * 100)}%`, 64, hy, PAL.s);
+          text(`HULL ${Math.max(0, Math.ceil(s.hull))}`, W - 4, hy, PAL.s, 2);
+          bar(4, hy + 9, W - 44, 5, s.hull / s.maxHull, hullCol);
+          for (let i = 0; i < maxSh; i++) {
+            const px = W - 10 - i * 8;
+            outline(px, hy + 9, 6, 5, PAL.c);
+            if (i < s.shields) rect(px + 1, hy + 10, 4, 3, PAL.a);
+          }
+        } else {
+          text(s.name, isP ? ox + 6 : ox + 314, oy + 3, isP ? PAL.a : PAL.P, isP ? 0 : 2);
+          bar(isP ? ox + 6 : ox + 188, oy + 11, 126, 5, s.hull / s.maxHull, hullCol);
+          text(`HULL ${Math.max(0, Math.ceil(s.hull))}`, isP ? ox + 132 : ox + 188, oy + 3, PAL.s, isP ? 2 : 0);
+          for (let i = 0; i < maxSh; i++) {
+            const px = isP ? ox + 6 + i * 8 : ox + 308 - i * 8;
+            outline(px, oy + 17, 6, 5, PAL.c);
+            if (i < s.shields) rect(px + 1, oy + 18, 4, 3, PAL.a);
+          }
         }
         // hull silhouette
-        rect(bx - 3, y0 - 3, 132, 68, isP ? PAL.d : PAL.p);
-        rect(bx - 2, y0 - 2, 130, 66, isP ? PAL.s : '#7a3a7a');
-        if (s.shields > 0) outline(bx - 5, y0 - 5, 136, 72, Math.floor(time * 6) % 2 ? PAL.a : PAL.c);
+        rect(bx - 3, y0 - 3, 132, shipH + 6, isP ? PAL.d : PAL.p);
+        rect(bx - 2, y0 - 2, 130, shipH + 4, isP ? PAL.s : '#7a3a7a');
+        if (s.shields > 0) outline(bx - 5, y0 - 5, 136, shipH + 10, Math.floor(time * 6) % 2 ? PAL.a : PAL.c);
         for (let i = 0; i < 4; i++) {
           const [rx0, ry, rw, rh] = roomRect(isP, i), rx = rx0 + (isP ? sx : 0), sy = s.sys[i];
           const dead = usable(sy) <= 0 && sy.level > 0;
@@ -249,45 +271,51 @@ export function combatMode(level: number, ambush: boolean, done: (won: boolean) 
       }
       for (const f of floats) text(f.msg, f.x, f.y, f.c, 1, true);
 
-      // ---- control panel
-      const py = oy + 94;
-      panel(ox + 2, py, 152, 84);
+      // ---- control panels: power on the left and weapons on the right, or stacked in a narrow view
+      const py = slim ? lay.py + shipH + 6 : oy + 94, cx = slim ? 2 : ox + 2, cw = slim ? W - 4 : 152;
+      panel(cx, py, cw, slim ? 64 : 84);
       const freeP = cap - used();
-      text('REACTOR', ox + 8, py + 5, PAL.y);
-      for (let i = 0; i < cap; i++) rect(ox + 56 + i * 6, py + 5, 5, 7, i < freeP ? PAL.l : PAL.e);
+      text('REACTOR', cx + 6, py + 5, PAL.y);
+      for (let i = 0; i < cap; i++) rect(cx + 54 + i * 6, py + 5, 5, 7, i < freeP ? PAL.l : PAL.e);
       [1, 2, 3].forEach((si, row) => {
-        const sy = player.sys[si], ry = py + 18 + row * 15;
-        text(ROOMS[si], ox + 8, ry + 3, PAL.w);
-        if (button(ox + 58, ry, 13, 13, '-', { off: sy.power <= 0 })) { sy.power--; sfx('ui'); }
-        for (let k = 0; k < sy.level; k++) rect(ox + 74 + k * 7, ry + 3, 6, 7, k >= sy.level - sy.dmg ? PAL.r : k < sy.power ? PAL.l : PAL.e);
-        if (button(ox + 74 + Math.max(4, sy.level) * 7 + 2, ry, 13, 13, '+', { off: freeP <= 0 || sy.power >= usable(sy) })) { sy.power++; sfx('ui'); }
+        const sy = player.sys[si], ry = py + (slim ? 16 : 18) + row * 15;
+        text(ROOMS[si], cx + 6, ry + 3, PAL.w);
+        if (button(cx + 56, ry, 13, 13, '-', { off: sy.power <= 0 })) { sy.power--; sfx('ui'); }
+        for (let k = 0; k < sy.level; k++) rect(cx + 72 + k * 7, ry + 3, 6, 7, k >= sy.level - sy.dmg ? PAL.r : k < sy.power ? PAL.l : PAL.e);
+        if (button(cx + 72 + Math.max(4, sy.level) * 7 + 2, ry, 13, 13, '+', { off: freeP <= 0 || sy.power >= usable(sy) })) { sy.power++; sfx('ui'); }
       });
-      text(`DODGE ${Math.round(evade(player, true) * 100)}%`, ox + 8, py + 65, PAL.s);
-      text(at(0).length ? '' : 'NOBODY AT THE HELM!', ox + 8, py + 74, PAL.o);
+      const noHelm = !at(0).length;
+      if (!slim) {
+        text(`DODGE ${Math.round(evade(player, true) * 100)}%`, ox + 8, py + 65, PAL.s);
+        if (noHelm) text('NOBODY AT THE HELM!', ox + 8, py + 74, PAL.o);
+      }
 
-      panel(ox + 156, py, 162, 84);
+      const wx = slim ? 2 : ox + 156, wy = slim ? py + 66 : py, ww = slim ? W - 4 : 162, pitch = slim ? 15 : 16;
+      panel(wx, wy, ww, slim ? 76 : 84);
       player.wpns.forEach((w, i) => {
-        const ry = py + 4 + i * 16, on = powered(player, i);
-        if (button(ox + 160, ry, 154, 14, '', { on: selWpn === i })) { selWpn = selWpn === i ? -1 : i; sfx('ui'); }
-        text(w.def.name, ox + 164, ry + 4, on ? PAL.w : PAL.d);
-        bar(ox + 232, ry + 4, 38, 6, w.charge / w.def.cd, w.charge >= w.def.cd ? PAL.y : PAL.o);
-        text(!on ? 'NO PWR' : w.target < 0 ? 'NO AIM' : ROOMS[w.target].slice(0, 6), ox + 274, ry + 4, !on ? PAL.r : w.target < 0 ? PAL.y : PAL.l);
+        const ry = wy + (slim ? 3 : 4) + i * pitch, on = powered(player, i);
+        if (button(wx + 4, ry, ww - 8, 14, '', { on: selWpn === i })) { selWpn = selWpn === i ? -1 : i; sfx('ui'); }
+        text(w.def.name, wx + 8, ry + 4, on ? PAL.w : PAL.d);
+        bar(wx + ww - 92, ry + 4, 38, 6, w.charge / w.def.cd, w.charge >= w.def.cd ? PAL.y : PAL.o);
+        text(!on ? 'NO PWR' : w.target < 0 ? 'NO AIM' : ROOMS[w.target], wx + ww - 8, ry + 4, !on ? PAL.r : w.target < 0 ? PAL.y : PAL.l, 2);
       });
-      if (button(ox + 160, py + 54, 74, 13, paused ? 'GO! [SPACE]' : 'PAUSE', { on: paused, def: true })) { paused = !paused; sfx('ui'); }
-      if (button(ox + 238, py + 54, 76, 13, fleeing ? `FLEEING ${Math.floor((fleeT / 12) * 100)}%` : 'FLEE', { on: fleeing })) { fleeing = !fleeing; fleeT = 0; }
+      const gy = wy + (slim ? 49 : 54), half = Math.floor((ww - 12) / 2);
+      if (button(wx + 4, gy, half, 13, paused ? (touch.on ? 'GO!' : 'GO! [SPACE]') : 'PAUSE', { on: paused, def: true })) { paused = !paused; sfx('ui'); }
+      if (button(wx + 8 + half, gy, half, 13, fleeing ? `FLEEING ${Math.floor((fleeT / 12) * 100)}%` : 'FLEE', { on: fleeing })) { fleeing = !fleeing; fleeT = 0; }
       const tip = selCrew >= 0 ? 'CLICK ONE OF YOUR ROOMS' : selWpn >= 0 ? 'NOW CLICK AN ENEMY ROOM'
-        : paused ? 'PAUSED. PRESS GO TO FIGHT' : 'CLICK CREW TO MOVE THEM';
-      text(tip, ox + 160, py + 72, PAL.y);
+        : slim && noHelm ? 'NOBODY AT THE HELM!' : paused ? 'PAUSED. PRESS GO TO FIGHT' : 'CLICK CREW TO MOVE THEM';
+      text(tip, wx + 6, gy + (slim ? 16 : 18), slim && noHelm && selCrew < 0 && selWpn < 0 ? PAL.o : PAL.y);
 
       if (over) {
         ui.enabled = live;
         rect(0, 0, W, H, 'rgba(12,13,24,0.7)');
         const title = over === 'won' ? 'VICTORY!' : over === 'fled' ? 'YOU GOT AWAY' : 'SHIP DISABLED';
         const msg = over === 'won' ? loot : over === 'fled' ? 'Engines howling, you leave them in your sparkly dust.' : 'Everything goes dark and beepy.';
-        const lines = wrap(msg, 224), ph = 40 + lines.length * 9, py0 = oy + Math.floor((180 - ph) / 2);
-        panel(ox + 40, py0, 240, ph, title);
-        lines.forEach((line, i) => text(line, ox + 48, py0 + 18 + i * 9, PAL.w));
-        if (button(ox + 110, py0 + ph - 18, 100, 13, 'CONTINUE', { def: true }) || pressed('Enter')) {
+        const rw = Math.min(240, W - 8), rx = Math.floor((W - rw) / 2);
+        const lines = wrap(msg, rw - 16), ph = 40 + lines.length * 9, py0 = Math.floor((H - ph) / 2);
+        panel(rx, py0, rw, ph, title);
+        lines.forEach((line, i) => text(line, rx + 8, py0 + 18 + i * 9, PAL.w));
+        if (button(Math.floor((W - 100) / 2), py0 + ph - 18, 100, 13, 'CONTINUE', { def: true }) || pressed('Enter')) {
           removeMode(self);
           if (over === 'lost') shipLost('Your ship lost the fight.');
           else { done(over === 'won'); save(); }

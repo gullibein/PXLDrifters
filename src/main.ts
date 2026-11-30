@@ -2,10 +2,11 @@
 import { canvas, view, resize, rect, text, outline, textW, wrap, resetPanels, overflow, ui, uiBegin, draw, PAL } from './core/gfx';
 import { initInput, endFrame, touch, touchBtns, keys, mouse, input } from './core/input';
 import { cursorSprite } from './art';
-import { toast } from './game';
 import { game, setRoot, save } from './game';
 import { titleMode } from './modes/title';
 import { bestiaryMode } from './modes/bestiary';
+import { combatMode } from './modes/combat';
+import { push } from './game';
 
 resize();
 window.addEventListener('resize', () => resize());
@@ -15,7 +16,7 @@ setRoot(location.hash === '#aliens' ? bestiaryMode : titleMode);
 window.addEventListener('beforeunload', save);
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
-let last = performance.now(), sidewaysHint = false;
+let last = performance.now();
 function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
@@ -59,13 +60,12 @@ function frame(now: number) {
     }
   // the mouse pointer is drawn by the game, on the same pixel grid as everything else
   if (mouse.inside && !touch.on && !input.kb) draw(cursorSprite(ui.overButton), Math.floor(mouse.x), Math.floor(mouse.y));
-  // an upright phone gives small pixels; say so once rather than changing the resolution
-  if (touch.on && !sidewaysHint && view.h > view.w && view.scale < 1.5) { sidewaysHint = true; toast('TURN YOUR PHONE SIDEWAYS FOR A BIGGER PICTURE', PAL.y); }
   endFrame();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
 // Handy for debugging and automated play-tests.
+game.dbg.fight = (level: number) => push(combatMode(level, false, () => {}));
 (window as unknown as Record<string, unknown>).__game = game;
 (window as unknown as Record<string, unknown>).__overflow = overflow;

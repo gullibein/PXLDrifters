@@ -319,7 +319,7 @@ export const spaceMode: Mode = {
     for (const p of pirates) if (Math.hypot(sh.x - p.x, sh.y - p.y) < 500) mark(p.x, p.y, PAL.r, '');
 
     // ---- HUD (two rows when the view is narrow, as on a phone held upright)
-    const narrow = W < 300, top = narrow ? 22 : 12;
+    const narrow = W < 320, top = narrow ? 22 : 12;
     rect(0, 0, W, top, 'rgba(12,13,24,0.8)');
     text('HULL', 3, 3, PAL.s); bar(29, 3, 34, 6, sh.hull / maxHull(st), sh.hull < maxHull(st) * 0.35 ? PAL.r : PAL.g);
     text('FUEL', 68, 3, sh.fuel < 3 && Math.floor(st.time * 3) % 2 ? PAL.r : PAL.s); bar(94, 3, 26, 6, sh.fuel / maxFuel(st), sh.fuel < 3 ? PAL.r : PAL.o);

@@ -1,6 +1,6 @@
 // Mode C: side-view planet surface. Walk, jetpack, dig for minerals, meet the locals,
 // and build + run a colony. The cross-section shows the base above and the tunnels below.
-import { g, ui as gui, view, rect, wrap, text, textW, panel, button, bar, draw, outline, hover, clicked, PAL } from '../core/gfx';
+import { g, ui as gui, view, rect, wrap, text, textW, panel, button, bar, draw, outline, hover, clicked, narrow, PAL } from '../core/gfx';
 import { down, pressed, setTouchBtns, touch, gest } from '../core/input';
 import { sfx } from '../core/audio';
 import { RNG, hash2 } from '../core/rng';
@@ -11,6 +11,8 @@ import { addCargo, bagText, bagTotal, bestSkill, cargoCap, cargoUsed, o2Cap, pac
 import { colonyCatchUp, colonyInfo, colonyStep, colonists } from '../colony';
 import { astronaut, BIOMES, AIRLESS, hills, landedShip, structSprite, tileSet, chip, treeSprite } from '../art';
 import { dialog, crewRow } from './screens';
+import { SKILL_SHORT } from '../data';
+import { portrait } from '../art';
 import { relicEvent } from '../events';
 import { placeShipNear } from './space';
 import { makeWildlife } from './wildlife';
@@ -19,6 +21,8 @@ import { ALIENS } from '../aliens';
 const PW = 6, PH = 8;
 /** How far out of line (pixels) the astronaut can be and still be eased into a tunnel or round a corner, and how fast. */
 const SLIP = 6, SLIP_SPEED = 90;
+/** How high a jump carries her, in pixels: enough to get up one 8-pixel square, and (even with the corner easing) not two. */
+const JUMP_H = 9.5;
 /** Touch: how far (screen points of finger travel) a swipe must go to count, and how far its start point lets the finger get ahead. */
 const SWIPE_MIN_PT = 9, SWIPE_REACH_PT = 28;
 interface Part { x: number; y: number; vx: number; vy: number; t: number; c: string }
@@ -60,6 +64,9 @@ export function planetMode(def: PlanetDef): Mode {
   let zapsFired = 0;
   let groundT = 0; // how long she has had her feet on the ground
   let wantUse = false; // the on-screen prompt button was pressed
+  let openBase = false; // open the base panel on the next frame (so the key that asked for it does not also press a button in it)
+  let jumpBuf = 0; // a jump pressed a moment before landing still counts
+  let slipUp = false; // she is being eased up into an opening beside her (so the easing carries on once a jump's speed is spent)
   const camSeen = { x: 0, y: 0 }; // where the camera was when last drawn (to read finger positions) // the "backpack full" notice shows once each time it fills up
   let ui: 'none' | 'build' | 'colony' = 'none', buildSel = 0;
   let banner = 6, stormOn = false, stormT = 40 + Math.random() * 40, saveT = 0, time = 0;
@@ -88,6 +95,7 @@ export function planetMode(def: PlanetDef): Mode {
   const packN = () => bagTotal(pack);
   const nearShip = () => Math.abs(pl.x + 3 - (shipTx * 8 + 4)) < 20 && Math.abs(pl.y + PH - shipGY * 8) < 22;
   const inStruct = (types: StructId[]) => ps.structs.find((s) => types.includes(s.type) && pl.x + PW > s.x * 8 && pl.x < s.x * 8 + 24 && pl.y + PH > (s.y - 1) * 8 && pl.y < (s.y + 1) * 8);
+  const atStruct = () => inStruct(STRUCT_IDS);
   const protectedTile = (tx: number, ty: number) =>
     (ty === shipGY && Math.abs(tx - shipTx) <= 1) || ps.structs.some((s) => ty === s.y + 1 && tx >= s.x && tx <= s.x + 2);
   const puff = (x: number, y: number, n: number, c: string, sp = 30) => {
@@ -230,6 +238,7 @@ export function planetMode(def: PlanetDef): Mode {
       if (pressed('KeyB')) ui = ui === 'build' ? 'none' : 'build';
       if (pressed('KeyC', 'Tab')) ui = ui === 'colony' ? 'none' : 'colony';
       if (pressed('Escape')) ui = 'none';
+      if (openBase) { openBase = false; ui = 'colony'; }
       if (ui === 'build') STRUCT_IDS.forEach((s, i) => { if (pressed('Digit' + (i + 1))) build(s); });
 
       // ---- weather
@@ -239,7 +248,10 @@ export function planetMode(def: PlanetDef): Mode {
       }
 
       // ---- movement
-      let L = down('ArrowLeft', 'KeyA'), R = down('ArrowRight', 'KeyD'), U = down('ArrowUp', 'KeyW'), D = down('ArrowDown', 'KeyS');
+      // keys: A/D walk, W or Up jumps (one square high), Space fires the jetpack for as long as it is held, S drills
+      let L = down('ArrowLeft', 'KeyA'), R = down('ArrowRight', 'KeyD'), D = down('ArrowDown', 'KeyS'), J = down('Space');
+      const upKey = down('ArrowUp', 'KeyW');
+      if (pressed('ArrowUp', 'KeyW')) jumpBuf = 0.12;
       if (gest.n >= 1) {
         // touch: swipe and keep the finger down - sideways walks (and tunnels), up flies,
         // down drills. The swipe is measured from where the finger started; on a long swipe
@@ -250,7 +262,7 @@ export function planetMode(def: PlanetDef): Mode {
         if (far > SWIPE_REACH) { f.sx = f.x - (sx / far) * SWIPE_REACH; f.sy = f.y - (sy / far) * SWIPE_REACH; sx = f.x - f.sx; sy = f.y - f.sy; }
         const ax = Math.abs(sx), ay = Math.abs(sy);
         if (ax > SWIPE_MIN && ax >= ay * 0.6) { if (sx < 0) L = true; else R = true; }
-        if (sy < -SWIPE_MIN && ay >= ax * 0.6) U = true;
+        if (sy < -SWIPE_MIN && ay >= ax * 0.6) J = true;
         if (sy > SWIPE_MIN && ay > ax) D = true; // drilling down wants a clearly downward swipe
       }
       const locked = ui === 'colony';
@@ -259,14 +271,36 @@ export function planetMode(def: PlanetDef): Mode {
       pl.vx = locked ? 0 : ((R ? 1 : 0) - (L ? 1 : 0)) * (swim ? 36 : 58);
       if (pl.vx) pl.face = Math.sign(pl.vx);
       // the jetpack runs on its own small tank: it recharges slowly while you stand, fast at the ship or a habitat
-      const jet = U && !locked && (swim || pl.jet > 0);
-      if (U && !locked && !jet) toast('JETPACK EMPTY - STAND ON THE GROUND TO RECHARGE', PAL.y, 12);
+      // A block right overhead: from the ground neither the jump nor the jetpack does anything - unless she
+      // stands far enough past its corner to be slid round it (the same test the flying code uses).
+      const headroom = () => {
+        if (!boxHits(pl.x, pl.y - 1)) return true;
+        const c0 = Math.floor((pl.x - 1) / 8);
+        return [c0 * 8 + 1, (c0 + 1) * 8 + 1].some((x) => Math.abs(x - pl.x) <= SLIP && (x - pl.x) * pl.vx >= 0 && !boxHits(x, pl.y - 1) && !boxHits(x, pl.y));
+      };
+      const canRise = !pl.ground || swim || headroom();
+      // the jetpack runs on its own small tank: it recharges slowly while you stand, fast at the ship or a habitat
+      const wantJet = (J || (swim && upKey)) && !locked; // in water, up swims as well
+      const jet = wantJet && canRise && (swim || pl.jet > 0);
+      if (wantJet && !swim && pl.jet <= 0) toast('JETPACK EMPTY - STAND ON THE GROUND TO RECHARGE', PAL.y, 12);
+      jumpBuf -= dt;
+      if (jumpBuf > 0 && pl.ground && !swim && !locked && canRise) {
+        // the same height on every world: weak gravity only makes the jump slower and floatier
+        pl.vy = -Math.sqrt(2 * grav * JUMP_H);
+        jumpBuf = 0;
+        sfx('hop');
+      }
       if (jet) {
         if (!swim) pl.jet = Math.max(0, pl.jet - jetBurn(st) * dt);
-        pl.vy -= (swim ? grav * 0.3 + 120 : grav + 150 / Math.sqrt(def.gravity)) * dt;
         if (Math.random() < 0.6) parts.push({ x: pl.x + 3, y: pl.y + PH, vx: (Math.random() - 0.5) * 16, vy: 40, t: 0.25, c: Math.random() < 0.5 ? PAL.y : PAL.o });
       }
-      pl.vy = swim ? Math.max(-50, Math.min(40, pl.vy + grav * 0.3 * dt)) : Math.max(-85 / Math.sqrt(def.gravity), Math.min(270, pl.vy + grav * dt));
+      if (swim) pl.vy = Math.max(-50, Math.min(40, pl.vy + (jet ? -120 : grav * 0.3) * dt));
+      else {
+        pl.vy = Math.min(270, pl.vy + grav * dt);
+        // the jetpack lifts her up to its top speed; a jump may briefly be faster than that
+        const top = 85 / Math.sqrt(def.gravity);
+        if (jet && pl.vy > -top) pl.vy = Math.max(-top, pl.vy - (grav + 150 / Math.sqrt(def.gravity)) * dt);
+      }
       // The astronaut is exactly as tall as a tunnel and nearly as wide, so without help she
       // would have to line up to the pixel. Instead she is eased round corners: `slip` is how
       // far off she may be and still be slid into an opening.
@@ -274,11 +308,13 @@ export function planetMode(def: PlanetDef): Mode {
       const ease = (to: number, from: number) => Math.max(-SLIP_SPEED * dt, Math.min(SLIP_SPEED * dt, to - from));
       let wall = 0;
       let nx = pl.x + pl.vx * dt;
-      if (boxHits(nx, pl.y)) {
+      if (!boxHits(nx, pl.y)) slipUp = false;
+      else {
         // flying past the mouth of a side tunnel: ease up or down into line with it and go in
         const r0 = Math.floor(pl.y / 8);
         // (only upward when she is actually flying up: someone dropping into a hole must not be lifted back onto its lip)
-        const fit = pl.ground ? undefined : nearest([r0 * 8, (r0 + 1) * 8].filter((y) => Math.abs(y - pl.y) <= SLIP && (y >= pl.y || pl.vy < 0) && !boxHits(nx, y) && !boxHits(pl.x, y)), pl.y);
+        const fit = pl.ground ? undefined : nearest([r0 * 8, (r0 + 1) * 8].filter((y) => Math.abs(y - pl.y) <= SLIP && (y >= pl.y || pl.vy < 0 || slipUp) && !boxHits(nx, y) && !boxHits(pl.x, y)), pl.y);
+        slipUp = fit !== undefined && fit < pl.y;
         if (fit !== undefined) {
           pl.y += ease(fit, pl.y);
           pl.vy = 0;
@@ -347,7 +383,7 @@ export function planetMode(def: PlanetDef): Mode {
         const side = gest.pts[1].x - (pl.x + 3 - camSeen.x);
         if (Math.abs(side) > 10) pl.face = Math.sign(side);
       }
-      if ((pressed('Space', 'KeyX') || twoFingers) && pl.zapCd <= 0 && !locked) {
+      if ((down('KeyX') || twoFingers) && pl.zapCd <= 0 && !locked) {
         pl.zapCd = 0.35;
         zapsFired++;
         zaps.push({ x: pl.x + 3 + pl.face * 4, y: pl.y + 3, vx: pl.face * 170, t: 0.32 });
@@ -382,6 +418,7 @@ export function planetMode(def: PlanetDef): Mode {
         } else if (here === T.PLANT) {
           if (toPack(def.type === 'garden' ? 'food' : 'bio')) setTile(cx, cy, T.AIR);
         } else if (here === T.WATER && def.type !== 'toxic') toPack('water');
+        else if (atStruct()) openBase = true; // at a building: look inside
       }
 
       // ---- survival
@@ -536,6 +573,26 @@ export function planetMode(def: PlanetDef): Mode {
         if (STRUCTS[s.type].power < 0 && info.ratio < 1 && Math.floor(time * 2) % 2) text('|', sx + 10, sy - 8, PAL.r);
       }
       draw(landedShip(), shipTx * 8 + 4 - 10 - camX, shipGY * 8 - 28 - camY);
+      // standing at the ship or a building: a small sign over it says how full it is
+      const sign = (wx: number, wy: number, rows: [string, number, string][]) => {
+        const sw = Math.max(...rows.map((r) => textW(r[0]))) + 6, sh = rows.length * 13 + 1;
+        const x = Math.round(Math.max(2, Math.min(W - sw - 2, wx - camX - sw / 2))), y = Math.round(Math.max(narrow() ? 34 : 24, wy - camY - sh));
+        rect(x, y, sw, sh, 'rgba(12,13,24,0.85)'); outline(x, y, sw, sh, PAL.e);
+        rows.forEach(([msg, frac, colr], i) => { text(msg, x + 3, y + 2 + i * 13, colr); bar(x + 3, y + 10 + i * 13, sw - 6, 2, frac, colr); });
+      };
+      if (ui !== 'colony' && banner <= 0) {
+        const full = (n: number, cap: number): [number, string] => [cap ? n / cap : 0, n >= cap ? PAL.y : PAL.l];
+        if (nearShip()) sign(shipTx * 8 + 4, shipGY * 8 - 31, [[`CARGO ${cargoUsed(st)}/${cargoCap(st)}`, ...full(cargoUsed(st), cargoCap(st))]]);
+        else {
+          const b = atStruct();
+          if (b) {
+            // buildings share one store per base; a habitat also holds the base's air
+            const rows: [string, number, string][] = [[`STORE ${Math.floor(bagTotal(ps.store))}/${info.storeCap}`, ...full(Math.floor(bagTotal(ps.store)), info.storeCap)]];
+            if (b.type === 'habitat' && info.needsAir) rows.push([`AIR ${Math.floor(ps.air)}/${info.airCap}`, info.airCap ? ps.air / info.airCap : 0, ps.air < 1 ? PAL.r : PAL.a]);
+            sign(b.x * 8 + 12, (b.y - 1) * 8 - 3, rows);
+          }
+        }
+      }
       if (ui === 'build') {
         const { gx, gy } = ghost();
         outline(gx * 8 - camX, (gy - 1) * 8 - camY, 24, 16, canPlace(gx, gy) ? PAL.l : PAL.r);
@@ -608,21 +665,23 @@ export function planetMode(def: PlanetDef): Mode {
 
       // ---- HUD (two rows when the view is narrow, as on a phone held upright)
       camSeen.x = camX; camSeen.y = camY;
-      const narrow = W < 300, top = narrow ? 22 : 12, row2 = narrow ? 13 : 3;
+      const slim = narrow(), top = slim ? 22 : 12, row2 = slim ? 13 : 3;
       rect(0, 0, W, top, 'rgba(12,13,24,0.8)');
-      text('{', 3, 3, PAL.r); bar(11, 3, 20, 6, pl.hp / 100, pl.hp < 35 ? PAL.r : PAL.g);
-      if (breathable) text('AIR OK', 36, 3, PAL.l);
-      else { text('O2', 36, 3, PAL.a); bar(50, 3, 20, 6, pl.o2 / o2Cap(st), pl.o2 < o2Cap(st) * 0.25 ? PAL.r : PAL.a); }
-      text('JET', 76, 3, pl.jet < 20 && Math.floor(time * 4) % 2 ? PAL.r : PAL.o); bar(96, 3, 20, 6, pl.jet / 100, pl.jet < 20 ? PAL.r : PAL.o);
-      text(`PACK ${packN()}/${packCap(st)}`, narrow ? 3 : 121, row2, packN() >= packCap(st) ? PAL.y : PAL.w);
+      // (shorter bars in a narrow view, so the row clears the BUILD and BASE buttons)
+      const bw = slim ? 16 : 20, o2x = 15 + bw, jx = o2x + (slim ? 35 : 40);
+      text('{', 3, 3, PAL.r); bar(11, 3, bw, 6, pl.hp / 100, pl.hp < 35 ? PAL.r : PAL.g);
+      if (breathable) text('AIR OK', o2x, 3, PAL.l);
+      else { text('O2', o2x, 3, PAL.a); bar(o2x + 14, 3, bw, 6, pl.o2 / o2Cap(st), pl.o2 < o2Cap(st) * 0.25 ? PAL.r : PAL.a); }
+      text('JET', jx, 3, pl.jet < 20 && Math.floor(time * 4) % 2 ? PAL.r : PAL.o); bar(jx + 20, 3, bw, 6, pl.jet / 100, pl.jet < 20 ? PAL.r : PAL.o);
+      text(`PACK ${packN()}/${packCap(st)}`, slim ? 3 : 121, row2, packN() >= packCap(st) ? PAL.y : PAL.w);
       // thermometer: red = too hot for the suit, blue = too cold, yellow = getting close
       const [coldLim, hotLim] = suitRange(st);
       const bad = temp > hotLim || temp < coldLim, near = temp > hotLim - 10 || temp < coldLim + 10;
-      if (!bad || Math.floor(time * 4) % 2) text(`${Math.round(temp)}C`, narrow ? 70 : 185, row2, temp > hotLim ? PAL.r : temp < coldLim ? PAL.a : near ? PAL.y : PAL.w);
+      if (!bad || Math.floor(time * 4) % 2) text(`${Math.round(temp)}C`, slim ? 70 : 185, row2, temp > hotLim ? PAL.r : temp < coldLim ? PAL.a : near ? PAL.y : PAL.w);
       const depth = Math.floor((pl.y + PH) / 8) - surface[Math.max(0, Math.min(TW - 1, Math.floor((pl.x + 3) / 8)))];
       if (depth > 0) {
         // small down arrow + how deep you are
-        const ax = narrow ? 108 : 219;
+        const ax = slim ? 108 : 219;
         rect(ax + 2, row2, 1, 5, PAL.s); rect(ax, row2 + 3, 5, 1, PAL.s); rect(ax + 1, row2 + 4, 3, 1, PAL.s); rect(ax + 2, row2 + 5, 1, 1, PAL.s);
         text(`${depth * 2}M`, ax + 8, row2, PAL.s);
       }
@@ -647,35 +706,37 @@ export function planetMode(def: PlanetDef): Mode {
         else if (def.volcanic > 0) notes.push(['THIS WORLD IS VOLCANIC', PAL.o]);
         let by = hudBottom + 14;
         for (const [msg, colr] of notes) for (const line of wrap(msg, W - 10)) { text(line, W / 2, by, colr, 1, true); by += 10; }
-        const tips = touch.on ? ['SWIPE AND HOLD: SIDEWAYS TO WALK, UP TO FLY, DOWN TO DRILL', 'TOUCH WITH A SECOND FINGER TO SHOOT'] : ['MOVE: A/D   JETPACK: W   ZAP: SPACE', 'DIG: HOLD S, OR WALK INTO A WALL'];
+        const tips = touch.on ? ['SWIPE AND HOLD: SIDEWAYS TO WALK, UP TO FLY, DOWN TO DRILL', 'TOUCH WITH A SECOND FINGER TO SHOOT'] : ['MOVE: A/D   JUMP: W   JETPACK: SPACE', 'ZAP: X   DIG: HOLD S, OR WALK INTO A WALL'];
         const help = tips.flatMap((l) => wrap(l, W - 8));
         help.forEach((l, i) => text(l, W / 2, H - 4 - (help.length - i) * 10, PAL.w, 1, true));
       }
       if (ui === 'none') {
         const here = tileAt(Math.floor((pl.x + 3) / 8), Math.floor((pl.y + 4) / 8));
-        const hint = nearShip() ? 'LAUNCH INTO ORBIT' : here === T.PLANT ? 'PICK PLANT' : here === T.WATER && def.type !== 'toxic' ? 'COLLECT WATER' : petTarget() ? 'SAY HELLO' : '';
+        const hint = nearShip() ? 'LAUNCH INTO ORBIT' : here === T.PLANT ? 'PICK PLANT' : here === T.WATER && def.type !== 'toxic' ? 'COLLECT WATER' : petTarget() ? 'SAY HELLO' : atStruct() ? 'OPEN BASE' : '';
         // the prompt is a real button: click or tap it, or press E
         if (hint) { const label = (touch.on ? '' : 'E: ') + hint, w = textW(label) + 10; if (button(W / 2 - w / 2, H / 2 + 20, w, 13, label)) wantUse = true; }
       }
 
       if (ui === 'build') {
-        // compact bar under the HUD so the building site stays visible
-        const n = STRUCT_IDS.length, bw = 34, w = n * bw + 8, x = Math.floor((W - w) / 2), y = hudBottom + 2;
-        panel(x, y, w, 52);
-        STRUCT_IDS.forEach((s, i) => {
-          const bx = x + 4 + i * bw, ok = canAfford(STRUCTS[s].cost);
-          if (hover(bx, y + 14, bw - 2, 24)) buildSel = i;
-          rect(bx, y + 14, bw - 2, 24, i === buildSel ? PAL.b : PAL.n);
-          outline(bx, y + 14, bw - 2, 24, i === buildSel ? PAL.a : PAL.e);
-          draw(structSprite(s), bx + 4, y + 20);
-          if (!ok) rect(bx + 1, y + 15, bw - 4, 22, 'rgba(26,28,44,0.6)');
-          text(String(i + 1), bx + 2, y + 15, PAL.y);
-          if (clicked(bx, y + 14, bw - 2, 24)) build(s);
-        });
-        const d = STRUCTS[STRUCT_IDS[buildSel]], ok = canAfford(d.cost);
+        // compact bar under the HUD so the building site stays visible; its cells shrink to fit a narrow view
+        const n = STRUCT_IDS.length, bw = Math.min(34, Math.floor((W - 12) / n)), w = n * bw + 8, x = Math.floor((W - w) / 2), y = hudBottom + 2;
+        const d = STRUCTS[STRUCT_IDS[buildSel]], ok = canAfford(d.cost), oneLine = textW(d.name) + textW(bagText(d.cost)) + 18 <= w;
+        const cost = oneLine ? [] : wrap(bagText(d.cost), w - 12), desc = wrap(d.desc, w - 12), iy = y + 14 + cost.length * 9;
+        panel(x, y, w, iy - y + 28 + desc.length * 9);
         text(d.name, x + 6, y + 4, PAL.w);
-        text(bagText(d.cost), x + w - 6, y + 4, ok ? PAL.l : PAL.o, 2);
-        text(d.desc, x + 6, y + 41, PAL.s);
+        if (oneLine) text(bagText(d.cost), x + w - 6, y + 4, ok ? PAL.l : PAL.o, 2);
+        else cost.forEach((l, i) => text(l, x + 6, y + 13 + i * 9, ok ? PAL.l : PAL.o));
+        STRUCT_IDS.forEach((s, i) => {
+          const bx = x + 4 + i * bw, can = canAfford(STRUCTS[s].cost);
+          if (hover(bx, iy, bw - 1, 24)) buildSel = i;
+          rect(bx, iy, bw - 1, 24, i === buildSel ? PAL.b : PAL.n);
+          outline(bx, iy, bw - 1, 24, i === buildSel ? PAL.a : PAL.e);
+          draw(structSprite(s), bx + Math.floor((bw - 1 - 24) / 2), iy + 6);
+          if (!can) rect(bx + 1, iy + 1, bw - 3, 22, 'rgba(26,28,44,0.6)');
+          text(String(i + 1), bx + 2, iy + 1, PAL.y);
+          if (clicked(bx, iy, bw - 1, 24)) build(s);
+        });
+        desc.forEach((l, i) => text(l, x + 6, iy + 27 + i * 9, PAL.s));
       }
       if (ui === 'colony') drawColony(W, H);
 
@@ -684,65 +745,75 @@ export function planetMode(def: PlanetDef): Mode {
   };
 
   function drawColony(W: number, H: number) {
-    const w = Math.min(316, W - 4), h = Math.min(164, H - 16), x = Math.floor((W - w) / 2), y = 14;
+    const slim = narrow();
+    const w = Math.min(316, W - 4), h = slim ? H - 18 : Math.min(164, H - 16), x = Math.floor((W - w) / 2), y = 14, inner = w - 12;
     const info = colonyInfo(st, def, ps, stormOn);
     panel(x, y, w, h, 'BASE ON ' + def.name);
     gui.nav = true; // the base panel freezes the astronaut, so the arrows are free to pick buttons
     if (button(x + w - 44, y + 2, 42, 11, 'CLOSE')) ui = 'none';
     if (!ps.structs.length) {
-      text('NO BUILDINGS YET. PRESS B AND BUILD A HABITAT.', x + 8, y + 22, PAL.w);
+      wrap('NO BUILDINGS YET. PRESS B AND BUILD A HABITAT.', inner).forEach((l, i) => text(l, x + 8, y + 22 + i * 9, PAL.w));
       return;
     }
     let ry = y + 17;
     const rate = (n: number) => (n >= 0 ? '+' : '') + n.toFixed(1) + '/M';
-    text(`| POWER ${info.supply.toFixed(1)}/${info.demand}`, x + 6, ry, info.ratio < 1 ? PAL.r : PAL.y);
-    text(info.needsAir ? `AIR ${Math.floor(ps.air)}/${info.airCap} ${rate(info.rates.air)}` : 'AIR: BREATHABLE', x + 110, ry, info.needsAir && ps.air <= 0 ? PAL.r : PAL.a);
-    ry += 9;
-    text(`WATER ${Math.floor(ps.store.water ?? 0)} ${rate(info.rates.water)}`, x + 6, ry, PAL.c);
-    text(`FOOD ${Math.floor(ps.store.food ?? 0)} ${rate(info.rates.food)}`, x + 110, ry, PAL.P);
-    text(`BEDS ${info.pop}/${info.beds}`, x + w - 6, ry, PAL.s, 2);
-    ry += 9;
-    const ores = RES_IDS.filter((r) => r !== 'water' && r !== 'food' && Math.floor(ps.store[r] ?? 0) > 0);
-    // list as many stored ores as fit on the line, then say how many more there are
-    let store = `STORE ${Math.floor(bagTotal(ps.store))}/${info.storeCap}: ` + (ores.length ? '' : 'NO ORE YET');
-    const maxC = Math.floor((w - 12) / 6);
-    ores.forEach((r, i) => {
-      const bit = `${Math.floor(ps.store[r]!)} ${RES[r].short}`, rest = ores.length - i;
-      if (store.endsWith('MORE')) return;
-      if (store.length + bit.length + 10 > maxC && rest > 1) store += `+${rest} MORE`;
-      else store += bit + (rest > 1 ? ', ' : '');
+    // the vital signs: two to a line normally, one to a line in a narrow view
+    const stats: [string, string][] = [
+      [`| POWER ${info.supply.toFixed(1)}/${info.demand}`, info.ratio < 1 ? PAL.r : PAL.y],
+      [info.needsAir ? `AIR ${Math.floor(ps.air)}/${info.airCap} ${rate(info.rates.air)}` : 'AIR: BREATHABLE', info.needsAir && ps.air <= 0 ? PAL.r : PAL.a],
+      [`WATER ${Math.floor(ps.store.water ?? 0)} ${rate(info.rates.water)}`, PAL.c],
+      [`FOOD ${Math.floor(ps.store.food ?? 0)} ${rate(info.rates.food)}`, PAL.P],
+    ];
+    stats.forEach(([msg, colr], i) => {
+      text(msg, x + 6 + (slim ? 0 : (i % 2) * 104), ry, colr);
+      if (slim || i % 2) ry += 9;
     });
-    text(store, x + 6, ry, PAL.w);
-    ry += 10;
-    if (button(x + 6, ry, 86, 12, 'ORE > SHIP', { off: !ores.length })) {
+    text(`BEDS ${info.pop}/${info.beds}`, x + w - 6, ry - 9, PAL.s, 2);
+    const ores = RES_IDS.filter((r) => r !== 'water' && r !== 'food' && Math.floor(ps.store[r] ?? 0) > 0);
+    // what is in store: as much as fits on two lines
+    const store = `STORE ${Math.floor(bagTotal(ps.store))}/${info.storeCap}: ` + (ores.length ? ores.map((r) => `${Math.floor(ps.store[r]!)} ${RES[r].short}`).join(', ') : 'NO ORE YET');
+    const storeLines = wrap(store, inner);
+    const maxLines = slim ? 3 : 2; // a narrow panel is tall: room for one more line
+    storeLines.slice(0, maxLines).forEach((l, i) => text(i === maxLines - 1 && storeLines.length > maxLines ? l.slice(0, -3) + '...' : l, x + 6, ry + i * 9, PAL.w));
+    ry += Math.min(maxLines, storeLines.length) * 9 + 1;
+    const half = Math.floor((inner - 4) / 2);
+    if (button(x + 6, ry, slim ? inner : 86, 12, 'ORE > SHIP', { off: !ores.length })) {
       for (const r of ores) { const n = addCargo(st, r, Math.floor(ps.store[r]!)); ps.store[r] = ps.store[r]! - n; }
       sfx('good');
       if (cargoUsed(st) >= cargoCap(st)) toast('SHIP CARGO IS FULL', PAL.y);
     }
+    if (slim) ry += 14;
     for (const [i, r] of (['food', 'water'] as ResId[]).entries()) {
-      if (button(x + 96 + i * 72, ry, 70, 12, `+5 ${r.toUpperCase()}`, { off: Math.floor(st.cargo[r] ?? 0) < 1 || bagTotal(ps.store) >= info.storeCap })) {
+      if (button(slim ? x + 6 + i * (half + 4) : x + 96 + i * 72, ry, slim ? half : 70, 12, `+5 ${r.toUpperCase()}`, { off: Math.floor(st.cargo[r] ?? 0) < 1 || bagTotal(ps.store) >= info.storeCap })) {
         const n = Math.min(5, Math.floor(st.cargo[r] ?? 0));
         st.cargo[r] = (st.cargo[r] ?? 0) - n; ps.store[r] = (ps.store[r] ?? 0) + n;
         sfx('ui');
       }
     }
     ry += 16;
-    text('CREW: SEND THEM TO THE BASE AND GIVE THEM A JOB', x + 6, ry, PAL.s);
-    ry += 10;
+    for (const l of wrap('CREW: SEND THEM TO THE BASE AND GIVE THEM A JOB', inner)) { text(l, x + 6, ry, PAL.s); ry += 9; }
+    ry += 1;
     const jobs: Struct[] = ps.structs.filter((s) => STRUCTS[s.type].skill);
+    const pitch = slim ? 23 : 15;
     for (const c of st.crew) {
       if (c.loc !== 'ship' && c.loc !== def.id) continue;
-      if (ry > y + h - 16) break;
-      crewRow(c, x + 6, ry, w - 132, ['engineer', 'miner', 'botany']);
+      if (ry > y + h - pitch - 1) break;
+      if (slim) {
+        // narrow: name and buttons on one line, level and the three base skills underneath
+        draw(portrait(c), x + 6, ry);
+        text(c.name, x + 21, ry + 2, PAL.w);
+        text(`L${c.level}  ` + (['engineer', 'miner', 'botany'] as const).map((k) => SKILL_SHORT[k] + c.skills[k]).join(' '), x + 21, ry + 13, PAL.s);
+      } else crewRow(c, x + 6, ry, w - 132, ['engineer', 'miner', 'botany']);
       const here = c.loc === def.id;
-      if (c.id === 0) text('THAT IS YOU', x + w - 6, ry + 3, PAL.d, 2);
+      if (c.id === 0) text(slim ? 'YOU' : 'THAT IS YOU', x + w - 6, ry + 3, PAL.d, 2);
       else {
-        if (button(x + w - 122, ry, 44, 12, here ? 'BASE' : 'SHIP', { on: here, off: !here && info.pop >= info.beds })) {
+        const jw = slim ? 58 : 70, lw = slim ? 32 : 44;
+        if (button(x + w - 10 - jw - lw, ry, lw, 12, here ? 'BASE' : 'SHIP', { on: here, off: !here && info.pop >= info.beds })) {
           c.loc = here ? 'ship' : def.id; c.job = ''; sfx('ui');
         }
         if (here) {
           const cur = jobs.find((s) => String(s.id) === c.job);
-          if (button(x + w - 76, ry, 70, 12, cur ? STRUCTS[cur.type].name.split(' ')[0] : 'NO JOB', { color: cur ? PAL.y : PAL.s })) {
+          if (button(x + w - 6 - jw, ry, jw, 12, cur ? STRUCTS[cur.type].name.split(' ')[0] : 'NO JOB', { color: cur ? PAL.y : PAL.s })) {
             const free = jobs.filter((s) => !colonists(st, def.id).some((o) => o !== c && o.job === String(s.id)));
             const next = free[free.findIndex((s) => String(s.id) === c.job) + 1];
             c.job = next ? String(next.id) : '';
@@ -750,7 +821,7 @@ export function planetMode(def: PlanetDef): Mode {
           }
         }
       }
-      ry += 15;
+      ry += pitch;
     }
   }
 

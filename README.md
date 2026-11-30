@@ -24,7 +24,7 @@ Every push to `main` runs the tests, builds the game and publishes it to GitHub 
 | ------ | ---- |
 | Space  | `A`/`D` turn, `W` thrust, `S` brake, `Space` mining laser, `E` dock / land / salvage, `M` star map, `C` ship + crew. Thrusting and braking burn fuel; coasting is free |
 | Landing | `A`/`D` steer, `W` thrust over the planet's map, `E` land on the spot under the ship, `Q` back to orbit |
-| Planet | `A`/`D` walk, `W` jetpack (limited fuel: recharges slowly on the ground, fast at the ship or a habitat), hold `S` to dig down, walk into a wall to tunnel (drilling needs both feet on the ground; in the air she is eased round corners and into side tunnels instead; walking more than half over an open shaft drops her in), `Space` zapper, `E` use, `B` build, `C` base |
+| Planet | `A`/`D` walk, `W` or `Up` jump (high enough to clear one square), hold `Space` for the jetpack (limited fuel: recharges slowly on the ground, fast at the ship or a habitat), `X` zapper, hold `S` to dig down, walk into a wall to tunnel (drilling needs both feet on the ground; in the air she is eased round corners and into side tunnels instead; walking more than half over an open shaft drops her in). With a block right overhead the jump and jetpack do nothing, unless she is far enough past its corner to slip round it. `E` use (at a building: open the base), `B` build, `C` base. Standing at the ship shows how full its cargo bay is; standing at a building shows the base's store (and air, at a habitat) |
 | Battle | `Space` or `P` pause, click an enemy room to aim, click crew then a room to move them, `+`/`-` to route power |
 | Panels | arrow keys move between buttons, `Enter` or `Space` presses one, `Esc` closes. Everything is clickable too |
 
@@ -36,9 +36,12 @@ On a touch screen:
   down to drill. Lift to stop. Touch with a second finger to shoot, toward the side it is on.
 - **Everything else:** tap it. Prompts such as LAND or LAUNCH are buttons.
 
-The whole game is drawn on one grid of game pixels (at least 320x180), the same on every
-screen, with each game pixel a whole number of real screen pixels. The mouse pointer is
-drawn on that grid too. On a phone, holding it sideways gives the bigger picture.
+The whole game is drawn on one grid of game pixels, the same on every screen, with each
+game pixel a whole number of real screen pixels. The mouse pointer is drawn on that grid
+too. Normally the grid is at least 320x180. A phone held upright keeps the same big pixels
+with a narrower grid instead (at least 180 wide and 300 tall), and every panel has a
+narrow layout for it: tabs on their own row, one thing per line, buttons that carry the
+prices, the two ships in a battle stacked one above the other.
 
 ## How it is put together
 

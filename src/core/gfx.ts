@@ -12,14 +12,19 @@ export const g = canvas.getContext('2d')!;
 export const view = { w: 320, h: 180, scale: 2 };
 
 /**
- * Size the canvas: one grid of game pixels for the whole game, the same on every screen.
- * The view is at least 320x180 game pixels, and each game pixel is a whole number of real
- * screen pixels, so nothing is ever blurred or drawn at a different resolution.
+ * Size the canvas: one grid of game pixels for the whole game, the same on every screen,
+ * with each game pixel a whole number of real screen pixels.
+ *
+ * Normally the view is at least 320x180. On a small upright screen (a phone held in
+ * portrait) that would make the pixels tiny, so there the view is narrower - at least
+ * 180 wide and 300 tall - with pixels about two screen points across. Every screen and
+ * panel has a layout for that narrow view (see `narrow()`); nothing changes resolution.
  */
 export function resize() {
   const dpr = window.devicePixelRatio || 1;
   const W = window.innerWidth, H = window.innerHeight;
-  const s = Math.max(1, Math.floor(Math.min((W * dpr) / 320, (H * dpr) / 180)));
+  let s = Math.max(1, Math.floor(Math.min((W * dpr) / 320, (H * dpr) / 180)));
+  if (s / dpr < 2) s = Math.max(s, Math.min(Math.floor((W * dpr) / 180), Math.floor((H * dpr) / 300), Math.ceil(2 * dpr)));
   view.scale = s / dpr;
   view.w = Math.ceil((W * dpr) / s);
   view.h = Math.ceil((H * dpr) / s);
@@ -29,6 +34,9 @@ export function resize() {
   canvas.style.height = view.h * view.scale + 'px';
   g.imageSmoothingEnabled = false;
 }
+
+/** True when the view is the narrow, tall one used on upright phones: panels stack their contents instead of spreading them out. */
+export const narrow = () => view.w < 320;
 
 export function mk(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas');
@@ -316,6 +324,14 @@ export function button(x: number, y: number, w: number, h: number, label: string
   text(fit(String(label).toUpperCase(), w - 3), x + w / 2, y + Math.floor((h - 7) / 2), o.off ? PAL.d : o.color || PAL.w, 1);
   if (o.off) return false;
   return press(x, y, w, h, o.def);
+}
+
+/** A button whose label wraps onto extra lines when it is too long for one. Returns whether it was pressed and how tall it came out. */
+export function buttonWrap(x: number, y: number, w: number, label: string, o: { off?: boolean; on?: boolean; color?: string; def?: boolean } = {}): { hit: boolean; h: number } {
+  const lines = wrap(String(label).toUpperCase(), w - 8), h = lines.length * 9 + 4;
+  const hit = button(x, y, w, h, '', o);
+  lines.forEach((l, i) => text(l, x + w / 2, y + 3 + i * 9, o.off ? PAL.d : o.color || PAL.w, 1));
+  return { hit, h };
 }
 
 export function bar(x: number, y: number, w: number, h: number, frac: number, color: string, back: string = PAL.e) {
