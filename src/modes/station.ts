@@ -84,14 +84,18 @@ export function stationMode(): Mode {
         let tip = st.blueprints ? 'ANCIENT BLUEPRINT: YOUR NEXT UPGRADE COSTS NO CREDITS' : '';
         for (const p of PART_IDS) {
           const lvl = st.ship.parts[p], up = upgradeCost(st, p);
+          // one line per part: name, level pips, then the upgrade button filling the rest of the row.
+          // In a narrow view the button carries the price alone and any materials go on a line underneath.
+          const px = slim ? x + 62 : x + 66, bx = px + 4 * 6 + (slim ? 4 : 6), bw = x + w - 6 - bx;
           text(PARTS[p].name, x + 6, ry + 1, PAL.w);
-          for (let i = 0; i < MAX_PART; i++) rect(x + 66 + i * 6, ry + 1, 5, 7, i < lvl ? PAL.l : PAL.e);
-          // the upgrade button: beside the part normally, on the line below it in a narrow view
-          const bx = slim ? x + 6 : x + 96, by = slim ? ry + 10 : ry, bw = slim ? inner : w - 102;
+          for (let i = 0; i < MAX_PART; i++) rect(px + i * 6, ry + 1, 5, 7, i < lvl ? PAL.l : PAL.e);
+          let rowH = slim ? 12 : 10;
           if (up) {
-            const cost = st.blueprints ? 0 : up.cost, ok = st.credits >= cost && hasBag(st.cargo, up.need);
-            const label = (st.blueprints ? 'FREE (BLUEPRINT)' : `~${cost}`) + (up.need ? ' + ' + bagText(up.need) : '');
-            if (button(bx, by, bw, 9, label, { off: !ok })) {
+            const cost = st.blueprints ? 0 : up.cost, hasNeed = hasBag(st.cargo, up.need), ok = st.credits >= cost && hasNeed;
+            const price = st.blueprints ? (slim ? 'FREE' : 'FREE (BLUEPRINT)') : `~${cost}`;
+            const label = slim ? price : price + (up.need ? ' + ' + bagText(up.need) : '');
+            if (slim && up.need) { text('+ ' + bagText(up.need), x + 14, ry + 11, hasNeed ? PAL.l : PAL.o); rowH = 21; }
+            if (button(bx, ry, bw, slim ? 10 : 9, label, { off: !ok })) {
               if (st.blueprints) st.blueprints--; else st.credits -= cost;
               takeBag(st.cargo, up.need);
               st.ship.parts[p]++;
@@ -99,9 +103,9 @@ export function stationMode(): Mode {
               sfx('good');
               toast(PARTS[p].name + ' UPGRADED!', PAL.l);
             }
-            if (hot(x + 6, ry, inner, slim ? 20 : 10)) tip = PARTS[p].desc + (up.need && !hasBag(st.cargo, up.need) ? ' - BRING ' + bagText(up.need) : '');
-          } else text('MAXED OUT', slim ? x + 96 : x + 100, ry + 1, PAL.y);
-          ry += slim ? (up ? 21 : 11) : 10;
+            if (hot(x + 6, ry, inner, rowH)) tip = PARTS[p].desc + (up.need && !hasNeed ? ' - BRING ' + bagText(up.need) : '');
+          } else text('MAXED OUT', bx + 4, ry + 1, PAL.y);
+          ry += rowH;
         }
         wrap(tip, inner).slice(0, 2).forEach((l, i) => text(l, x + 6, y + h - 21 + i * 9, PAL.s));
       } else {
