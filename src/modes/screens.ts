@@ -1,6 +1,6 @@
 // Overlay screens shared by all modes: event dialog, star map, ship/crew screen.
-import { g, view, rect, text, wrap, panel, button, bar, draw, outline, hover, PAL } from '../core/gfx';
-import { pressed, mouse, setTouchBtns } from '../core/input';
+import { g, view, rect, text, wrap, panel, button, bar, draw, outline, hot, focused, press, ui, PAL } from '../core/gfx';
+import { pressed, input, setTouchBtns } from '../core/input';
 import { sfx, audio } from '../core/audio';
 import { game, Mode, removeMode, enterSystem, toast, save, push, progress } from '../game';
 import { EvNode, jumpEvent } from '../events';
@@ -26,9 +26,12 @@ export function dialog(start: EvNode): Mode {
       panel(x, y, w, h, node.title);
       lines.forEach((l, i) => text(l, x + 8, y + 18 + i * 9, PAL.w));
       let by = y + 22 + lines.length * 9;
+      ui.nav = true; // arrows pick a choice, Enter or Space takes it; number keys still work
+      const first = node.choices.findIndex((c) => !c.off);
+      const cancel = node.choices.length === 1 ? node.choices[0] : node.choices.find((c) => c.cancel && !c.off);
       node.choices.forEach((c, i) => {
-        const key = pressed('Digit' + (i + 1)) && !c.off;
-        if (button(x + 8, by, w - 16, 13, `${i + 1}. ${c.label}`, { off: c.off }) || key) {
+        const key = (pressed('Digit' + (i + 1)) && !c.off) || (c === cancel && pressed('Escape'));
+        if (button(x + 8, by, w - 16, 13, `${i + 1}. ${c.label}`, { off: c.off, def: i === first }) || key) {
           sfx('ui');
           const next = c.go();
           if (next) node = next;
@@ -66,12 +69,20 @@ export function galaxyMap(): Mode {
       const [ox, oy] = P(cur);
       g.fillStyle = PAL.t;
       for (let i = 0; i < 120; i++) { const a = (i / 120) * 6.2832; g.fillRect(Math.round(ox + Math.cos(a) * range * sc), Math.round(oy + Math.sin(a) * range * sc), 1, 1); }
-      let hot = -1;
+      // each star can be clicked, or reached with the arrow keys: moving onto a star selects it,
+      // and Enter on the selected star (or J) makes the jump
+      ui.nav = true;
+      let hotStar = -1, wantJump = pressed('KeyJ');
       for (const s of game.galaxy) {
         const [x, y] = P(s);
-        if (Math.hypot(mouse.x - x, mouse.y - y) < 5) hot = s.id;
+        if (input.kb && focused(x - 3, y - 3, 7, 7) && sel !== s.id && ui.kbNav) sel = s.id;
+        if (press(x - 3, y - 3, 7, 7, s.id === st.sys)) {
+          if (input.kb && sel === s.id) wantJump = true;
+          sel = s.id;
+          sfx('ui');
+        }
+        if (hot(x - 3, y - 3, 7, 7)) hotStar = s.id;
       }
-      if (hot >= 0 && mouse.clicked) { sel = hot; mouse.clicked = false; sfx('ui'); }
       for (const s of game.galaxy) {
         const [x, y] = P(s);
         const seen = st.visited.includes(s.id), near = Math.hypot(s.x - cur.x, s.y - cur.y) <= range;
@@ -81,14 +92,14 @@ export function galaxyMap(): Mode {
         g.globalAlpha = 1;
         if (s.id === st.sys) outline(x - 4, y - 4, 9, 9, PAL.l);
         if (s.id === sel) outline(x - 3, y - 3, 7, 7, PAL.y);
-        if (s.id === hot) text(s.name, x, y - 12, PAL.w, 1, true);
+        if (s.id === hotStar) text(s.name, x, y - 12, PAL.w, 1, true);
       }
       text('STAR MAP', 4, 3, PAL.y);
       text(`FUEL ${Math.floor(st.ship.fuel)}/${maxFuel(st)}   SEED ${st.seed}`, W - 4, 3, PAL.s, 2);
       panel(2, H - 46, W - 4, 44);
       if (sel < 0) {
         text('YOU ARE IN ' + cur.name + '.', 8, H - 40, PAL.l);
-        wrap('CLICK A STAR INSIDE THE RING TO PLAN A JUMP. BETTER ENGINES JUMP FURTHER.', W - 128).slice(0, 3).forEach((l, i) => text(l, 8, H - 30 + i * 9, PAL.w));
+        wrap('PICK A STAR INSIDE THE RING (CLICK OR ARROW KEYS), THEN JUMP. BETTER ENGINES JUMP FURTHER.', W - 128).slice(0, 3).forEach((l, i) => text(l, 8, H - 30 + i * 9, PAL.w));
       } else {
         const s = game.galaxy[sel], dist = Math.hypot(s.x - cur.x, s.y - cur.y), cost = jumpCost(cur, s);
         const known = st.visited.includes(sel) || dist <= range;
@@ -97,7 +108,7 @@ export function galaxyMap(): Mode {
         text(known ? (s.danger ? 'DANGER ' + '!'.repeat(s.danger) : 'SAFE SPACE') : '', 8, H - 20, s.danger ? PAL.o : PAL.l);
         const ok = sel !== st.sys && dist <= range && st.ship.fuel >= cost;
         const why = sel === st.sys ? 'YOU ARE HERE' : dist > range ? 'OUT OF RANGE' : st.ship.fuel < cost ? `NEED ${cost} FUEL` : `JUMP (${cost} FUEL)`;
-        if (button(W - 110, H - 30, 102, 14, why, { off: !ok })) {
+        if (button(W - 110, H - 30, 102, 14, why, { off: !ok }) || (ok && wantJump)) {
           st.ship.fuel -= cost;
           st.time += 90;
           st.stats.jumps++;
@@ -174,6 +185,7 @@ export function shipScreen(): Mode {
       const w = Math.min(316, W - 4), h = Math.min(176, H - 4), x = Math.floor((W - w) / 2), y = Math.floor((H - h) / 2);
       rect(0, 0, W, H, 'rgba(12,13,24,0.6)');
       panel(x, y, w, h, 'YOUR SHIP');
+      ui.nav = true;
       if (button(x + 70, y + 2, 40, 11, 'CREW', { on: tab === 0 })) tab = 0;
       if (button(x + 112, y + 2, 40, 11, 'SHIP', { on: tab === 1 })) tab = 1;
       if (button(x + 154, y + 2, 46, 11, 'CARGO', { on: tab === 2 })) tab = 2;
@@ -185,10 +197,10 @@ export function shipScreen(): Mode {
         let ry = y + 18;
         text('CREW AT A STATION BOOST IT IN BATTLE', x + 6, ry, PAL.s);
         if (maxOff > 0) {
-          // more crew than fit: step through them with the arrows (or the left/right keys)
           text(`${off + 1}-${off + cols} OF ${crew.length}`, x + w - 38, ry, PAL.w, 2);
-          if ((button(x + w - 34, ry - 2, 13, 11, '<', { off: off <= 0 }) || pressed('ArrowLeft', 'KeyA')) && off > 0) { off--; sfx('ui'); }
-          if ((button(x + w - 19, ry - 2, 13, 11, '>', { off: off >= maxOff }) || pressed('ArrowRight', 'KeyD')) && off < maxOff) { off++; sfx('ui'); }
+          // the arrow buttons step through the crew; so does pushing left/right past the last card
+          if ((button(x + w - 34, ry - 2, 13, 11, '<', { off: off <= 0 }) || ui.miss === 'left') && off > 0) { off--; sfx('ui'); }
+          if ((button(x + w - 19, ry - 2, 13, 11, '>', { off: off >= maxOff }) || ui.miss === 'right') && off < maxOff) { off++; sfx('ui'); }
         }
         ry += 11;
         const ch = y + h - ry - 6;
@@ -233,7 +245,7 @@ export function shipScreen(): Mode {
           rect(cx, ry + 1, 5, 5, RES[r].color);
           text(RES[r].name, cx + 9, ry, n ? PAL.w : PAL.d);
           text(String(n), cx + 110, ry, n ? PAL.y : PAL.d, 2);
-          if (hover(cx, ry, 120, 8)) text('WORTH ABOUT ~' + RES[r].price, x + 6, y + h - 12, PAL.s);
+          if (hot(cx, ry, 120, 8)) text('WORTH ABOUT ~' + RES[r].price, x + 6, y + h - 12, PAL.s);
           if (col === 1) ry += 10;
           col = 1 - col;
         }

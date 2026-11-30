@@ -1,6 +1,6 @@
 // Mode C: side-view planet surface. Walk, jetpack, dig for minerals, meet the locals,
 // and build + run a colony. The cross-section shows the base above and the tunnels below.
-import { g, view, rect, text, textW, panel, button, bar, draw, outline, hover, clicked, PAL } from '../core/gfx';
+import { g, ui as gui, view, rect, text, textW, panel, button, bar, draw, outline, hover, clicked, PAL } from '../core/gfx';
 import { down, pressed, setTouchBtns, touch } from '../core/input';
 import { sfx } from '../core/audio';
 import { RNG, hash2 } from '../core/rng';
@@ -634,6 +634,7 @@ export function planetMode(def: PlanetDef): Mode {
     const w = Math.min(316, W - 4), h = Math.min(164, H - 16), x = Math.floor((W - w) / 2), y = 14;
     const info = colonyInfo(st, def, ps, stormOn);
     panel(x, y, w, h, 'BASE ON ' + def.name);
+    gui.nav = true; // the base panel freezes the astronaut, so the arrows are free to pick buttons
     if (button(x + w - 44, y + 2, 42, 11, 'CLOSE')) ui = 'none';
     if (!ps.structs.length) {
       text('NO BUILDINGS YET. PRESS B AND BUILD A HABITAT.', x + 8, y + 22, PAL.w);

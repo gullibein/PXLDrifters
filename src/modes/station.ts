@@ -1,5 +1,5 @@
 // Space station: market (shared economy), shipyard (upgrades), cantina (crew for hire).
-import { view, rect, text, wrap, panel, button, hover, PAL } from '../core/gfx';
+import { view, rect, text, wrap, panel, button, hot, ui, PAL } from '../core/gfx';
 import { pressed, setTouchBtns } from '../core/input';
 import { sfx } from '../core/audio';
 import { game, Mode, removeMode, toast, progress, save } from '../game';
@@ -26,6 +26,7 @@ export function stationMode(): Mode {
       rect(0, 0, W, H, '#14152a');
       for (let i = 0; i < 40; i++) rect((i * 61) % W, (i * 37) % H, 1, 1, PAL.e);
       panel(x, y, w, h, stn.name);
+      ui.nav = true;
       ['MARKET', 'SHIPYARD', 'CANTINA'].forEach((t, i) => {
         if (button(x + 6 + i * 62, y + 16, 60, 12, t, { on: tab === i })) { tab = i; sfx('ui'); }
       });
@@ -46,7 +47,7 @@ export function stationMode(): Mode {
           if (button(x + 174, ry, 30, 9, 'ALL', { off: have < 1 })) { st.cargo[r] = 0; st.credits += sell * have; st.stats.sold += have; sfx('good'); progress(); }
           const sellable = r !== 'relic' && r !== 'bio';
           if (sellable && button(x + 210, ry, 56, 9, 'BUY ~' + buy, { off: st.credits < buy || cargoUsed(st) >= cargoCap(st) })) { st.credits -= buy; addCargo(st, r, 1); sfx('ui'); }
-          if (hover(x + 6, ry, 130, 9)) text(good ? 'THIS STATION PAYS WELL FOR ' + RES[r].name : bad ? 'POOR PRICE HERE - TRY ANOTHER STATION' : '', x + 6, y + h - 11, good ? PAL.l : PAL.o);
+          if (hot(x + 6, ry, w - 12, 9)) text(good ? 'THIS STATION PAYS WELL FOR ' + RES[r].name : bad ? 'POOR PRICE HERE - TRY ANOTHER STATION' : '', x + 6, y + h - 11, good ? PAL.l : PAL.o);
           ry += 10;
         }
       } else if (tab === 1) {
@@ -74,7 +75,7 @@ export function stationMode(): Mode {
               sfx('good');
               toast(PARTS[p].name + ' UPGRADED!', PAL.l);
             }
-            if (hover(x + 6, ry, w - 12, 10)) tip = PARTS[p].desc + (up.need && !hasBag(st.cargo, up.need) ? ' - BRING ' + bagText(up.need) : '');
+            if (hot(x + 6, ry, w - 12, 10)) tip = PARTS[p].desc + (up.need && !hasBag(st.cargo, up.need) ? ' - BRING ' + bagText(up.need) : '');
           } else text('MAXED OUT', x + 100, ry + 1, PAL.y);
           ry += 10;
         }

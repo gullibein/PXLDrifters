@@ -1,6 +1,6 @@
 // Mode B: pausable tactical ship battle. Route reactor power between systems, aim weapons at
 // enemy rooms, move crew to man stations and repair damage.
-import { view, rect, text, wrap, panel, button, bar, draw, outline, hover, clicked, PAL } from '../core/gfx';
+import { view, rect, text, wrap, panel, button, bar, draw, outline, hover, press, ui, PAL } from '../core/gfx';
 import { pressed, setTouchBtns } from '../core/input';
 import { sfx } from '../core/audio';
 import { game, Mode, removeMode, progress, save } from '../game';
@@ -114,7 +114,8 @@ export function combatMode(level: number, ambush: boolean, done: (won: boolean) 
   const self: Mode = {
     update(dt) {
       if (over) return;
-      if (pressed('Space')) { paused = !paused; sfx('ui'); }
+      // P always pauses. Space does too, unless the arrow keys are being used to pick buttons.
+      if (pressed('KeyP') || (pressed('Space') && !ui.kbNav)) { paused = !paused; sfx('ui'); }
       for (const f of floats) { f.t -= dt; f.y -= 8 * dt; }
       floats = floats.filter((f) => f.t > 0);
       shake -= dt;
@@ -180,6 +181,11 @@ export function combatMode(level: number, ambush: boolean, done: (won: boolean) 
     draw() {
       setTouchBtns([]);
       const W = view.w, H = view.h;
+      // once the fight is over only the result panel takes input; the battle controls under it go dead
+      const live = ui.enabled;
+      ui.nav = true;
+      ui.enabled = live && !over;
+      if (!over) ui.spaceReserved = true;
       ox = Math.floor((W - 320) / 2); oy = Math.floor((H - 180) / 2);
       rect(0, 0, W, H, '#0c0d18');
       for (let i = 0; i < 60; i++) rect((i * 97 + Math.floor(time * (3 + (i % 3) * 4))) % W, (i * 53) % H, 1, 1, i % 4 ? PAL.e : PAL.d);
@@ -216,16 +222,16 @@ export function combatMode(level: number, ambush: boolean, done: (won: boolean) 
               const cx = rx + 3 + k * 8, cy = ry + rh - 8;
               draw(chip(c), cx, cy);
               if (selCrew === c.id) outline(cx - 1, cy - 1, 7, 8, PAL.y);
-              if (clicked(cx - 1, cy - 1, 7, 8)) { selCrew = selCrew === c.id ? -1 : c.id; sfx('ui'); }
+              if (press(cx - 1, cy - 1, 7, 8)) { selCrew = selCrew === c.id ? -1 : c.id; sfx('ui'); }
             });
             crew.filter((c) => ko.has(c.id) && c.job === SHIP_JOBS[i]).forEach((_, k) => text('Z', rx + rw - 8 - k * 6, ry + rh - 9, PAL.d));
             if (selCrew >= 0 && hover(rx, ry, rw, rh)) outline(rx, ry, rw, rh, PAL.y);
-            if (selCrew >= 0 && clicked(rx, ry, rw, rh)) { const c = crew.find((q) => q.id === selCrew); if (c) c.job = SHIP_JOBS[i]; selCrew = -1; sfx('ui'); }
+            if (selCrew >= 0 && press(rx, ry, rw, rh)) { const c = crew.find((q) => q.id === selCrew); if (c) c.job = SHIP_JOBS[i]; selCrew = -1; sfx('ui'); }
           } else {
             const aimed = player.wpns.some((w) => w.target === i);
             if (aimed) { outline(rx + 1, ry + 1, rw - 2, rh - 2, PAL.r); text('+', rx + rw - 8, ry + rh - 9, PAL.r); }
             if (hover(rx, ry, rw, rh)) outline(rx, ry, rw, rh, PAL.y);
-            if (clicked(rx, ry, rw, rh)) {
+            if (press(rx, ry, rw, rh)) {
               if (selWpn >= 0) player.wpns[selWpn].target = i;
               else for (const w of player.wpns) w.target = i;
               selWpn = -1;
@@ -267,20 +273,21 @@ export function combatMode(level: number, ambush: boolean, done: (won: boolean) 
         bar(ox + 232, ry + 4, 38, 6, w.charge / w.def.cd, w.charge >= w.def.cd ? PAL.y : PAL.o);
         text(!on ? 'NO PWR' : w.target < 0 ? 'NO AIM' : ROOMS[w.target].slice(0, 6), ox + 274, ry + 4, !on ? PAL.r : w.target < 0 ? PAL.y : PAL.l);
       });
-      if (button(ox + 160, py + 54, 74, 13, paused ? 'GO! [SPACE]' : 'PAUSE', { on: paused })) { paused = !paused; sfx('ui'); }
+      if (button(ox + 160, py + 54, 74, 13, paused ? 'GO! [SPACE]' : 'PAUSE', { on: paused, def: true })) { paused = !paused; sfx('ui'); }
       if (button(ox + 238, py + 54, 76, 13, fleeing ? `FLEEING ${Math.floor((fleeT / 12) * 100)}%` : 'FLEE', { on: fleeing })) { fleeing = !fleeing; fleeT = 0; }
       const tip = selCrew >= 0 ? 'CLICK ONE OF YOUR ROOMS' : selWpn >= 0 ? 'NOW CLICK AN ENEMY ROOM'
         : paused ? 'PAUSED. PRESS GO TO FIGHT' : 'CLICK CREW TO MOVE THEM';
       text(tip, ox + 160, py + 72, PAL.y);
 
       if (over) {
+        ui.enabled = live;
         rect(0, 0, W, H, 'rgba(12,13,24,0.7)');
         const title = over === 'won' ? 'VICTORY!' : over === 'fled' ? 'YOU GOT AWAY' : 'SHIP DISABLED';
         const msg = over === 'won' ? loot : over === 'fled' ? 'Engines howling, you leave them in your sparkly dust.' : 'Everything goes dark and beepy.';
         const lines = wrap(msg, 224), ph = 40 + lines.length * 9, py0 = oy + Math.floor((180 - ph) / 2);
         panel(ox + 40, py0, 240, ph, title);
         lines.forEach((line, i) => text(line, ox + 48, py0 + 18 + i * 9, PAL.w));
-        if (button(ox + 110, py0 + ph - 18, 100, 13, 'CONTINUE') || pressed('Enter')) {
+        if (button(ox + 110, py0 + ph - 18, 100, 13, 'CONTINUE', { def: true }) || pressed('Enter')) {
           removeMode(self);
           if (over === 'lost') shipLost('Your ship lost the fight.');
           else { done(over === 'won'); save(); }

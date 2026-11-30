@@ -3,7 +3,9 @@ import { initAudio } from './audio';
 
 export const keys: Record<string, boolean> = {};
 const pressedSet = new Set<string>();
-export const mouse = { x: 0, y: 0, down: false, clicked: false };
+export const mouse = { x: 0, y: 0, down: false, clicked: false, moved: false };
+/** kb = the last thing the player touched was the keyboard (so panels show a keyboard focus box). */
+export const input = { kb: false };
 export const touch = { on: false };
 
 export function down(...codes: string[]): boolean {
@@ -17,6 +19,7 @@ export function pressed(...codes: string[]): boolean {
 export function endFrame() {
   pressedSet.clear();
   mouse.clicked = false;
+  mouse.moved = false;
 }
 
 export interface TouchBtn { x: number; y: number; w: number; h: number; code: string; label: string }
@@ -32,6 +35,7 @@ export function initInput(canvas: HTMLCanvasElement, view: { w: number; h: numbe
     if (GAME_KEYS.has(e.code)) e.preventDefault();
     if (!keys[e.code]) pressedSet.add(e.code);
     keys[e.code] = true;
+    input.kb = true;
     initAudio();
   });
   window.addEventListener('keyup', (e) => {
@@ -42,8 +46,10 @@ export function initInput(canvas: HTMLCanvasElement, view: { w: number; h: numbe
   });
   const pos = (e: PointerEvent) => {
     const r = canvas.getBoundingClientRect();
-    mouse.x = ((e.clientX - r.left) / r.width) * view.w;
-    mouse.y = ((e.clientY - r.top) / r.height) * view.h;
+    const nx = ((e.clientX - r.left) / r.width) * view.w, ny = ((e.clientY - r.top) / r.height) * view.h;
+    if (Math.abs(nx - mouse.x) + Math.abs(ny - mouse.y) >= 1) { mouse.moved = true; input.kb = false; }
+    mouse.x = nx;
+    mouse.y = ny;
   };
   canvas.addEventListener('pointerdown', (e) => {
     e.preventDefault();
@@ -62,6 +68,7 @@ export function initInput(canvas: HTMLCanvasElement, view: { w: number; h: numbe
     }
     mouse.down = true;
     mouse.clicked = true;
+    input.kb = false;
   });
   canvas.addEventListener('pointermove', pos);
   const up = (e: PointerEvent) => {

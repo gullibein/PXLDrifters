@@ -1,5 +1,5 @@
 // Boot + main loop. Modes live on a stack; overlays draw on top of the mode beneath them.
-import { canvas, view, resize, rect, text, outline, textW, wrap, resetPanels, overflow, PAL } from './core/gfx';
+import { canvas, view, resize, rect, text, outline, textW, wrap, resetPanels, overflow, ui, uiBegin, PAL } from './core/gfx';
 import { initInput, endFrame, touch, touchBtns, keys } from './core/input';
 import { game, setRoot, save } from './game';
 import { titleMode } from './modes/title';
@@ -20,10 +20,15 @@ function frame(now: number) {
   // draw from the lowest mode still visible beneath the overlays
   let from = game.stack.length - 1;
   while (from > 0 && game.stack[from].overlay) from--;
+  uiBegin();
   for (let i = from; i < game.stack.length; i++) {
     resetPanels();
+    ui.nav = false;
+    ui.enabled = i === game.stack.length - 1; // a covered screen is drawn but cannot be clicked through
     game.stack[i].draw();
   }
+  ui.enabled = true;
+  ui.nav = false;
   resetPanels();
 
   // toasts stack upward from the lower middle, clear of the HUD and the player

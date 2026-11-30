@@ -1,8 +1,8 @@
-# Driftlings
+# PXLDrifters
 
 A cute retro pixel-art space game: fly a ship with real momentum, mine asteroids, trade at
 stations, fight pausable tactical ship battles, land on procedurally generated planets, dig
-for minerals in side view, and build and staff a colony. "Driftlings" is a working title.
+for minerals in side view, and build and staff a colony.
 
 Play it in the browser: https://gullibein.github.io/PXLDrifters/
 
@@ -25,7 +25,8 @@ Every push to `main` runs the tests, builds the game and publishes it to GitHub 
 | Space  | `A`/`D` turn, `W` thrust, `S` brake, `Space` mining laser, `E` dock / land / salvage, `M` star map, `C` ship + crew. Thrusting and braking burn fuel; coasting is free |
 | Landing | `A`/`D` steer, `W` thrust over the planet's map, `E` land on the spot under the ship, `Q` back to orbit |
 | Planet | `A`/`D` walk, `W` jetpack (limited fuel: recharges slowly on the ground, fast at the ship or a habitat), hold `S` to dig down, walk into a wall to tunnel, `Space` zapper, `E` use, `B` build, `C` base |
-| Battle | `Space` pause, click an enemy room to aim, click crew then a room to move them, `+`/`-` to route power |
+| Battle | `Space` or `P` pause, click an enemy room to aim, click crew then a room to move them, `+`/`-` to route power |
+| Panels | arrow keys move between buttons, `Enter` or `Space` presses one, `Esc` closes. Everything is clickable too |
 
 Touch screens get on-screen buttons. Everything in menus is clickable.
 

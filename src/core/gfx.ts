@@ -1,5 +1,5 @@
 // Low-res pixel renderer: integer-scaled canvas, bitmap font, sprite helpers, tiny immediate-mode UI.
-import { mouse } from './input';
+import { mouse, input, pressed } from './input';
 
 export const PAL = {
   k: '#1a1c2c', p: '#5d275d', r: '#b13e53', o: '#ef7d57', y: '#ffcd75', l: '#a7f070',
@@ -212,11 +212,82 @@ export function panel(x: number, y: number, w: number, h: number, title?: string
   }
 }
 
+/**
+ * ui.enabled - false while drawing a screen that another screen covers, so only the top one takes input.
+ * ui.nav     - a panel sets this while it draws: its buttons can then be picked with the arrow keys.
+ * ui.miss    - the direction pushed this frame when there was nothing further that way (lists use it to scroll).
+ * ui.kbNav   - the focus was last moved with the arrow keys.
+ * ui.spaceReserved - a panel that keeps Space for itself (battle pause) unless the arrows are in use.
+ */
+export const ui = { enabled: true, nav: false, miss: '', kbNav: false, spaceReserved: false };
+interface Zone { x: number; y: number; w: number; h: number; def: boolean }
+let zones: Zone[] = [], prevZones: Zone[] = [], focus: Zone | null = null, act = false;
+const sameZone = (a: Zone, x: number, y: number, w: number, h: number) => a.x === x && a.y === y && a.w === w && a.h === h;
+
+/** Once per frame, before drawing: move the keyboard focus using the zones drawn last frame. */
+export function uiBegin() {
+  prevZones = zones;
+  zones = [];
+  ui.miss = '';
+  act = false;
+  const spaceReserved = ui.spaceReserved;
+  ui.spaceReserved = false;
+  if (mouse.moved || mouse.clicked) ui.kbNav = false;
+  if (!prevZones.length) { focus = null; return; }
+  const f0 = focus;
+  if (!f0 || !prevZones.some((z) => sameZone(z, f0.x, f0.y, f0.w, f0.h))) focus = prevZones.find((z) => z.def) ?? prevZones[0];
+  if (mouse.moved) for (let i = prevZones.length - 1; i >= 0; i--) { const z = prevZones[i]; if (hover(z.x, z.y, z.w, z.h)) { focus = z; break; } }
+  if (!input.kb || !focus) return;
+  const dir = pressed('ArrowLeft') ? [-1, 0, 'left'] as const : pressed('ArrowRight') ? [1, 0, 'right'] as const : pressed('ArrowUp') ? [0, -1, 'up'] as const : pressed('ArrowDown') ? [0, 1, 'down'] as const : null;
+  if (dir) {
+    ui.kbNav = true;
+    const fx = focus.x + focus.w / 2, fy = focus.y + focus.h / 2;
+    let best: Zone | null = null, bestScore = 1e9;
+    for (const z of prevZones) {
+      const dx = z.x + z.w / 2 - fx, dy = z.y + z.h / 2 - fy;
+      const along = dx * dir[0] + dy * dir[1], across = Math.abs(dx * dir[1]) + Math.abs(dy * dir[0]);
+      if (along < 1) continue; // must actually lie in that direction
+      const score = along + across * 3;
+      if (score < bestScore) { bestScore = score; best = z; }
+    }
+    if (best) focus = best;
+    else ui.miss = dir[2];
+  }
+  act = pressed('Enter', 'NumpadEnter') || (pressed('Space') && (ui.kbNav || !spaceReserved));
+}
+
+/** Is the keyboard focus on something inside this rectangle? */
+export function focused(x: number, y: number, w: number, h: number): boolean {
+  if (!input.kb || !ui.nav || !focus) return false;
+  const cx = focus.x + focus.w / 2, cy = focus.y + focus.h / 2;
+  return cx >= x && cx < x + w && cy >= y && cy < y + h;
+}
+/** Pointed at by the mouse or by the keyboard focus - for tips. */
+export const hot = (x: number, y: number, w: number, h: number) => (ui.enabled && hover(x, y, w, h)) || focused(x, y, w, h);
+
 export function hover(x: number, y: number, w: number, h: number): boolean {
   return mouse.x >= x && mouse.x < x + w && mouse.y >= y && mouse.y < y + h;
 }
 
+/**
+ * Anything that can be pushed: true when it is clicked, or when it has the keyboard focus and
+ * Enter/Space is pressed. Buttons, battle rooms, crew chips and map stars all go through this.
+ */
+export function press(x: number, y: number, w: number, h: number, def = false): boolean {
+  x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
+  if (!ui.enabled) return false;
+  if (ui.nav) {
+    zones.push({ x, y, w, h, def });
+    if (input.kb && focus && sameZone(focus, x, y, w, h)) {
+      outline(x - 1, y - 1, w + 2, h + 2, PAL.y);
+      if (act) { act = false; return true; }
+    }
+  }
+  return clicked(x, y, w, h);
+}
+
 export function clicked(x: number, y: number, w: number, h: number): boolean {
+  if (!ui.enabled) return false;
   if (mouse.clicked && hover(x, y, w, h)) {
     mouse.clicked = false;
     return true;
@@ -224,13 +295,13 @@ export function clicked(x: number, y: number, w: number, h: number): boolean {
   return false;
 }
 
-export function button(x: number, y: number, w: number, h: number, label: string, o: { off?: boolean; on?: boolean; color?: string } = {}): boolean {
-  const hot = !o.off && hover(x, y, w, h);
+export function button(x: number, y: number, w: number, h: number, label: string, o: { off?: boolean; on?: boolean; color?: string; def?: boolean } = {}): boolean {
+  const hot = !o.off && ui.enabled && (hover(x, y, w, h) || (ui.nav && input.kb && !!focus && sameZone(focus, Math.round(x), Math.round(y), Math.round(w), Math.round(h))));
   rect(x, y, w, h, o.off ? PAL.e : o.on ? PAL.t : hot ? PAL.b : PAL.n);
   outline(x, y, w, h, o.off ? PAL.d : hot || o.on ? PAL.a : PAL.c);
   text(fit(String(label).toUpperCase(), w - 3), x + w / 2, y + Math.floor((h - 7) / 2), o.off ? PAL.d : o.color || PAL.w, 1);
   if (o.off) return false;
-  return clicked(x, y, w, h);
+  return press(x, y, w, h, o.def);
 }
 
 export function bar(x: number, y: number, w: number, h: number, frac: number, color: string, back: string = PAL.e) {

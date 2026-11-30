@@ -18,8 +18,8 @@ export function descentMode(planet: PlanetDef): Mode {
   const bases = Object.keys(st.planets)
     .filter((k) => k.startsWith(planet.id + '@') && st.planets[k].structs.length)
     .map((k) => { const m = /@(\d+),(\d+)$/.exec(k)!; return { key: k, cx: +m[1], cy: +m[2] }; });
-  // start over your first base, or over the middle of the map
-  const sh = { x: (bases[0]?.cx ?? MW / 2) * C + 3, y: (bases[0]?.cy ?? MH / 2) * C + 3 - (bases[0] ? 30 : 0), vx: 0, vy: 0, a: Math.PI / 2 };
+  // start right over your first base (so E takes you straight back to it), or over the middle of the map
+  const sh = { x: (bases[0]?.cx ?? MW / 2) * C + 3, y: (bases[0]?.cy ?? MH / 2) * C + 3, vx: 0, vy: 0, a: Math.PI / 2 };
   sh.y = Math.max(10, sh.y);
   let t = 0, cellKey = '', site: Site | null = null, base: (typeof bases)[number] | null = null;
   game.dbg.lander = sh;

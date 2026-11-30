@@ -10,7 +10,8 @@ import { combatMode } from './modes/combat';
 import { spaceMode, placeShipNear } from './modes/space';
 import { dialog } from './modes/screens';
 
-export interface Choice { label: string; off?: boolean; go: () => EvNode | null | void }
+/** cancel = the walk-away choice: pressing Esc picks it. A node with a single choice is closed by Esc too. */
+export interface Choice { label: string; off?: boolean; cancel?: boolean; go: () => EvNode | null | void }
 export interface EvNode { title: string; text: string; choices: Choice[] }
 
 // Every skill check leaves a one-line note saying what was rolled, so outcomes are never a mystery.
@@ -52,7 +53,7 @@ export function wreckEvent(seed: number): EvNode {
           ? (sfx('good'), end('JACKPOT', `Your engineer pops the hold like a snack box. ${give('scrap', r.int(4, 7))}, ${give('titanium', r.int(1, 3))}, ${credits(r.int(30, 70))}.`))
           : (sfx('bad'), end('IT EXPLODED', `The ticking was a leaking fuel cell, and cutting in set it off. ${hurt(2)}. You grab what floats past: ${give('scrap', 2)}.`)) },
         { label: 'JUST STRIP THE OUTER HULL', go: () => end('SALVAGE', `Slow, safe, boring. ${give('scrap', r.int(2, 4))}.`) },
-        { label: 'LEAVE IT', go: () => null },
+        { label: 'LEAVE IT', cancel: true, go: () => null },
       ],
     };
   if (kind === 1)
@@ -75,7 +76,7 @@ export function wreckEvent(seed: number): EvNode {
           return end('NOT A PERSON', `Waking it failed: inside was an angry space barnacle, which bit the ship. ${hurt(2)}. It left some slime behind: ${give('bio', 2)}.`);
         } },
         { label: 'TOW THE POD TO A SALVAGE BUOY', go: () => end('FINDERS FEE', `The salvage guild pays a finder's fee. ${credits(60)}.`) },
-        { label: 'LEAVE IT', go: () => null },
+        { label: 'LEAVE IT', cancel: true, go: () => null },
       ],
     };
   return {
@@ -87,7 +88,7 @@ export function wreckEvent(seed: number): EvNode {
         return end('DECODING FAILED', `The data core burns out before you can read it. You sell the empty casing. ${credits(35)}.`);
       } },
       { label: 'TAKE IT APART FOR PARTS', go: () => end('PARTS', `${give('scrap', 3)}, ${give('copper', 2)}.`) },
-      { label: 'LEAVE IT', go: () => null },
+      { label: 'LEAVE IT', cancel: true, go: () => null },
     ],
   };
 }
@@ -123,7 +124,7 @@ export function jumpEvent(): EvNode | null {
           if (danger > 0 && Math.random() < 0.25) return { title: 'IT IS A TRAP', text: 'The freighter was bait. Pirates attack, and they get the first shot.', choices: [{ label: 'FIGHT!', go: () => { push(combatMode(danger, true, () => {})); return null; } }] };
           return end('THANK YOU!', `They insist on paying you back. ${credits(90 + danger * 40)}, ${give('crystal', 1)}.`);
         } },
-        { label: 'FLY ON', go: () => null },
+        { label: 'FLY ON', cancel: true, go: () => null },
       ],
     };
   if (roll < 0.3)
@@ -137,7 +138,7 @@ export function jumpEvent(): EvNode | null {
           const got = [() => give('crystal', 2), () => give('uranium', 3), () => give('relic', 1), () => give('scrap', 5), () => give('food', 8)][Math.floor(Math.random() * 5)]();
           return end('MYSTERY CRATE', `You shake it. You open it. ${got}!`);
         } },
-        { label: 'NO THANKS', go: () => null },
+        { label: 'NO THANKS', cancel: true, go: () => null },
       ],
     };
   return {
@@ -152,7 +153,7 @@ export function jumpEvent(): EvNode | null {
         if (check('pilot', 6)) { st.ship.fuel = maxFuel(st); return end('GREAT FLYING', 'You skim the edge of the rift and scoop up its energy. Your fuel tank is now full.'); }
         return end('ROUGH RIDE', `You hit the rift at the wrong angle and it batters the ship. ${hurt(3)}.`);
       } },
-      { label: 'GO AROUND', go: () => null },
+      { label: 'GO AROUND', cancel: true, go: () => null },
     ],
   };
 }
@@ -167,7 +168,7 @@ export function relicEvent(consume: () => void): EvNode {
         if (check('science', 5)) { game.st.blueprints++; sfx('good'); return end('BLUEPRINT!', 'The relic projects a glowing blueprint. Your next shipyard upgrade costs no credits!'); }
         return end('STUDY FAILED', 'The relic crumbles into dust while you examine it. It is gone.');
       } },
-      { label: 'KEEP IT TO SELL', go: () => null },
+      { label: 'KEEP IT TO SELL', cancel: true, go: () => null },
     ],
   };
 }

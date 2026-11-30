@@ -21,7 +21,9 @@ export interface GameState {
   obj: number; objDone: number[]; blueprints: number; landed: string | null;
 }
 
-export const SAVE_KEY = 'driftlings-save-v1';
+export const SAVE_KEY = 'pxldrifters-save';
+/** Saves made before the game was renamed are still picked up from here. */
+const OLD_SAVE_KEY = 'driftlings-save-v1';
 export const SHIP_JOBS = ['helm', 'shields', 'weapons', 'engines'];
 
 export function newGame(seed: string): GameState {
@@ -35,7 +37,7 @@ export function newGame(seed: string): GameState {
   const r = new RNG('crew:' + seed);
   return {
     v: 2, seed, time: 0, credits: 150,
-    cargo: { iron: 14, copper: 8, water: 6, food: 8 },
+    cargo: { water: 6, food: 8 }, // supplies only: every bit of metal has to be mined or bought
     ship: { hull: 20, fuel: 16, parts, x: 0, y: 0, vx: 0, vy: 0, angle: -Math.PI / 2 },
     crew: [
       { id: 0, name: 'CAPTAIN', species: 0, hue: r.int(0, 19), skills: sk({ pilot: 2, miner: 1, science: 1 }), hp: 100, xp: 0, level: 1, loc: 'ship', job: 'helm' },
@@ -163,7 +165,7 @@ export function saveGame(s: GameState): boolean {
 export function loadGame(): GameState | null {
   let json: string | null = null;
   try {
-    json = localStorage.getItem(SAVE_KEY);
+    json = localStorage.getItem(SAVE_KEY) ?? localStorage.getItem(OLD_SAVE_KEY);
   } catch {
     json = null;
   }
@@ -180,6 +182,7 @@ export function wipeSave() {
   memorySave = null;
   try {
     localStorage.removeItem(SAVE_KEY);
+    localStorage.removeItem(OLD_SAVE_KEY);
   } catch {
     /* ignore */
   }
