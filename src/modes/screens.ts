@@ -5,7 +5,7 @@ import { sfx, audio } from '../core/audio';
 import { game, Mode, removeMode, enterSystem, toast, save, push, progress } from '../game';
 import { EvNode, jumpEvent } from '../events';
 import { BASE_JUMP, JUMP_PER_ENGINE, STAR_TYPES, SystemDef } from '../gen';
-import { PARTS, PART_IDS, RES, RES_IDS, SKILLS, SKILL_SHORT, SPECIES, MAX_PART, Skill } from '../data';
+import { PARTS, PART_IDS, RES, RES_IDS, SKILLS, SKILL_NAME, SKILL_SHORT, SPECIES, MAX_PART, Skill } from '../data';
 import { SHIP_JOBS, cargoCap, cargoUsed, maxFuel, maxHull, Crew } from '../state';
 import { portrait } from '../art';
 import { resetSpace } from './space';
@@ -142,8 +142,27 @@ export function crewRow(c: Crew, x: number, y: number, w: number, skills: readon
   bar(x + 88, y + 9, 40, 3, c.hp / 100, c.hp < 30 ? PAL.r : PAL.g);
 }
 
+/**
+ * One crew member as a card: portrait, name, a line under it, then every skill by name with
+ * level pips. The cantina and the ship's crew tab both use it, so they always look alike.
+ */
+export function crewCard(c: { id: number; name: string; species: number; hue: number; skills: Record<Skill, number> }, sub: string, cx: number, ry: number, cw: number, ch: number) {
+  rect(cx, ry, cw, ch, '#20233a');
+  outline(cx, ry, cw, ch, PAL.e);
+  draw(portrait(c), cx + 4, ry + 4);
+  text(c.name, cx + 20, ry + 4, PAL.w);
+  text(sub, cx + 20, ry + 12, PAL.s);
+  SKILLS.forEach((sk, k) => {
+    const sy = ry + 24 + k * 10, v = c.skills[sk];
+    text(SKILL_NAME[sk], cx + 4, sy, v >= 3 ? PAL.l : v ? PAL.w : PAL.d);
+    for (let q = 0; q < 6; q++) rect(cx + cw - 4 - (6 - q) * 5, sy + 1, 4, 5, q < v ? (v >= 3 ? PAL.l : PAL.y) : PAL.e);
+  });
+}
+/** How many crew cards fit side by side: three, or two on a very narrow screen. */
+export const cardCols = (w: number) => (w >= 300 ? 3 : 2);
+
 export function shipScreen(): Mode {
-  let tab = 0;
+  let tab = 0, off = 0; // off = first crew member shown when there are more than fit
   const self: Mode = {
     overlay: true,
     update() {
@@ -160,20 +179,30 @@ export function shipScreen(): Mode {
       if (button(x + 154, y + 2, 46, 11, 'CARGO', { on: tab === 2 })) tab = 2;
       if (button(x + w - 44, y + 2, 42, 11, 'CLOSE')) removeMode(self);
       if (tab === 0) {
+        const crew = st.crew, cols = cardCols(w), gap = 4, cw = Math.floor((w - 12 - gap * (cols - 1)) / cols);
+        const maxOff = Math.max(0, crew.length - cols);
+        off = Math.max(0, Math.min(maxOff, off));
         let ry = y + 18;
-        text('CREW AT A STATION BOOST THAT SYSTEM IN BATTLE', x + 6, ry, PAL.s);
-        ry += 10;
-        for (const c of st.crew) {
-          crewRow(c, x + 6, ry, w - 70);
-          if (c.loc === 'ship') {
-            if (button(x + w - 58, ry, 52, 12, c.job ? c.job : 'IDLE', { color: c.job ? PAL.y : PAL.s })) {
-              c.job = SHIP_JOBS[SHIP_JOBS.indexOf(c.job) + 1] ?? '';
-              sfx('ui');
-            }
-          } else text('AT COLONY', x + w - 6, ry + 3, PAL.t, 2);
-          ry += 16;
-          if (ry > y + h - 16) break;
+        text('CREW AT A STATION BOOST IT IN BATTLE', x + 6, ry, PAL.s);
+        if (maxOff > 0) {
+          // more crew than fit: step through them with the arrows (or the left/right keys)
+          text(`${off + 1}-${off + cols} OF ${crew.length}`, x + w - 38, ry, PAL.w, 2);
+          if ((button(x + w - 34, ry - 2, 13, 11, '<', { off: off <= 0 }) || pressed('ArrowLeft', 'KeyA')) && off > 0) { off--; sfx('ui'); }
+          if ((button(x + w - 19, ry - 2, 13, 11, '>', { off: off >= maxOff }) || pressed('ArrowRight', 'KeyD')) && off < maxOff) { off++; sfx('ui'); }
         }
+        ry += 11;
+        const ch = y + h - ry - 6;
+        crew.slice(off, off + cols).forEach((c, i) => {
+          const cx = x + 6 + i * (cw + gap);
+          crewCard(c, `${SPECIES[c.species]} L${c.level}`, cx, ry, cw, ch);
+          text('HEALTH', cx + 4, ry + 88, PAL.s); bar(cx + 44, ry + 89, cw - 48, 5, c.hp / 100, c.hp < 30 ? PAL.r : PAL.g);
+          text('XP', cx + 4, ry + 98, PAL.s); bar(cx + 44, ry + 99, cw - 48, 5, c.xp / (40 + c.level * 30), PAL.c);
+          if (c.loc !== 'ship') text('AT A BASE', cx + cw / 2, ry + ch - 14, PAL.t, 1);
+          else if (button(cx + 4, ry + ch - 17, cw - 8, 13, c.job ? c.job : 'NO STATION', { color: c.job ? PAL.y : PAL.s })) {
+            c.job = SHIP_JOBS[SHIP_JOBS.indexOf(c.job) + 1] ?? '';
+            sfx('ui');
+          }
+        });
       } else if (tab === 1) {
         let ry = y + 18;
         text(`HULL ${Math.ceil(st.ship.hull)}/${maxHull(st)}   FUEL ${Math.floor(st.ship.fuel)}/${maxFuel(st)}   ~${Math.floor(st.credits)}`, x + 6, ry, PAL.w);

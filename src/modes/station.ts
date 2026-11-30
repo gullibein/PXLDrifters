@@ -1,12 +1,12 @@
 // Space station: market (shared economy), shipyard (upgrades), cantina (crew for hire).
-import { view, rect, text, wrap, panel, button, hover, draw, outline, PAL } from '../core/gfx';
+import { view, rect, text, wrap, panel, button, hover, PAL } from '../core/gfx';
 import { pressed, setTouchBtns } from '../core/input';
 import { sfx } from '../core/audio';
 import { game, Mode, removeMode, toast, progress, save } from '../game';
 import { stationPrices, stationRecruits } from '../gen';
-import { PARTS, PART_IDS, RES, RES_IDS, MAX_PART, SKILLS, SKILL_NAME, SPECIES } from '../data';
+import { PARTS, PART_IDS, RES, RES_IDS, MAX_PART, SPECIES } from '../data';
 import { addCargo, bagText, cargoCap, cargoUsed, hasBag, maxFuel, maxHull, sysSave, takeBag, upgradeCost } from '../state';
-import { portrait } from '../art';
+import { crewCard, cardCols } from './screens';
 
 export function stationMode(): Mode {
   const st = game.st, stn = game.sys.station!;
@@ -84,21 +84,12 @@ export function stationMode(): Mode {
         text(`YOUR CREW ${st.crew.length}/8`, x + w - 6, ry, PAL.s, 2);
         ry += 11;
         // one card per recruit: three across, or two with paging on a narrow screen
-        const cols = w >= 300 ? 3 : 2, gap = 4, cw = Math.floor((w - 12 - gap * (cols - 1)) / cols), ch = y + h - ry - (cols < 3 ? 22 : 6);
+        const cols = cardCols(w), gap = 4, cw = Math.floor((w - 12 - gap * (cols - 1)) / cols), ch = y + h - ry - (cols < 3 ? 22 : 6);
         const pages = Math.ceil(recruits.length / cols);
         page = Math.min(page, pages - 1);
         recruits.slice(page * cols, page * cols + cols).forEach((r, i) => {
           const cx = x + 6 + i * (cw + gap);
-          rect(cx, ry, cw, ch, '#20233a');
-          outline(cx, ry, cw, ch, PAL.e);
-          draw(portrait({ id: 1000 + r.key + (stn.seed % 1000) * 10, species: r.species, hue: r.hue }), cx + 4, ry + 4);
-          text(r.name, cx + 20, ry + 4, PAL.w);
-          text(SPECIES[r.species], cx + 20, ry + 12, PAL.s);
-          SKILLS.forEach((sk, k) => {
-            const sy = ry + 24 + k * 10, v = r.skills[sk];
-            text(SKILL_NAME[sk], cx + 4, sy, v >= 3 ? PAL.l : v ? PAL.w : PAL.d);
-            for (let q = 0; q < 4; q++) rect(cx + cw - 4 - (4 - q) * 6, sy + 1, 5, 5, q < v ? (v >= 3 ? PAL.l : PAL.y) : PAL.e);
-          });
+          crewCard({ id: 1000 + r.key + (stn.seed % 1000) * 10, name: r.name, species: r.species, hue: r.hue, skills: r.skills }, SPECIES[r.species], cx, ry, cw, ch);
           if (ss.hired.includes(r.key)) text('JOINED YOU', cx + cw / 2, ry + ch - 14, PAL.t, 1);
           else if (button(cx + 4, ry + ch - 17, cw - 8, 13, 'HIRE ~' + r.cost, { off: st.credits < r.cost || st.crew.length >= 8 })) {
             st.credits -= r.cost;
