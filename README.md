@@ -48,18 +48,24 @@ Touch screens get on-screen buttons. Everything in menus is clickable.
 
 ## Aliens
 
-Six body plans, each with two looks and its own way of getting about (`src/aliens.ts` holds
-the drawings, `src/modes/wildlife.ts` the behaviour). Add `#aliens` to the page address to
-see them all side by side.
+Twelve body plans, each with two looks and its own way of living. `src/aliens.ts` holds the
+drawings, `src/modes/wildlife.ts` the behaviour, and `src/climb.ts` the wall-climbing logic
+(tested on small text maps). Add `#aliens` to the page address to see them all side by side.
 
 | Kind | Where | What it does |
 | ---- | ----- | ------------ |
 | Hopper | surface | bounces across open ground in arcs |
 | Grazer | surface, where plants grow | plods about; always harmless |
+| Herd beast | surface, where plants grow | roams in a herd; zap one and they all stampede, trampling whatever is in the way |
 | Flyer | open sky, where there is air | glides above the ground and never goes under it; hostile ones swoop |
+| Spitter | surface, where plants grow | rooted to the spot; lobs acid at you in an arc |
 | Climber | caves | clings to walls and ceilings and walks round corners |
+| Dropper | cave ceilings | hangs on a thread and drops on whatever walks beneath, then reels itself back up |
 | Burrower | surface and caves | digs its own tunnels through soil and soft rock |
+| Ore eater | caves | chews through mineral veins; zap it to get its last meal back |
 | Fire drake | hot or volcanic worlds | breathes a jet of fire at anything close |
+| Swimmer | seas and lakes | stays in the water; territorial ones bite swimmers |
+| Lavaling | lava pools | lurks with just its top showing, then leaps out at you and jumps home |
 
 Each species is peaceful, territorial or hostile; hostile ones have yellow eyes.
 

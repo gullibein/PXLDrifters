@@ -1,4 +1,4 @@
-// A plain contact sheet of every alien drawing (both looks, both frames, three colourings).
+// A plain contact sheet of every alien drawing (both looks, three colourings, animating).
 // Reached by adding #aliens to the page address; handy when designing new creatures.
 import { view, rect, text, draw, PAL } from '../core/gfx';
 import { setTouchBtns } from '../core/input';
@@ -16,16 +16,14 @@ export const bestiaryMode: Mode = {
   draw() {
     setTouchBtns([]);
     rect(0, 0, view.w, view.h, '#20233a');
-    text('ALIENS', 4, 3, PAL.y);
+    const rowH = Math.max(13, Math.floor((view.h - 4) / ALIEN_KINDS.length));
     ALIEN_KINDS.forEach((kind, row) => {
-      const y = 16 + row * 27;
-      text(ALIENS[kind].plural, 4, y + 6, PAL.w);
+      const y = 3 + row * rowH;
+      text(ALIENS[kind].plural, 4, y + 3, PAL.w);
       ALIENS[kind].looks.forEach((_, look) => {
         COLOURS.forEach(([c1, c2, temper], ci) => {
-          const x = 78 + look * 122 + ci * 40;
-          // left: frame held still, right: animating
-          draw(creatureSprite({ kind, look, temper, c1, c2 }, 0, false), x, y);
-          draw(creatureSprite({ kind, look, temper, c1, c2 }, Math.floor(t * 5) % 2, true), x + 18, y + 12);
+          // each look in three colourings; the middle one animates
+          draw(creatureSprite({ kind, look, temper, c1, c2 }, ci === 1 ? Math.floor(t * 4) % 2 : 0, false), 84 + look * 118 + ci * 38, y);
         });
       });
     });

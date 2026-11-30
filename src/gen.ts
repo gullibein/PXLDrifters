@@ -3,7 +3,7 @@
 // are stored separately in the save file and layered on top at runtime.
 import { RNG, hashStr, noise2, fbm, hash2 } from './core/rng';
 import { ResId, placeName, crewName, Skill, SKILLS } from './data';
-import { ALIENS, AlienKind } from './aliens';
+import { ALIENS, AlienKind, AlienZone } from './aliens';
 
 // ---------------------------------------------------------------- galaxy
 export interface SystemDef { id: number; name: string; x: number; y: number; seed: number; danger: number; star: number; hasStation: boolean }
@@ -75,7 +75,7 @@ export type PlanetType = 'garden' | 'desert' | 'ice' | 'lava' | 'toxic' | 'barre
 export type Atmo = 'breathable' | 'thin' | 'toxic' | 'none';
 export interface Lifeform {
   name: string; kind: AlienKind; look: number; temper: 'peaceful' | 'territorial' | 'hostile';
-  zone: 'surface' | 'cave'; c1: string; c2: string; hp: number; dmg: number;
+  zone: AlienZone; c1: string; c2: string; hp: number; dmg: number;
 }
 export interface PlanetDef {
   id: string; name: string; seed: number; type: PlanetType;
@@ -110,29 +110,37 @@ const TEMP_RANGE: Record<Exclude<PlanetType, 'gas'>, [number, number]> = {
 };
 const VOLCANIC_CHANCE: Record<Exclude<PlanetType, 'gas'>, number> = { garden: 0.15, desert: 0.25, ice: 0.15, lava: 1, toxic: 0.3, barren: 0.2 };
 const LIFE_COLORS: [string, string][] = [['#a7f070', '#38b764'], ['#ff77a8', '#b13e53'], ['#73eff7', '#3b5dc9'], ['#ffcd75', '#ef7d57'], ['#f4f4f4', '#94b0c2'], ['#c28b5a', '#8b5a3c'], ['#b13e53', '#5d275d']];
+const FIRE_COLORS: [string, string][] = [['#b13e53', '#ef7d57'], ['#ef7d57', '#ffcd75'], ['#5d275d', '#ef7d57']];
 // how likely each kind is to be gentle, wary or aggressive
 const TEMPERS: Record<AlienKind, [Lifeform['temper'], number][]> = {
   hopper: [['peaceful', 5], ['territorial', 2]],
   grazer: [['peaceful', 1]],
+  herd: [['peaceful', 1]],
   flyer: [['peaceful', 4], ['hostile', 2]],
+  spitter: [['territorial', 3], ['hostile', 3]],
   burrower: [['peaceful', 3], ['territorial', 3]],
+  oreeater: [['peaceful', 4], ['territorial', 1]],
   climber: [['territorial', 3], ['hostile', 3]],
+  dropper: [['territorial', 3], ['hostile', 2]],
   drake: [['territorial', 3], ['hostile', 2]],
+  swimmer: [['peaceful', 4], ['territorial', 2]],
+  lavaling: [['territorial', 2], ['hostile', 3]],
 };
-const BASE_HP: Record<AlienKind, number> = { hopper: 1, grazer: 2, flyer: 1, burrower: 2, climber: 2, drake: 3 };
+const BASE_HP: Record<AlienKind, number> = { hopper: 1, grazer: 2, herd: 2, flyer: 1, spitter: 2, burrower: 2, oreeater: 3, climber: 2, dropper: 2, drake: 3, swimmer: 1, lavaling: 2 };
 
 /**
  * Which aliens live on a world. Each species has a body plan that decides how it behaves.
- * The rules keep it believable: flyers need air to fly in, grazers need plants to eat,
- * fire-breathers live where it is hot, and nothing that flies lives underground.
+ * The rules keep it believable: flyers need air to fly in, grazers and herds need plants to
+ * eat, fire-breathers live where it is hot, swimmers need a sea, lavalings need lava, and
+ * nothing that flies lives underground.
  */
 function genLife(r: RNG, type: PlanetType, atmo: Atmo, chance: number, flora: number, volcanic: number): Lifeform[] {
   const out: Lifeform[] = [];
   const hot = type === 'lava' || type === 'desert' || volcanic > 0;
   const harsh = (type === 'toxic' || type === 'lava' ? 1 : 0) + (type === 'garden' ? -1 : 0);
-  const add = (kind: AlienKind, zone: 'surface' | 'cave') => {
+  const add = (kind: AlienKind, zone: AlienZone) => {
     const temper = r.weighted(TEMPERS[kind].map(([t, w]) => [t, t === 'peaceful' ? Math.max(0.5, w - harsh * 1.5) : w + harsh] as const));
-    const [c1, c2] = r.pick(LIFE_COLORS);
+    const [c1, c2] = r.pick(kind === 'lavaling' ? FIRE_COLORS : LIFE_COLORS);
     out.push({
       name: placeName(r).slice(0, 4) + ' ' + r.pick(ALIENS[kind].names),
       kind, look: r.int(0, ALIENS[kind].looks.length - 1), temper, zone, c1, c2,
@@ -140,7 +148,7 @@ function genLife(r: RNG, type: PlanetType, atmo: Atmo, chance: number, flora: nu
       dmg: temper === 'peaceful' ? 0 : r.int(6, 14),
     });
   };
-  const pickSome = (opts: [AlienKind, number][], n: number, zone: 'surface' | 'cave') => {
+  const pickSome = (opts: [AlienKind, number][], n: number, zone: AlienZone) => {
     for (let i = 0; i < n && opts.length; i++) {
       const kind = r.weighted(opts);
       opts.splice(opts.findIndex((o) => o[0] === kind), 1); // no two species of the same kind in one zone
@@ -149,16 +157,19 @@ function genLife(r: RNG, type: PlanetType, atmo: Atmo, chance: number, flora: nu
   };
   if (r.chance(atmo === 'none' ? chance * 0.3 : chance)) {
     const opts: [AlienKind, number][] = [['hopper', 3], ['burrower', 1.5]];
-    if (flora > 0) opts.push(['grazer', 3]);
+    if (flora > 0) opts.push(['grazer', 3], ['herd', 2], ['spitter', type === 'toxic' ? 3 : 1.5]);
     if (atmo !== 'none') opts.push(['flyer', 2.5]);
     if (hot) opts.push(['drake', 2]);
     pickSome(opts, r.int(1, flora > 1 ? 3 : 2), 'surface');
   }
   if (r.chance(chance * 0.7 + 0.2)) {
-    const opts: [AlienKind, number][] = [['climber', 4], ['burrower', 2]];
+    const opts: [AlienKind, number][] = [['climber', 4], ['burrower', 2], ['dropper', 3], ['oreeater', 2]];
     if (hot) opts.push(['drake', 2.5]);
-    pickSome(opts, r.int(1, 2), 'cave');
+    pickSome(opts, r.int(1, 3), 'cave');
   }
+  // the seas of garden and toxic worlds, and the lava of volcanic ones, have their own residents
+  if ((type === 'garden' || type === 'toxic') && r.chance(0.75)) add('swimmer', 'sea');
+  if ((type === 'lava' || volcanic > 0) && r.chance(0.75)) add('lavaling', 'lava');
   return out;
 }
 

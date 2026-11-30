@@ -1,6 +1,6 @@
 // Mode C: side-view planet surface. Walk, jetpack, dig for minerals, meet the locals,
 // and build + run a colony. The cross-section shows the base above and the tunnels below.
-import { g, ui as gui, view, rect, text, textW, panel, button, bar, draw, outline, hover, clicked, PAL } from '../core/gfx';
+import { g, ui as gui, view, rect, wrap, text, textW, panel, button, bar, draw, outline, hover, clicked, PAL } from '../core/gfx';
 import { down, pressed, setTouchBtns, touch } from '../core/input';
 import { sfx } from '../core/audio';
 import { RNG, hash2 } from '../core/rng';
@@ -104,6 +104,8 @@ export function planetMode(def: PlanetDef): Mode {
   });
   const crits = wild.crits;
   game.dbg.wild = wild;
+  game.dbg.tileAt = tileAt;
+  game.dbg.zap = (x: number, y: number) => { zaps.push({ x, y, vx: 0, t: 0.1 }); };
   game.dbg.surface = surface;
   const petTarget = () => crits.find((c) => c.hp > 0 && c.lf.temper === 'peaceful' && Math.hypot(c.x + c.w / 2 - pl.x - 3, c.y + c.h / 2 - pl.y - 4) < 14);
 
@@ -289,7 +291,7 @@ export function planetMode(def: PlanetDef): Mode {
           z.t = 0; c.hp--; c.stun = 0.6;
           puff(c.x + c.w / 2, c.y + c.h / 2, 6, c.lf.c1);
           sfx('hit');
-          if (c.hp <= 0) { toPack('bio'); if (c.lf.temper === 'peaceful') say('...OH NO', PAL.s); }
+          if (c.hp <= 0) { toPack(c.loot ?? 'bio'); if (c.lf.temper === 'peaceful') say('...OH NO', PAL.s); } // ore eaters give back their last meal
         }
       }
       zaps = zaps.filter((z) => z.t > 0);
@@ -552,11 +554,13 @@ export function planetMode(def: PlanetDef): Mode {
         text((def.site ? def.site.label + ' ON ' : 'PLANET ') + def.name, W / 2, 38, PAL.w, 1, true);
         text(`${def.type.toUpperCase()} - ${def.temp} ${def.tempC}C - GRAVITY ${def.gravity}G`, W / 2, 48, PAL.s, 1, true);
         text(`AIR: ${def.atmo.toUpperCase()}   WEATHER: ${def.weather}`, W / 2, 58, breathable ? PAL.l : PAL.o, 1, true);
-        if (def.fauna.length) text('LIFE: ' + [...new Set(def.fauna.map((f) => ALIENS[f.kind].plural))].join(', '), W / 2, 68, PAL.P, 1, true);
+        // who lives here (wrapped: a busy world can have many kinds), then suit and volcano warnings
+        let by = 68;
+        if (def.fauna.length) for (const line of wrap('LIFE: ' + [...new Set(def.fauna.map((f) => ALIENS[f.kind].plural))].join(', '), W - 16)) { text(line, W / 2, by, PAL.P, 1, true); by += 10; }
         const okT = def.tempC <= hotLim && def.tempC >= coldLim;
-        text(okT ? `YOUR SUIT IS SAFE FROM ${coldLim}C TO ${hotLim}C` : `TOO ${def.tempC > hotLim ? 'HOT' : 'COLD'} FOR YOUR SUIT (SAFE ${coldLim}C TO ${hotLim}C)`, W / 2, 78, okT ? PAL.l : PAL.o, 1, true);
-        if (vents.length) text('ACTIVE VOLCANO NEARBY!', W / 2, 88, PAL.o, 1, true);
-        else if (def.volcanic > 0) text('THIS WORLD IS VOLCANIC', W / 2, 88, PAL.o, 1, true);
+        text(okT ? `YOUR SUIT IS SAFE FROM ${coldLim}C TO ${hotLim}C` : `TOO ${def.tempC > hotLim ? 'HOT' : 'COLD'} FOR YOUR SUIT (SAFE ${coldLim}C TO ${hotLim}C)`, W / 2, by, okT ? PAL.l : PAL.o, 1, true);
+        if (vents.length) text('ACTIVE VOLCANO NEARBY!', W / 2, by + 10, PAL.o, 1, true);
+        else if (def.volcanic > 0) text('THIS WORLD IS VOLCANIC', W / 2, by + 10, PAL.o, 1, true);
         if (!touch.on) {
           text('MOVE: A/D   JETPACK: W   ZAP: SPACE', W / 2, H - 22, PAL.w, 1, true);
           text('DIG: HOLD S, OR WALK INTO A WALL', W / 2, H - 12, PAL.w, 1, true);

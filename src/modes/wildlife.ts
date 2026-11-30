@@ -1,22 +1,32 @@
-// Alien wildlife on a planet's surface and in its caves. Each body plan has its own way of
-// getting about: hoppers bounce, grazers plod, climbers cling to walls and ceilings,
-// burrowers dig their own tunnels, drakes breathe fire, and flyers keep to the open sky.
-import { PAL, rect, draw, drawRot } from '../core/gfx';
+// Alien wildlife on a planet. Each body plan has its own way of living:
+//   hopper    bounces across open ground          grazer   plods and grazes, harmless
+//   herd      roams as a group, stampedes if hurt  flyer    keeps to the open sky, may swoop
+//   spitter   rooted, lobs acid in an arc          climber  clings to walls and ceilings
+//   dropper   hangs from ceilings and drops        burrower digs its own tunnels
+//   oreeater  chews through mineral veins          drake    breathes fire
+//   swimmer   lives in seas and lakes              lavaling leaps out of lava
+import { g, PAL, rect, draw, drawRot } from '../core/gfx';
 import { RNG } from '../core/rng';
 import { sfx } from '../core/audio';
-import { PlanetDef, Lifeform, T, TW, TH, isSolid } from '../gen';
+import { PlanetDef, Lifeform, T, TW, TH, TILE_INFO, isSolid } from '../gen';
+import { ResId } from '../data';
 import { alienSize } from '../aliens';
+import { climbStep } from '../climb';
 import { creatureSprite } from '../art';
 
 export interface Crit {
   lf: Lifeform; x: number; y: number; w: number; h: number; vx: number; vy: number; dir: number;
   hp: number; t: number; gift: boolean; stun: number; ground: boolean; wait: number; mode: number;
+  /** what it drops when zapped, if not the usual bio sample (ore eaters give back ore) */
+  loot?: ResId;
   // climbers move tile to tile: (tx,ty) is the tile they are in, d the way they are heading,
-  // n points from the creature into the surface it is holding on to
-  tx: number; ty: number; dx: number; dy: number; nx: number; ny: number; prog: number; falling: boolean;
-  digT: number; digX: number; digY: number; dug: number; // burrowers
-  fire: number; wind: number; cool: number; // drakes
+  // n points from the creature into the surface it is holding on to. ok = d has been checked.
+  tx: number; ty: number; dx: number; dy: number; nx: number; ny: number; prog: number; falling: boolean; ok: boolean;
+  digT: number; digX: number; digY: number; dug: number; // burrowers, ore eaters
+  fire: number; wind: number; cool: number; // drakes (and the open-mouth moment of a spitter)
   alt: number; dive: number; // flyers
+  homeX: number; homeY: number; // droppers hang here, lavalings live here
+  herd: number; // which herd it belongs to
 }
 export interface WildCtx {
   def: PlanetDef; surface: Int16Array; shipTx: number; grav: number;
@@ -29,8 +39,10 @@ export interface WildCtx {
   say(msg: string, c: string): void;
   puff(x: number, y: number, n: number, c: string, sp?: number): void;
 }
-/** How many tiles one burrower may dig per visit, so the ground never turns to lace. */
-const DIG_BUDGET = 10;
+/** How many tiles one burrower may dig, or one ore eater may eat, per visit. */
+const DIG_BUDGET = 10, ORE_BUDGET = 6;
+const ARC_G = 300; // gravity for things that are thrown or leap (acid, lavalings)
+const isOre = (t: number) => t >= T.IRON && t <= T.CRYSTAL;
 
 export function makeWildlife(ctx: WildCtx) {
   const { def, surface, grav, tileAt, pl } = ctx;
@@ -38,34 +50,89 @@ export function makeWildlife(ctx: WildCtx) {
   const solidPx = (x: number, y: number) => solidT(Math.floor(x / 8), Math.floor(y / 8));
   const liquidT = (tx: number, ty: number) => { const t = tileAt(tx, ty); return t === T.LAVA || t === T.WATER; };
   const liquidPx = (x: number, y: number) => liquidT(Math.floor(x / 8), Math.floor(y / 8));
+  const tilePx = (x: number, y: number) => tileAt(Math.floor(x / 8), Math.floor(y / 8));
   const pass = (tx: number, ty: number) => tx > 0 && tx < TW - 1 && ty > 0 && ty < TH - 3 && !solidT(tx, ty) && !liquidT(tx, ty);
+  const free = (tx: number, ty: number) => { const t = tileAt(tx, ty); return t === T.AIR || t === T.PLANT; };
   const col = (x: number) => Math.max(0, Math.min(TW - 1, Math.floor(x / 8)));
   const crits: Crit[] = [];
+  const herds: { dir: number; wait: number; panic: number; moving: boolean; cx: number; turn: number }[] = [];
   let flames: { x: number; y: number; vx: number; vy: number; t: number }[] = [];
+  let globs: { x: number; y: number; vx: number; vy: number; dmg: number; c: string }[] = [];
   const api = { crits, heat: 0, update, draw: drawAll };
 
-  // ---- spawn each species from the site seed
+  // ---------------------------------------------------------------- spawning
   const r = new RNG(def.seed + 5);
+  const make = (lf: Lifeform, tx: number, ty: number, x: number, y: number): Crit => {
+    const { w, h } = alienSize(lf.kind, lf.look), dir = r.chance(0.5) ? 1 : -1;
+    const c: Crit = {
+      lf, x, y, w, h, vx: 0, vy: 0, dir, hp: lf.hp, t: r.range(0, 6), gift: r.chance(0.4), stun: 0, ground: false,
+      wait: r.range(0, 3), mode: 0, tx, ty, dx: dir, dy: 0, nx: 0, ny: 1, prog: 0, falling: false, ok: false,
+      digT: 0, digX: 0, digY: 0, dug: 0, fire: 0, wind: 0, cool: r.range(0, 2), alt: r.range(26, 58), dive: 0,
+      homeX: x, homeY: y, herd: -1,
+    };
+    crits.push(c);
+    return c;
+  };
+  const awayFromShip = (tx: number) => Math.abs(tx - ctx.shipTx) >= 12;
+  /** a spot on the ground (open air above solid rock) for a creature of this size */
+  const standable = (tx: number, ty: number, w: number, h: number) =>
+    free(tx, ty) && solidT(tx, ty + 1) && (w <= 8 || (free(tx + 1, ty) && solidT(tx + 1, ty + 1))) && (h <= 8 || free(tx, ty - 1));
+
   for (const lf of def.fauna) {
-    const { w, h } = alienSize(lf.kind, lf.look);
-    const want = lf.kind === 'flyer' ? 4 : lf.kind === 'drake' || lf.kind === 'burrower' ? 3 : lf.zone === 'surface' ? 5 : 7;
-    for (let i = 0, tries = 0; i < want && tries < 500; tries++) {
+    const { w, h } = alienSize(lf.kind, lf.look), kind = lf.kind;
+    if (lf.zone === 'lava') {
+      // lavalings: the open tops of lava pools (craters, lava seas, deep pockets)
+      const pools: [number, number][] = [];
+      for (let ty = 3; ty < TH - 4; ty++) for (let tx = 3; tx < TW - 3; tx++) if (tileAt(tx, ty) === T.LAVA && free(tx, ty - 1) && awayFromShip(tx)) pools.push([tx, ty]);
+      for (let i = 0; i < 5 && pools.length; i++) {
+        const [tx, ty] = pools.splice(r.int(0, pools.length - 1), 1)[0];
+        if (crits.some((c) => c.lf === lf && Math.abs(c.tx - tx) < 5 && Math.abs(c.ty - ty) < 5)) continue;
+        make(lf, tx, ty, tx * 8 + 4 - w / 2, ty * 8 - 3); // sits low in the lava, just its top showing
+      }
+      continue;
+    }
+    if (kind === 'herd') {
+      // one herd, standing together
+      for (let tries = 0; tries < 200; tries++) {
+        const cx = r.int(12, TW - 13);
+        if (Math.abs(cx - ctx.shipTx) < 20) continue;
+        const members: number[] = [];
+        for (let k = -6; k <= 6 && members.length < 6; k += 2) if (standable(cx + k, surface[cx + k] - 1, w, h)) members.push(cx + k);
+        if (members.length < 4) continue;
+        herds.push({ dir: r.chance(0.5) ? 1 : -1, wait: r.range(2, 5), panic: 0, moving: false, cx: cx * 8, turn: 0 });
+        for (const tx of members) make(lf, tx, surface[tx] - 1, tx * 8, surface[tx] * 8 - h).herd = herds.length - 1;
+        break;
+      }
+      continue;
+    }
+    const want = kind === 'flyer' || kind === 'spitter' ? 4 : kind === 'drake' || kind === 'burrower' ? 3 : kind === 'oreeater' ? 2 : kind === 'swimmer' || kind === 'dropper' ? 5 : lf.zone === 'surface' ? 5 : 7;
+    for (let i = 0, tries = 0; i < want && tries < 600; tries++) {
       const tx = r.int(4, TW - 6);
-      if (Math.abs(tx - ctx.shipTx) < 12) continue;
-      const ty = lf.kind === 'flyer' ? surface[tx] - r.int(4, 8) : lf.zone === 'surface' ? surface[tx] - 1 : r.int(surface[tx] + 8, TH - 8);
-      const free = (x: number, y: number) => { const t = tileAt(x, y); return t === T.AIR || t === T.PLANT; };
-      if (!free(tx, ty) || (w > 8 && !free(tx + 1, ty)) || (h > 8 && !free(tx, ty - 1))) continue;
-      if (lf.kind !== 'flyer' && (!solidT(tx, ty + 1) || (w > 8 && !solidT(tx + 1, ty + 1)))) continue; // needs ground to stand on
-      const dir = r.chance(0.5) ? 1 : -1;
-      crits.push({
-        lf, x: tx * 8, y: (ty + 1) * 8 - h, w, h, vx: 0, vy: 0, dir, hp: lf.hp, t: r.range(0, 6), gift: r.chance(0.4), stun: 0, ground: false,
-        wait: r.range(0, 3), mode: 0, tx, ty, dx: dir, dy: 0, nx: 0, ny: 1, prog: 0, falling: false,
-        digT: 0, digX: 0, digY: 0, dug: 0, fire: 0, wind: 0, cool: r.range(0, 2), alt: r.range(26, 58), dive: 0,
-      });
+      if (!awayFromShip(tx)) continue;
+      if (lf.zone === 'sea') {
+        const ty = r.int(surface[tx] - 14, surface[tx] - 1);
+        if (tileAt(tx, ty) !== T.WATER || tileAt(tx + 1, ty) !== T.WATER || tileAt(tx - 1, ty) !== T.WATER) continue;
+        make(lf, tx, ty, tx * 8, ty * 8 + 1);
+      } else if (kind === 'flyer') {
+        const ty = surface[tx] - r.int(4, 8);
+        if (!free(tx, ty)) continue;
+        make(lf, tx, ty, tx * 8, ty * 8);
+      } else if (kind === 'dropper') {
+        // a ceiling with a clear drop beneath it
+        const ty = r.int(surface[tx] + 8, TH - 10);
+        if (!solidT(tx, ty - 1) || !free(tx, ty) || !free(tx, ty + 1) || !free(tx, ty + 2) || !free(tx, ty + 3)) continue;
+        if (crits.some((c) => c.lf === lf && Math.abs(c.tx - tx) < 3 && Math.abs(c.ty - ty) < 6)) continue;
+        make(lf, tx, ty, tx * 8 + 4 - w / 2, ty * 8);
+      } else {
+        const ty = lf.zone === 'surface' ? surface[tx] - 1 : r.int(surface[tx] + 8, TH - 8);
+        if (!standable(tx, ty, w, h)) continue;
+        make(lf, tx, ty, tx * 8, (ty + 1) * 8 - h);
+      }
       i++;
     }
   }
 
+  // ---------------------------------------------------------------- shared movement
   /** Walk / fall for anything that lives on the ground. Returns true if something is in the way. */
   function ground(c: Crit, vx: number, dt: number): boolean {
     let blocked = false;
@@ -85,46 +152,57 @@ export function makeWildlife(ctx: WildCtx) {
   }
   /** Is there a drop of more than a tile just ahead? Careful walkers turn round instead. */
   const ledge = (c: Crit) => { const ax = c.dir > 0 ? c.x + c.w + 2 : c.x - 2; return !solidPx(ax, c.y + c.h + 3) && !solidPx(ax, c.y + c.h + 11); };
-
   const canDig = (tx: number, ty: number) => {
     const t = tileAt(tx, ty);
     return (t === T.SOIL || t === T.ROCK) && tx > 1 && tx < TW - 2 && ty < TH - 4 && !ctx.noDig(tx, ty);
   };
+  const canEat = (tx: number, ty: number) => isOre(tileAt(tx, ty)) && !ctx.noDig(tx, ty);
+  /** velocity that throws something from (x,y) to land on (tx,ty) after `time` seconds */
+  const lob = (x: number, y: number, tx: number, ty: number, time: number) => ({ vx: (tx - x) / time, vy: (ty - y - 0.5 * ARC_G * time * time) / time });
+  /** does that throw get there without hitting rock on the way? */
+  const arcClear = (x: number, y: number, v: { vx: number; vy: number }, time: number) => {
+    for (let k = 1; k < 8; k++) { const t = (time * k) / 8; if (solidPx(x + v.vx * t, y + v.vy * t + 0.5 * ARC_G * t * t)) return false; }
+    return true;
+  };
+  const hurtPlayer = (dmg: number, knock = true) => {
+    pl.hp -= dmg; pl.hurt = 1;
+    if (knock) pl.vy = -70;
+    sfx('hit');
+    ctx.say('-' + dmg, PAL.r);
+  };
 
-  /** Climber: pick the next tile, turning round outer corners and up inner ones. */
-  function climbNext(c: Crit, angry: boolean) {
-    if (angry && c.wait <= 0) {
-      // head for the player if turning round gets it closer
-      const px = (pl.x + 3) / 8, py = (pl.y + 4) / 8;
-      const ahead = Math.hypot(c.tx + c.dx - px, c.ty + c.dy - py), behind = Math.hypot(c.tx - c.dx - px, c.ty - c.dy - py);
-      if (behind + 0.5 < ahead && pass(c.tx - c.dx, c.ty - c.dy)) { c.dx = -c.dx; c.dy = -c.dy; c.wait = 1.2; }
-    }
-    for (let k = 0; k < 4; k++) {
-      if (!solidT(c.tx + c.nx, c.ty + c.ny)) {
-        // the surface ended: let go if there is nothing left to hold, otherwise go round the corner
-        if (!solidT(c.tx + 1, c.ty) && !solidT(c.tx - 1, c.ty) && !solidT(c.tx, c.ty + 1) && !solidT(c.tx, c.ty - 1)) { c.falling = true; c.vy = 0; return; }
-        [c.dx, c.dy, c.nx, c.ny] = [c.nx, c.ny, -c.dx, -c.dy];
-        if (pass(c.tx + c.dx, c.ty + c.dy)) return;
-      } else if (!pass(c.tx + c.dx, c.ty + c.dy)) {
-        if (solidT(c.tx + c.dx, c.ty + c.dy)) [c.nx, c.ny, c.dx, c.dy] = [c.dx, c.dy, -c.nx, -c.ny]; // wall ahead: climb it
-        else { c.dx = -c.dx; c.dy = -c.dy; } // lava or water ahead: turn back
-        if (pass(c.tx + c.dx, c.ty + c.dy) && solidT(c.tx + c.nx, c.ty + c.ny)) return;
-      } else return;
-    }
-    c.stun = 1; // boxed in: sit tight for a moment
-  }
-
+  // ---------------------------------------------------------------- behaviour
   function update(dt: number) {
     api.heat = 0;
     const safe = ctx.safe();
-    const plExposed = pl.y + 8 <= surface[col(pl.x + 3)] * 8 + 2;
+    const px = pl.x + 3, py = pl.y + 4;
+    const plExposed = pl.y + 8 <= surface[col(px)] * 8 + 2;
+    const plInWater = tilePx(px, py) === T.WATER;
+
+    // herds decide together: wander, rest, or run
+    for (const [hi, h] of herds.entries()) {
+      const members = crits.filter((c) => c.herd === hi && c.hp > 0);
+      if (!members.length) continue;
+      h.cx = members.reduce((s, c) => s + c.x + c.w / 2, 0) / members.length;
+      h.turn -= dt;
+      if (h.panic <= 0 && crits.some((c) => c.herd === hi && c.stun > 0.4)) {
+        h.panic = 5; h.dir = Math.sign(h.cx - px) || 1; // one was hit: everybody runs, away from you
+        sfx('boom');
+      }
+      if (h.panic > 0) h.panic -= dt;
+      else if ((h.wait -= dt) <= 0) { h.moving = !h.moving; h.wait = 2 + Math.random() * 5; if (Math.random() < 0.3) h.dir = -h.dir; }
+    }
+
     for (const c of crits) {
       if (c.hp <= 0) continue;
       c.t += dt; c.stun -= dt; c.wait -= dt; c.cool -= dt;
-      const dxp = pl.x + 3 - (c.x + c.w / 2), dyp = pl.y + 4 - (c.y + c.h / 2), dist = Math.hypot(dxp, dyp);
+      const cx = c.x + c.w / 2, cy = c.y + c.h / 2;
+      const dxp = px - cx, dyp = py - cy, dist = Math.hypot(dxp, dyp);
+      // who wants to bite: hostile species from further off, territorial ones only up close
       let angry = c.lf.temper === 'hostile' ? dist < 80 : c.lf.temper === 'territorial' ? dist < 30 : false;
-      if (c.stun > 0) { if (c.lf.kind !== 'climber' && c.lf.kind !== 'flyer') ground(c, 0, dt); continue; }
       const kind = c.lf.kind;
+      const walker = kind !== 'climber' && kind !== 'flyer' && kind !== 'dropper' && kind !== 'swimmer' && kind !== 'lavaling';
+      if (c.stun > 0) { if (walker) ground(c, 0, dt); continue; }
 
       if (kind === 'hopper') {
         if (c.ground) {
@@ -142,30 +220,71 @@ export function makeWildlife(ctx: WildCtx) {
         if (c.wait <= 0) { c.mode = c.mode ? 0 : 1; c.wait = 2 + Math.random() * 4; if (Math.random() < 0.3) c.dir = -c.dir; }
         if (c.mode && c.ground && ledge(c)) c.dir = -c.dir;
         if (ground(c, c.mode ? c.dir * 7 : 0, dt)) c.dir = -c.dir;
-      } else if (kind === 'burrower') {
+      } else if (kind === 'herd') {
+        const h = herds[c.herd];
+        const stampede = h.panic > 0;
+        // stay with the others; stragglers hurry back
+        const off = h.cx - cx, stray = !stampede && Math.abs(off) > 34;
+        c.dir = stray ? Math.sign(off) : h.dir;
+        const speed = stampede ? 56 : stray ? 14 : h.moving ? 8 : 0;
+        const blocked = ground(c, c.dir * speed, dt);
+        if (stampede) {
+          if (blocked && c.ground) c.vy = -Math.sqrt(2 * grav * 12); // bound over whatever is in the way
+          if (pl.hurt <= 0 && !safe && Math.abs(dxp) < c.w / 2 + 2 && Math.abs(dyp) < c.h / 2 + 3) hurtPlayer(9); // trampled
+        } else if (c.ground && speed && !stray && (blocked || ledge(c)) && h.turn <= 0) { h.dir = -h.dir; h.turn = 1.5; }
+        c.mode = speed ? 1 : 0;
+        angry = false;
+      } else if (kind === 'spitter') {
+        ground(c, 0, dt); // rooted, but falls if the ground under it is dug away
+        c.wind -= dt;
+        c.dir = Math.sign(dxp) || 1;
+        const reach = c.lf.temper === 'hostile' ? 84 : 52;
+        if (dist < reach && dist > 10 && c.cool <= 0 && !safe) {
+          const mx = cx + c.dir * 3, my = c.y + 2, time = 0.45 + dist / 170;
+          const v = lob(mx, my, px, py, time);
+          if (arcClear(mx, my, v, time)) {
+            globs.push({ x: mx, y: my, vx: v.vx, vy: v.vy, dmg: c.lf.dmg, c: c.lf.c2 });
+            c.cool = 2.2 + Math.random(); c.wind = 0.35;
+            sfx('zap');
+          } else c.cool = 0.5;
+        }
+        angry = false;
+      } else if (kind === 'burrower' || kind === 'oreeater') {
+        const eater = kind === 'oreeater';
         if (c.digT > 0) {
-          // digging: kick out dirt, then the tile is gone for good
+          // digging / chewing: kick out dirt, then the tile is gone for good
           c.digT -= dt;
-          if (Math.random() < 0.35) ctx.puff(c.digX * 8 + 4, c.digY * 8 + 4, 1, PAL.B, 30);
+          const t = tileAt(c.digX, c.digY);
+          if (Math.random() < 0.35) ctx.puff(c.digX * 8 + 4, c.digY * 8 + 4, 1, isOre(t) ? PAL.y : PAL.B, 30);
           if (c.digT <= 0) {
+            if (isOre(t)) { c.loot = TILE_INFO[t]?.yields; c.dug++; } // remembers its last meal
+            else if (!eater) c.dug++;
             ctx.setTile(c.digX, c.digY, T.AIR);
             if (tileAt(c.digX, c.digY - 1) === T.PLANT) ctx.setTile(c.digX, c.digY - 1, T.AIR);
-            c.dug++;
-            c.cool = 3 + Math.random() * 5; // a breather before the next bit of digging
+            c.cool = eater ? 1.5 : 3 + Math.random() * 5; // a breather before the next one
           }
           ground(c, 0, dt);
         } else {
-          const blocked = ground(c, c.dir * (angry ? 22 : 10), dt);
+          const blocked = ground(c, c.dir * (angry ? 22 : eater ? 8 : 10), dt);
           if (c.ground) {
             const fx = Math.floor((c.dir > 0 ? c.x + c.w + 2 : c.x - 2) / 8), fy = Math.floor((c.y + c.h - 2) / 8);
-            const startDig = (tx: number, ty: number) => { c.digX = tx; c.digY = ty; c.digT = 1.5; };
-            if (blocked) {
+            const bx = Math.floor((c.x + (c.dir > 0 ? c.w - 3 : 2)) / 8), by = Math.floor((c.y + c.h + 2) / 8);
+            const startDig = (tx: number, ty: number, time = 1.5) => { c.digX = tx; c.digY = ty; c.digT = time; };
+            if (eater) {
+              const hungry = c.dug < ORE_BUDGET && c.cool <= 0;
+              // ore straight ahead or underfoot gets eaten; ore a few tiles further on is worth tunnelling to
+              let smells = false;
+              for (let k = 2; k <= 4; k++) if (isOre(tileAt(fx + c.dir * (k - 1), fy))) smells = true;
+              if (hungry && canEat(fx, fy)) startDig(fx, fy, 2);
+              else if (hungry && canEat(bx, by)) startDig(bx, by, 2);
+              else if (blocked) { if (hungry && smells && canDig(fx, fy)) startDig(fx, fy); else c.dir = -c.dir; }
+              else if (c.wait <= 0) { c.wait = 4 + Math.random() * 6; if (Math.random() < 0.3) c.dir = -c.dir; }
+            } else if (blocked) {
               if (c.dug < DIG_BUDGET && c.cool <= 0 && canDig(fx, fy) && Math.random() < 0.5) startDig(fx, fy); // tunnel straight on
               else c.dir = -c.dir;
             } else if (c.wait <= 0) {
               c.wait = 8 + Math.random() * 10;
               // now and then it digs straight down and drops into its own hole
-              const bx = Math.floor((c.x + (c.dir > 0 ? c.w - 3 : 2)) / 8), by = Math.floor((c.y + c.h + 2) / 8);
               if (c.dug < DIG_BUDGET && c.cool <= 0 && canDig(bx, by) && Math.random() < 0.45) startDig(bx, by);
               else if (Math.random() < 0.3) c.dir = -c.dir;
             }
@@ -177,7 +296,7 @@ export function makeWildlife(ctx: WildCtx) {
           c.fire -= dt;
           for (let k = 0; k < 2; k++) flames.push({ x: mx, y: my, vx: c.dir * (55 + Math.random() * 45), vy: (Math.random() - 0.5) * 24, t: 0.4 + Math.random() * 0.15 });
           // anything standing in the jet gets cooked
-          const fx = (pl.x + 3 - mx) * c.dir, fy = Math.abs(pl.y + 4 - my);
+          const fx = (px - mx) * c.dir, fy = Math.abs(py - my);
           if (fx > -2 && fx < 46 && fy < 5 + fx * 0.22 && !safe) { pl.hp -= 12 * dt; pl.hurt = Math.max(pl.hurt, 0.12); api.heat = 70; }
           if (c.fire <= 0) c.cool = 2.5 + Math.random() * 2;
           ground(c, 0, dt);
@@ -202,7 +321,6 @@ export function makeWildlife(ctx: WildCtx) {
         }
         angry = false; // drakes burn, they do not bite
       } else if (kind === 'flyer') {
-        const cx = c.x + c.w / 2;
         // the ground under it (and beside it): flyers always stay above this line
         const floor = Math.min(surface[col(cx - 8)], surface[col(cx)], surface[col(cx + 8)]) * 8 - c.h - 4;
         if (c.dive > 0) {
@@ -223,21 +341,99 @@ export function makeWildlife(ctx: WildCtx) {
           angry = false;
         }
         c.y = Math.min(c.y, floor); // never under the ground
+      } else if (kind === 'dropper') {
+        // mode 0 hanging, 1 dropping, 2 landed, 3 reeling itself back up its thread
+        if (c.mode === 0) {
+          c.y = c.homeY;
+          let clear = dyp > 6 && dyp < 96;
+          for (let y = c.y + c.h + 2; clear && y < py - 2; y += 6) if (solidPx(cx, y)) clear = false;
+          if (Math.abs(dxp) < 9 && clear && c.cool <= 0 && !safe) { c.mode = 1; c.vy = 30; }
+          if (!solidPx(cx, c.homeY - 3)) { c.mode = 1; c.vy = 0; c.homeY = -1; } // its ceiling was dug away
+          angry = false;
+        } else if (c.mode === 1) {
+          c.vy = Math.min(260, c.vy + grav * 1.2 * dt);
+          c.y += c.vy * dt;
+          if (solidPx(cx, c.y + c.h) || liquidPx(cx, c.y + c.h)) { c.y = Math.floor((c.y + c.h) / 8) * 8 - c.h; c.mode = 2; c.wait = 1.4; }
+          angry = true;
+        } else if (c.mode === 2) {
+          if (c.wait <= 0) c.mode = c.homeY < 0 ? 2 : 3; // with no ceiling left it just sits there
+        } else {
+          c.y -= 26 * dt;
+          if (c.y <= c.homeY) { c.y = c.homeY; c.mode = 0; c.cool = 2.5; }
+          angry = false;
+        }
+      } else if (kind === 'swimmer') {
+        // stays inside its water; only takes an interest in you when you are in it too
+        const chase = c.lf.temper !== 'peaceful' && plInWater && dist < 60 && !safe;
+        const sp = chase ? 34 : 14;
+        let vx = c.dir * sp, vy = Math.sin(c.t * 1.7) * 6;
+        if (chase) { c.dir = Math.sign(dxp) || 1; vx = c.dir * sp; vy = Math.max(-20, Math.min(20, dyp * 2)); }
+        else if (c.wait <= 0) { c.wait = 3 + Math.random() * 5; if (Math.random() < 0.4) c.dir = -c.dir; }
+        const frontX = vx > 0 ? c.x + c.w + 1 : c.x - 1;
+        if (tilePx(frontX + vx * dt, cy) === T.WATER) c.x += vx * dt; else c.dir = -c.dir;
+        if (tilePx(cx, (vy > 0 ? c.y + c.h + 1 : c.y - 1) + vy * dt) === T.WATER) c.y += vy * dt;
+        angry = chase;
+      } else if (kind === 'lavaling') {
+        // mode 0 lurking in its pool, 1 leaping at you, 2 landed, 3 leaping home
+        if (c.mode === 0) {
+          c.x = c.homeX; c.y = c.homeY;
+          const reach = c.lf.temper === 'hostile' ? 70 : 44;
+          if (dist < reach && dist > 12 && c.cool <= 0 && !safe) {
+            const v = lob(cx, c.y, px, py - 4, 0.8);
+            if (arcClear(cx, c.y, v, 0.8)) { c.vx = v.vx; c.vy = v.vy; c.mode = 1; c.wait = 0.8; sfx('boom'); ctx.puff(cx, c.y + 2, 8, PAL.o, 60); }
+            else c.cool = 0.6;
+          }
+          if (tileAt(c.tx, c.ty) !== T.LAVA) c.hp = 0; // its pool is gone
+          angry = false;
+        } else if (c.mode === 1 || c.mode === 3) {
+          c.vy += ARC_G * dt; c.x += c.vx * dt; c.y += c.vy * dt;
+          if (Math.random() < 0.5) flames.push({ x: cx, y: cy, vx: (Math.random() - 0.5) * 14, vy: 10, t: 0.25 });
+          if (c.mode === 1) {
+            angry = true;
+            if (c.wait <= 0 || (c.vy > 0 && solidPx(cx, c.y + c.h))) { c.mode = 2; c.wait = 1; c.vx = 0; c.vy = 0; }
+          } else {
+            angry = false;
+            if (c.wait <= 0) { c.mode = 0; c.cool = 3; c.x = c.homeX; c.y = c.homeY; ctx.puff(c.homeX + c.w / 2, c.homeY + 2, 6, PAL.o, 50); }
+          }
+        } else {
+          // out of the lava it is slow and easy to hit; then it jumps home
+          ground(c, 0, dt);
+          angry = false;
+          if (c.wait <= 0) {
+            const v = lob(cx, c.y, c.homeX + c.w / 2, c.homeY, 0.8);
+            if (arcClear(cx, c.y, v, 0.8)) { c.vx = v.vx; c.vy = v.vy; c.mode = 3; c.wait = 0.8; }
+            else { ctx.puff(cx, cy, 10, PAL.o, 50); c.mode = 0; c.cool = 3; c.x = c.homeX; c.y = c.homeY; } // no clear jump: it melts into the rock and seeps home
+          }
+        }
+        if (angry && pl.hurt <= 0 && !safe && Math.abs(dxp) < c.w / 2 + 3 && Math.abs(dyp) < c.h / 2 + 4) { api.heat = 60; }
       } else {
-        // climber
+        // climber: every step is checked before it is taken (see climb.ts)
         if (c.falling) {
           c.vy = Math.min(230, c.vy + grav * dt);
           c.prog += (c.vy * dt) / 8;
           while (c.prog >= 1 && c.falling) {
             c.prog -= 1;
             if (pass(c.tx, c.ty + 1)) c.ty++;
-            else { c.falling = false; c.prog = 0; c.nx = 0; c.ny = 1; c.dx = c.dir; c.dy = 0; if (liquidT(c.tx, c.ty + 1)) c.hp = 0; }
+            else { c.falling = false; c.ok = false; c.prog = 0; c.nx = 0; c.ny = 1; c.dx = c.dir; c.dy = 0; if (liquidT(c.tx, c.ty + 1)) c.hp = 0; }
           }
         } else {
-          c.prog += ((angry ? 30 : 13) * dt) / 8;
-          if (c.prog >= 1) { c.prog = 0; c.tx += c.dx; c.ty += c.dy; climbNext(c, angry); }
+          if (c.ok) {
+            c.prog += ((angry ? 30 : 13) * dt) / 8;
+            if (c.prog >= 1) { c.prog = 0; c.tx += c.dx; c.ty += c.dy; c.ok = false; }
+          }
+          if (!c.ok && c.wait <= 0) {
+            if (angry && c.cool <= 0) {
+              // head for the player if turning round gets it closer
+              const ahead = Math.hypot(c.tx + c.dx - px / 8, c.ty + c.dy - py / 8), behind = Math.hypot(c.tx - c.dx - px / 8, c.ty - c.dy - py / 8);
+              if (behind + 0.5 < ahead && pass(c.tx - c.dx, c.ty - c.dy)) { c.dx = -c.dx; c.dy = -c.dy; c.cool = 1.2; }
+            }
+            const step = climbStep(c, solidT, pass);
+            if (step === 'go') c.ok = true;
+            else if (step === 'fall') { c.falling = true; c.vy = 0; c.prog = 0; }
+            else c.wait = 0.8; // boxed in: look again shortly
+          }
         }
-        const ox = c.falling ? 0 : c.dx * c.prog, oy = c.falling ? c.prog : c.dy * c.prog;
+        const ox = c.falling ? 0 : c.ok ? c.dx * c.prog : 0, oy = c.falling ? c.prog : c.ok ? c.dy * c.prog : 0;
         // sit snug against whatever it is holding on to
         c.x = (c.tx + ox) * 8 + 4 + c.nx * (4 - c.h / 2) - c.w / 2;
         c.y = (c.ty + oy) * 8 + 4 + c.ny * (4 - c.h / 2) - c.h / 2;
@@ -245,33 +441,57 @@ export function makeWildlife(ctx: WildCtx) {
       }
 
       if (c.lf.dmg > 0 && angry && pl.hurt <= 0 && !safe && Math.abs(dxp) < c.w / 2 + 3 && Math.abs(dyp) < c.h / 2 + 4) {
-        pl.hp -= c.lf.dmg; pl.hurt = 1; pl.vy = -70;
-        sfx('hit');
-        ctx.say('-' + c.lf.dmg, PAL.r);
+        hurtPlayer(c.lf.dmg);
         if (kind === 'flyer') { c.dive = 0; c.cool = 4; }
       }
     }
     for (const f of flames) { f.x += f.vx * dt; f.y += f.vy * dt; f.t -= dt; if (solidPx(f.x, f.y)) f.t = 0; }
     flames = flames.filter((f) => f.t > 0);
+    for (const b of globs) {
+      b.vy += ARC_G * dt; b.x += b.vx * dt; b.y += b.vy * dt;
+      const hit = pl.hurt <= 0 && !safe && Math.abs(b.x - px) < 5 && Math.abs(b.y - py) < 6;
+      if (hit) hurtPlayer(b.dmg, false);
+      if (hit || solidPx(b.x, b.y) || b.y > TH * 8) { ctx.puff(b.x, b.y - 1, 5, b.c, 40); b.y = 1e9; }
+    }
+    globs = globs.filter((b) => b.y < 1e8);
   }
 
+  // ---------------------------------------------------------------- drawing
   function drawAll(camX: number, camY: number, time: number) {
     for (const c of crits) {
       if (c.hp <= 0 || (c.stun > 0 && Math.floor(time * 12) % 2)) continue;
-      const k = c.lf.kind;
-      const moving = k === 'grazer' || k === 'drake' ? c.mode === 1 && c.fire <= 0 && c.wind <= 0 : k === 'burrower' ? c.digT <= 0 : true;
-      const frame = k === 'hopper' ? (c.ground ? 0 : 1) : moving ? Math.floor(c.t * (k === 'flyer' ? 5 : 6)) % 2 : 0;
+      const k = c.lf.kind, sx = Math.round(c.x - camX), sy = Math.round(c.y - camY);
+      const anim = Math.floor(c.t * 6) % 2;
+      let frame = anim;
+      if (k === 'hopper') frame = c.ground ? 0 : 1;
+      else if (k === 'grazer' || k === 'herd') frame = c.mode ? anim : 0;
+      else if (k === 'drake') frame = c.mode === 1 && c.fire <= 0 && c.wind <= 0 ? anim : 0;
+      else if (k === 'burrower') frame = c.digT > 0 ? 0 : anim;
+      else if (k === 'spitter') frame = c.wind > 0 ? 1 : 0;
+      else if (k === 'dropper') frame = c.mode === 1 ? 1 : 0;
+      else if (k === 'flyer') frame = Math.floor(c.t * 5) % 2;
+      else if (k === 'lavaling') frame = c.mode === 1 || c.mode === 3 ? 1 : 0;
+      const img = creatureSprite(c.lf, frame, c.dir < 0);
       if (k === 'climber' && !c.falling) {
         // turn the drawing so its feet face the surface, and mirror it to face the way it is going
         const mirrored = c.nx * c.dy - c.ny * c.dx > 0;
         drawRot(creatureSprite(c.lf, frame, mirrored), c.x + c.w / 2 - camX, c.y + c.h / 2 - camY, Math.atan2(c.ny, c.nx) - Math.PI / 2);
-      } else draw(creatureSprite(c.lf, frame, c.dir < 0), c.x - camX, c.y - camY);
+      } else if (k === 'dropper') {
+        // its thread, from the ceiling down to wherever it is now
+        if (c.homeY >= 0 && c.y > c.homeY + 1) rect(sx + Math.floor(c.w / 2), c.homeY - camY, 1, c.y - c.homeY, PAL.s);
+        draw(img, sx, sy);
+      } else if (k === 'lavaling' && c.mode === 0) {
+        // lurking: only the top of it shows above the lava, bobbing
+        const show = 3 + (Math.floor(c.t * 2) % 2);
+        g.drawImage(img, 0, 0, c.w, show, sx, sy + 3 - show + 3, c.w, show);
+      } else draw(img, sx, sy);
       if (k === 'drake' && c.wind > 0) rect((c.dir > 0 ? c.x + c.w : c.x - 2) - camX, c.y + 3 - camY, 2, 2, Math.floor(time * 16) % 2 ? PAL.y : PAL.o);
     }
     for (const f of flames) {
       const big = f.t > 0.25 ? 3 : 2;
       rect(f.x - camX - 1, f.y - camY - 1, big, big, f.t > 0.3 ? PAL.y : f.t > 0.15 ? PAL.o : PAL.r);
     }
+    for (const b of globs) { rect(b.x - camX - 1, b.y - camY - 1, 3, 3, b.c); rect(b.x - camX, b.y - camY - 1, 1, 1, PAL.w); }
   }
   return api;
 }

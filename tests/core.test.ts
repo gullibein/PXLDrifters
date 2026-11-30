@@ -4,6 +4,8 @@ import { newGame, addCargo, cargoCap, cargoUsed, planetSave, checkObjective, upg
 import { colonyInfo, colonyStep, colonyCatchUp } from '../src/colony';
 import { RES, RES_IDS } from '../src/data';
 import { ALIENS, ALIEN_KINDS } from '../src/aliens';
+import { climbStep, Climber } from '../src/climb';
+import { RNG } from '../src/core/rng';
 
 describe('procedural generation', () => {
   test('same seed rebuilds the same galaxy, systems and terrain', () => {
@@ -231,17 +233,88 @@ describe('aliens', () => {
   test('nothing flies underground, and flyers only live where there is air', () => {
     for (const { p, f } of all) if (f.kind === 'flyer') { expect(f.zone).toBe('surface'); expect(p.atmo).not.toBe('none'); }
   });
-  test('fire-breathers only live on hot or volcanic worlds, grazers only where plants grow', () => {
+  test('each kind only lives where it could: heat, plants, caves, seas, lava', () => {
     for (const { p, f } of all) {
-      if (f.kind === 'drake') expect(p.type === 'lava' || p.type === 'desert' || p.volcanic > 0).toBe(true);
-      if (f.kind === 'grazer') { expect(p.flora).toBeGreaterThan(0); expect(f.temper).toBe('peaceful'); expect(f.dmg).toBe(0); }
-      if (f.kind === 'climber') expect(f.zone).toBe('cave');
+      const hot = p.type === 'lava' || p.type === 'desert' || p.volcanic > 0;
+      if (f.kind === 'drake') expect(hot).toBe(true);
+      if (f.kind === 'grazer' || f.kind === 'herd') { expect(p.flora).toBeGreaterThan(0); expect(f.temper).toBe('peaceful'); expect(f.dmg).toBe(0); }
+      if (f.kind === 'spitter') expect(p.flora).toBeGreaterThan(0);
+      if (f.kind === 'climber' || f.kind === 'dropper' || f.kind === 'oreeater') expect(f.zone).toBe('cave');
+      if (f.kind === 'swimmer') { expect(f.zone).toBe('sea'); expect(['garden', 'toxic']).toContain(p.type); }
+      if (f.kind === 'lavaling') { expect(f.zone).toBe('lava'); expect(p.type === 'lava' || p.volcanic > 0).toBe(true); }
+      if (f.zone === 'sea') expect(f.kind).toBe('swimmer');
+      if (f.zone === 'lava') expect(f.kind).toBe('lavaling');
     }
   });
   test('a world never has two species of the same kind in one zone', () => {
-    for (const p of planets) for (const zone of ['surface', 'cave']) {
+    for (const p of planets) for (const zone of ['surface', 'cave', 'sea', 'lava']) {
       const kinds = p.fauna.filter((f) => f.zone === zone).map((f) => f.kind);
       expect(new Set(kinds).size).toBe(kinds.length);
+    }
+  });
+});
+
+describe('wall climbing', () => {
+  // tiny maps drawn as text: # = rock, ~ = lava, anything else = open
+  const world = (rows: string[]) => {
+    const at = (x: number, y: number) => (y < 0 || y >= rows.length || x < 0 || x >= rows[0].length ? '#' : rows[y][x]);
+    const solid = (x: number, y: number) => at(x, y) === '#';
+    const pass = (x: number, y: number) => at(x, y) === '.';
+    return { solid, pass };
+  };
+  /** walk n steps, returning every tile visited; fails if it ever stands somewhere it should not */
+  const walk = (rows: string[], c: Climber, n: number) => {
+    const { solid, pass } = world(rows), seen: string[] = [];
+    for (let i = 0; i < n; i++) {
+      const res = climbStep(c, solid, pass);
+      if (res !== 'go') { seen.push(res); break; }
+      c.tx += c.dx; c.ty += c.dy;
+      expect(pass(c.tx, c.ty), `walked into ground at ${c.tx},${c.ty}`).toBe(true);
+      seen.push(c.tx + ',' + c.ty);
+    }
+    return seen;
+  };
+
+  test('goes from a wall onto the top of a block without letting go', () => {
+    const rows = ['.....', '.....', '..#..', '..#..', '#####'];
+    // climbing the left side of the pillar, holding the rock to its right
+    const seen = walk(rows, { tx: 1, ty: 3, dx: 0, dy: -1, nx: 1, ny: 0 }, 6);
+    expect(seen).toEqual(['1,2', '1,1', '2,1', '3,1', '3,2', '3,3']); // up, over the top, down the far side
+  });
+  test('walks all the way round a single block', () => {
+    const rows = ['.....', '.....', '..#..', '.....', '.....'];
+    const seen = walk(rows, { tx: 2, ty: 1, dx: 1, dy: 0, nx: 0, ny: 1 }, 8);
+    expect(seen).toEqual(['3,1', '3,2', '3,3', '2,3', '1,3', '1,2', '1,1', '2,1']);
+  });
+  test('climbs a wall it meets, and crosses a ceiling', () => {
+    const rows = ['#####', '#...#', '#...#', '#####'];
+    const seen = walk(rows, { tx: 1, ty: 2, dx: 1, dy: 0, nx: 0, ny: 1 }, 8);
+    expect(seen).toEqual(['2,2', '3,2', '3,1', '2,1', '1,1', '1,2', '2,2', '3,2']); // floor, right wall, ceiling, left wall, round again
+  });
+  test('turns back at lava instead of walking through it', () => {
+    const rows = ['.....', '..~..', '#####'];
+    // steps up to the lava, turns back, then climbs the wall at the edge of the map rather than wade in
+    expect(walk(rows, { tx: 0, ty: 1, dx: 1, dy: 0, nx: 0, ny: 1 }, 3)).toEqual(['1,1', '0,1', '0,0']);
+  });
+  test('lets go only when there is nothing left to hold', () => {
+    const { solid, pass } = world(['...', '...', '...']);
+    expect(climbStep({ tx: 1, ty: 1, dx: 1, dy: 0, nx: 0, ny: 1 }, solid, pass)).toBe('fall');
+    // its block was dug away but there is a wall beside it: it grabs the wall
+    const w = world(['#..', '#..', '#..']);
+    const c = { tx: 1, ty: 1, dx: 1, dy: 0, nx: 0, ny: 1 };
+    expect(climbStep(c, w.solid, w.pass)).toBe('go');
+    expect([c.nx, c.ny]).toEqual([-1, 0]);
+  });
+  test('never enters rock in a random cave, however long it wanders', () => {
+    const r = new RNG('climb');
+    for (let trial = 0; trial < 40; trial++) {
+      const rows: string[] = [];
+      for (let y = 0; y < 14; y++) { let row = ''; for (let x = 0; x < 18; x++) row += r.chance(0.38) ? '#' : r.chance(0.04) ? '~' : '.'; rows.push(row); }
+      const { solid, pass } = world(rows);
+      // start on any floor tile
+      let start: Climber | null = null;
+      for (let y = 0; y < 13 && !start; y++) for (let x = 1; x < 17 && !start; x++) if (pass(x, y) && solid(x, y + 1)) start = { tx: x, ty: y, dx: 1, dy: 0, nx: 0, ny: 1 };
+      if (start) walk(rows, start, 300);
     }
   });
 });
