@@ -376,10 +376,11 @@ export function clicked(x: number, y: number, w: number, h: number): boolean {
   return false;
 }
 
-export function button(x: number, y: number, w: number, h: number, label: string, o: { off?: boolean; on?: boolean; color?: string; def?: boolean } = {}): boolean {
+export function button(x: number, y: number, w: number, h: number, label: string, o: { off?: boolean; on?: boolean; color?: string; def?: boolean; danger?: boolean } = {}): boolean {
   const hot = !o.off && ui.enabled && (hover(x, y, w, h) || (ui.nav && input.kb && !!focus && sameZone(focus, Math.round(x), Math.round(y), Math.round(w), Math.round(h))));
-  rect(x, y, w, h, o.off ? PAL.e : o.on ? PAL.t : hot ? PAL.b : PAL.n);
-  outline(x, y, w, h, o.off ? PAL.d : hot || o.on ? PAL.a : PAL.c);
+  // (danger: a red button, for things that cost you something)
+  rect(x, y, w, h, o.off ? PAL.e : o.danger ? (hot ? PAL.o : PAL.r) : o.on ? PAL.t : hot ? PAL.b : PAL.n);
+  outline(x, y, w, h, o.off ? PAL.d : o.danger ? (hot ? PAL.w : PAL.o) : hot || o.on ? PAL.a : PAL.c);
   text(fit(String(label).toUpperCase(), w - 3), x + w / 2, y + Math.floor((h - 7) / 2), o.off ? PAL.d : o.color || PAL.w, 1);
   if (o.off) return false;
   return press(x, y, w, h, o.def);

@@ -6,10 +6,10 @@ import { sfx } from '../core/audio';
 import { RNG, hash2 } from '../core/rng';
 import { game, Mode, push, removeMode, toast, save, progress } from '../game';
 import { PlanetDef, genTerrain, planetPos, tempAt, STORM_TEMP, T, TW, TH, TILE, TILE_INFO, SEA_ROW, isSolid } from '../gen';
-import { Bag, RES, RES_IDS, ResId, STRUCTS, STRUCT_IDS, StructId, OBJECTIVES } from '../data';
+import { Bag, RES, RES_IDS, ResId, STRUCTS, STRUCT_IDS, StructId, OBJECTIVES, MAX_PART, PARTS, PartId } from '../data';
 import { addCargo, bagText, bagTotal, bestSkill, cargoCap, cargoUsed, o2Cap, packCap, planetSave, suitRange, jetBurn, drillSpeed, zapper, Struct } from '../state';
 import { colonyCatchUp, colonyInfo, colonyStep, colonists } from '../colony';
-import { astronaut, BIOMES, AIRLESS, hills, landedShip, structSprite, tileSet, chip, treeSprite } from '../art';
+import { astronaut, BIOMES, AIRLESS, hills, landedShip, structSprite, tileSet, chip, treeSprite, creatureSprite } from '../art';
 import { dialog, crewRow } from './screens';
 import { SKILL_SHORT } from '../data';
 import { portrait } from '../art';
@@ -23,6 +23,8 @@ const PW = 6, PH = 8;
 const SLIP = 6, SLIP_SPEED = 90;
 /** How high a jump carries her, in pixels: enough to get up one 8-pixel square, and (even with the corner easing) not two. */
 const JUMP_H = 9.5;
+/** Seconds the red damage tint takes to fade in and out again. */
+const FLASH = 0.35;
 /** Touch: how far (screen points of finger travel) a swipe must go to count, and how far its start point lets the finger get ahead. */
 const SWIPE_MIN_PT = 9, SWIPE_REACH_PT = 28;
 interface Part { x: number; y: number; vx: number; vy: number; t: number; c: string }
@@ -66,6 +68,9 @@ export function planetMode(def: PlanetDef): Mode {
   let wantUse = false; // the on-screen prompt button was pressed
   let openBase = false; // open the base panel on the next frame (so the key that asked for it does not also press a button in it)
   let jumpBuf = 0; // a jump pressed a moment before landing still counts
+  let lastHp = 100, flashT = 9; // damage flash: time since the red tint last started
+  let sureT = 0; // the RESCUE button asks once more before it acts
+  let infoTab = 0;
   let slipUp = false; // she is being eased up into an opening beside her (so the easing carries on once a jump's speed is spent)
   const camSeen = { x: 0, y: 0 }; // where the camera was when last drawn (to read finger positions) // the "backpack full" notice shows once each time it fills up
   let ui: 'none' | 'build' | 'colony' | 'info' = 'none', buildSel = 0;
@@ -79,6 +84,8 @@ export function planetMode(def: PlanetDef): Mode {
   const wx: Wx[] = [], wxCam = { x: 0, y: 0 };
   let wxRamp = 0, wxTime = 0, flash = 0;
   game.dbg.astro = () => ({ jet: pl.jet, temp, hp: pl.hp, erupting, bombs: bombs.length, vents, x: pl.x, y: pl.y });
+  game.dbg.hurt = (n: number) => { pl.hp -= n; };
+  game.dbg.flash = () => flashT;
   game.dbg.erupt = () => { eruptT = 4.5; };
   game.dbg.zapCount = () => zapsFired;
   game.dbg.storm = () => { stormOn = true; stormT = 30; };
@@ -156,7 +163,7 @@ export function planetMode(def: PlanetDef): Mode {
 
   function rescue() {
     pack = {};
-    pl.x = shipTx * 8 + 16; pl.y = shipGY * 8 - PH; pl.vx = pl.vy = 0; pl.hp = 100; pl.o2 = o2Cap(st); pl.jet = 100;
+    pl.x = shipTx * 8 + 16; pl.y = shipGY * 8 - PH; pl.vx = pl.vy = 0; pl.hp = lastHp = 100; pl.o2 = o2Cap(st); pl.jet = 100;
     st.credits = Math.max(0, st.credits - 20);
     sfx('bad');
     toast('RESCUED! BACKPACK LOST. -20 CREDITS', PAL.o);
@@ -494,6 +501,10 @@ export function planetMode(def: PlanetDef): Mode {
       if (safe) pl.hp = Math.min(100, pl.hp + 12 * dt);
       if (!jet) pl.jet = Math.min(100, pl.jet + (safe ? 60 : pl.ground ? 12 : 0) * dt);
       if (pl.hp <= 0) rescue();
+      // taking damage tints the whole screen red for a moment; under steady damage, once a second
+      flashT += dt; sureT -= dt;
+      if (pl.hp < lastHp - 1e-6 && flashT >= FLASH + 1) flashT = 0;
+      lastHp = pl.hp;
 
       for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 120 * dt; p.t -= dt; }
       parts = parts.filter((p) => p.t > 0);
@@ -686,16 +697,18 @@ export function planetMode(def: PlanetDef): Mode {
       if (slim ? button(W - 32, 12, 30, 10, 'INFO', { on: ui === 'info' }) : button(W - 100, 1, 30, 10, 'INFO', { on: ui === 'info' })) ui = ui === 'info' ? 'none' : 'info';
       if (button(W - 68, 1, 34, 10, 'BUILD', { on: ui === 'build' })) ui = ui === 'build' ? 'none' : 'build';
       if (button(W - 32, 1, 30, 10, 'BASE', { on: ui === 'colony' })) ui = ui === 'colony' ? 'none' : 'colony';
-      const goal = wrap('> ' + OBJECTIVES[st.obj], W - 6);
-      goal.forEach((l, i) => text(l, 3, top + 3 + i * 9, PAL.y, 0, true));
       if (depth > 0) {
-        // small down arrow + how deep you are: on the second HUD row, or in a wide view at the right of the goal
-        // line (below it, if the goal text reaches that far)
-        const ax = slim ? 108 : W - 36, ay = slim ? row2 : top + 3 + (textW(goal[0]) > W - 46 ? goal.length * 9 : 0);
+        // small down arrow + how deep you are: on the second HUD row, or under the buttons in a wide view
+        const ax = slim ? 108 : W - 36, ay = slim ? row2 : top + 3;
         rect(ax + 2, ay, 1, 5, PAL.s); rect(ax, ay + 3, 5, 1, PAL.s); rect(ax + 1, ay + 4, 3, 1, PAL.s); rect(ax + 2, ay + 5, 1, 1, PAL.s);
         text(`${depth * 2}M`, ax + 8, ay, PAL.s, 0, !slim);
       }
-      const hudBottom = top + 3 + goal.length * 9;
+      // RESCUE: for when you are stuck. The same rescue as running out of health, without the wait; it asks twice.
+      if (!nearShip() && !panelOpen() && button(2, top + 2, 44, 11, sureT > 0 ? 'SURE?' : 'RESCUE', { danger: true })) {
+        if (sureT > 0) { sureT = 0; ui = 'none'; rescue(); }
+        else { sureT = 3; toast('RESCUE COSTS YOUR BACKPACK AND 20 CREDITS. PRESS AGAIN TO GO', PAL.o); }
+      }
+      const hudBottom = top + 15;
       if (stormOn) text(def.weather + '!', W / 2, hudBottom + 2, PAL.o, 1, true);
       else if (def.storm > 0 && stormT < 6 && Math.floor(time * 3) % 2) text(def.weather + ' COMING...', W / 2, hudBottom + 2, PAL.y, 1, true);
       if (banner > 0 && ui === 'none') {
@@ -740,10 +753,13 @@ export function planetMode(def: PlanetDef): Mode {
       if (ui === 'colony') drawColony(W, H);
       if (ui === 'info') drawInfo(W, H);
 
+      if (flashT < FLASH) rect(0, 0, W, H, `rgba(200,30,45,${(0.3 * Math.sin((Math.PI * flashT) / FLASH)).toFixed(3)})`);
+
       setTouchBtns([]); // no buttons on a touch screen: it is all swipes, plus a second finger to shoot
     },
   };
 
+  const panelOpen = () => ui === 'colony' || ui === 'info';
   const placeName = (def.site ? def.site.label + ' ON ' : 'PLANET ') + def.name;
   const controlTips = () => touch.on
     ? ['SWIPE AND HOLD: SIDEWAYS TO WALK, UP TO FLY, DOWN TO DRILL', 'TOUCH WITH A SECOND FINGER TO SHOOT']
@@ -756,36 +772,94 @@ export function planetMode(def: PlanetDef): Mode {
     return out;
   };
 
-  /** INFO: everything about the place you have landed, the controls, and a rescue call. */
+  /** INFO: five tabs - this place, the mission, your gear, the local life, and the controls. */
   function drawInfo(W: number, H: number) {
-    const slim = narrow(), w = Math.min(300, W - 4), inner = w - 12, [coldLim, hotLim] = suitRange(st);
-    const tempCol = temp > hotLim || temp < coldLim ? PAL.o : PAL.l;
-    // a narrow panel is tall, so one fact per line; a wide one is short, so two per line
-    const facts: [string, string][] = slim
-      ? [['WORLD: ' + def.type.toUpperCase(), PAL.s], [`CLIMATE: ${def.temp}, ${def.tempC}C`, PAL.s], [`NOW: ${Math.round(temp)}C. SUIT SAFE ${coldLim}C TO ${hotLim}C`, tempCol],
-        [`GRAVITY: ${def.gravity}G`, PAL.s], ['AIR: ' + def.atmo.toUpperCase(), breathable ? PAL.l : PAL.o], ['WEATHER: ' + def.weather, PAL.s]]
-      : [[`WORLD: ${def.type.toUpperCase()}   GRAVITY: ${def.gravity}G   WEATHER: ${def.weather}`, PAL.s], [`CLIMATE: ${def.temp}, ${def.tempC}C   AIR: ${def.atmo.toUpperCase()}`, breathable ? PAL.s : PAL.o],
-        [`NOW: ${Math.round(temp)}C. YOUR SUIT IS SAFE FROM ${coldLim}C TO ${hotLim}C`, tempCol]];
-    const rows: [string, string][] = [[placeName, PAL.w], ...dangers(), ...facts];
-    if (def.volcanic > 0 && !vents.length) rows.push(['THIS WORLD IS VOLCANIC', PAL.o]);
-    rows.push(['LIFE: ' + (def.fauna.length ? [...new Set(def.fauna.map((f) => ALIENS[f.kind].plural))].join(', ') : 'NONE SEEN'), PAL.P]);
-    const lines: [string, string][] = rows.flatMap(([msg, colr]) => wrap(msg, inner).map((l): [string, string] => [l, colr]));
-    const sos = wrap(slim ? 'STUCK? A RESCUE TAKES YOU BACK TO THE SHIP. IT COSTS YOUR BACKPACK AND 20 CREDITS.' : 'STUCK? A RESCUE COSTS YOUR PACK AND 20 CREDITS', inner);
-    const base = 17 + lines.length * 9 + 5 + sos.length * 9 + 17;
-    // the controls go in too, unless that would make a short panel too tall
-    let help = [...(slim ? ['CONTROLS'] : []), ...controlTips().flatMap((l) => wrap(l, inner))];
-    if (base + help.length * 9 + 5 > H - 16) help = [];
-    const h = base + (help.length ? help.length * 9 + 5 : 0), x = Math.floor((W - w) / 2), y = Math.max(14, Math.floor((H - h) / 2));
-    panel(x, y, w, h, 'THIS PLACE');
+    const slim = narrow(), w = Math.min(300, W - 4), inner = w - 12, h = Math.min(H - 16, slim ? 250 : 164);
+    const x = Math.floor((W - w) / 2), y = Math.max(14, Math.floor((H - h) / 2)), bottom = y + h - 4;
+    const [coldLim, hotLim] = suitRange(st);
+    panel(x, y, w, h, 'INFO');
     gui.nav = true;
-    if (button(x + w - 44, y + 2, 42, 11, 'CLOSE', { def: true })) ui = 'none';
-    let ry = y + 17;
-    for (const [l, colr] of lines) { text(l, x + 6, ry, colr); ry += 9; }
-    ry += 5;
-    help.forEach((l, i) => { text(l, x + 6, ry, slim && i === 0 ? PAL.y : PAL.w); ry += 9; });
-    if (help.length) ry += 5;
-    for (const l of sos) { text(l, x + 6, ry, PAL.s); ry += 9; }
-    if (button(x + 6, ry + 1, Math.min(inner, 110), 12, 'CALL FOR RESCUE', { off: nearShip() })) { ui = 'none'; rescue(); }
+    if (button(x + w - 44, y + 2, 42, 11, 'CLOSE')) ui = 'none';
+    const TABS = ['HERE', 'GOAL', 'GEAR', 'LIFE', 'KEYS'], tw = Math.floor((inner - 8) / TABS.length);
+    TABS.forEach((t, i) => { if (button(x + 6 + i * (tw + 2), y + 15, tw, 12, t, { on: infoTab === i, def: infoTab === i })) { infoTab = i; sfx('ui'); } });
+    let ry = y + 32;
+    // a paragraph of wrapped lines; stops at the bottom of the panel
+    const para = (msg: string, colr: string, indent = 0) => {
+      for (const l of wrap(msg, inner - indent)) { if (ry + 7 > bottom) return; text(l, x + 6 + indent, ry, colr); ry += 9; }
+    };
+    if (infoTab === 0) {
+      // ---- this place
+      const tempCol = temp > hotLim || temp < coldLim ? PAL.o : PAL.l;
+      para(placeName, PAL.w);
+      for (const [msg, colr] of dangers()) para(msg, colr);
+      if (slim) {
+        para('WORLD: ' + def.type.toUpperCase(), PAL.s);
+        para(`CLIMATE: ${def.temp}, ${def.tempC}C`, PAL.s);
+        para(`NOW: ${Math.round(temp)}C. SUIT SAFE ${coldLim}C TO ${hotLim}C`, tempCol);
+        para(`GRAVITY: ${def.gravity}G`, PAL.s);
+        para('AIR: ' + def.atmo.toUpperCase(), breathable ? PAL.l : PAL.o);
+        para('WEATHER: ' + def.weather, PAL.s);
+      } else {
+        para(`WORLD: ${def.type.toUpperCase()}   GRAVITY: ${def.gravity}G   WEATHER: ${def.weather}`, PAL.s);
+        para(`CLIMATE: ${def.temp}, ${def.tempC}C   AIR: ${def.atmo.toUpperCase()}`, breathable ? PAL.s : PAL.o);
+        para(`NOW: ${Math.round(temp)}C. YOUR SUIT IS SAFE FROM ${coldLim}C TO ${hotLim}C`, tempCol);
+      }
+      if (def.volcanic > 0 && !vents.length) para('THIS WORLD IS VOLCANIC', PAL.o);
+      const depth = Math.floor((pl.y + PH) / 8) - surface[Math.max(0, Math.min(TW - 1, Math.floor((pl.x + 3) / 8)))];
+      para(depth > 0 ? `YOU ARE ${depth * 2}M UNDERGROUND` : 'YOU ARE ON THE SURFACE', PAL.s);
+      para(ps.structs.length ? `YOUR BASE HERE: ${ps.structs.length} BUILDING${ps.structs.length > 1 ? 'S' : ''}, ${colonists(st, def.id).length} CREW` : 'NO BASE HERE YET', PAL.s);
+    } else if (infoTab === 1) {
+      // ---- the mission: every objective, ticked off as it is done (they can be done in any order)
+      const last = OBJECTIVES.length - 1, done = st.objDone.filter((i) => i < last).length;
+      para(`MISSION: ${done} OF ${last} DONE. EACH PAYS 50 CREDITS`, PAL.w);
+      ry += 3;
+      OBJECTIVES.forEach((o, i) => {
+        const isDone = st.objDone.includes(i), now = i === st.obj;
+        if (i === last && done < last) return; // the open-ended one shows once the rest are finished
+        para((isDone ? '* ' : now ? '> ' : '- ') + o, isDone ? PAL.d : now ? PAL.y : PAL.s);
+      });
+    } else if (infoTab === 2) {
+      // ---- the astronaut's gear, with what each level actually gives
+      const gun = zapper(st);
+      const rows: [PartId, string][] = [
+        ['drill', `${Math.round(drillSpeed(st) * 100)}% SPEED`],
+        ['zapper', `${(1 / gun.cd).toFixed(1)}/S  REACH ${Math.round(gun.reach / 8)}  HIT ${gun.dmg}`],
+        ['jetpack', `${(100 / jetBurn(st)).toFixed(1)}S BURST`],
+        ['suit', `${coldLim}C TO ${hotLim}C, ${o2Cap(st)}S AIR`],
+      ];
+      for (const [p, stat] of rows) {
+        text(PARTS[p].name, x + 6, ry, PAL.y);
+        for (let k = 0; k < MAX_PART; k++) rect(x + 54 + k * 6, ry, 5, 7, k < st.ship.parts[p] ? PAL.l : PAL.e);
+        if (slim) { ry += 9; para(stat, PAL.w, 8); ry += 2; }
+        else { text(stat, x + 86, ry, PAL.w); ry += 10; }
+      }
+      ry += 2;
+      para(`BACKPACK: ${packN()}/${packCap(st)}   SHIP CARGO: ${cargoUsed(st)}/${cargoCap(st)}`, PAL.s);
+      para('BETTER GEAR IS SOLD AT A STATION SHIPYARD', PAL.d);
+    } else if (infoTab === 3) {
+      // ---- the creatures of this place, each with its picture
+      const seen = def.fauna.filter((f, i) => def.fauna.findIndex((q) => q.name === f.name) === i);
+      if (!seen.length) para('NO LIFE HAS BEEN SEEN HERE', PAL.s);
+      for (const lf of seen) {
+        if (ry + 12 > bottom) break;
+        const sp = creatureSprite(lf, Math.floor(time * 3) % 2, false), top = ry;
+        draw(sp, x + 6 + Math.floor((16 - sp.width) / 2), ry);
+        const title = `${lf.name} (${lf.temper.toUpperCase()})`, tCol = lf.temper === 'hostile' ? PAL.r : lf.temper === 'territorial' ? PAL.y : PAL.l;
+        if (slim) { para(title, tCol, 20); para(ALIENS[lf.kind].does, PAL.s, 20); }
+        else {
+          // a wide panel is short: name and description run on as one paragraph, with the name picked out in colour
+          para(`${title}: ${ALIENS[lf.kind].does}`, PAL.s, 20);
+          text(title + ':', x + 26, top, tCol);
+        }
+        ry = Math.max(ry, top + sp.height + 1) + 3;
+      }
+    } else {
+      // ---- the controls
+      const keys = touch.on
+        ? ['SWIPE AND KEEP YOUR FINGER DOWN:', '  SIDEWAYS TO WALK AND TUNNEL', '  UP TO FLY', '  DOWN TO DRILL', 'A SECOND FINGER SHOOTS', 'TAP BUTTONS AND PROMPTS']
+        : ['A / D: WALK. INTO A WALL: TUNNEL', 'W: JETPACK (HOLD)', 'SPACE: JUMP ONE SQUARE', 'S: DRILL DOWN (HOLD)', 'X: ZAPPER', 'E: USE, PICK UP, LAUNCH', 'B: BUILD   C: BASE   I: INFO'];
+      for (const k of keys) para(k, PAL.w);
+    }
   }
 
   function drawColony(W: number, H: number) {

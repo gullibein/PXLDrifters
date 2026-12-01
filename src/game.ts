@@ -2,7 +2,7 @@
 import { SystemDef, SystemFull, genGalaxy, genSystem, defaultCell, siteKey } from './gen';
 import { GameState, saveGame, checkObjective, maxFuel } from './state';
 import { sfx } from './core/audio';
-import { PART_IDS } from './data';
+import { PART_IDS, OBJECTIVES } from './data';
 import { PAL } from './core/gfx';
 
 export interface Mode {
@@ -94,6 +94,7 @@ export function save() {
 export function progress() {
   if (checkObjective(game.st)) {
     toast('OBJECTIVE DONE! +50 CREDITS', PAL.y);
+    if (game.st.obj >= 0 && OBJECTIVES[game.st.obj]) toast('NEXT: ' + OBJECTIVES[game.st.obj], PAL.w);
     sfx('good');
   }
 }
