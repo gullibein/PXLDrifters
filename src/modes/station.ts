@@ -1,6 +1,6 @@
 // Space station: market (shared economy), shipyard (upgrades), cantina (crew for hire).
 import { view, rect, text, textW, wrap, panel, button, hot, hover, ui, narrow, PAL } from '../core/gfx';
-import { pressed, setTouchBtns, mouse } from '../core/input';
+import { pressed, down, setTouchBtns, mouse } from '../core/input';
 import { sfx } from '../core/audio';
 import { game, Mode, removeMode, toast, progress, save } from '../game';
 import { stationPrices, stationRecruits } from '../gen';
@@ -30,6 +30,8 @@ export function stationMode(): Mode {
     overlay: true, // the space outside stays in view behind the panel
     update() {
       if (pressed('Escape')) leave();
+      // Tab steps through MARKET, SHIPYARD and CANTINA (Shift+Tab goes back)
+      if (pressed('Tab')) { tab = (tab + (down('ShiftLeft', 'ShiftRight') ? 2 : 1)) % 3; sfx('ui'); }
     },
     draw() {
       setTouchBtns([]);

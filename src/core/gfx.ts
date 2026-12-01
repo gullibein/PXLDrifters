@@ -320,14 +320,19 @@ export function uiBegin() {
   const dir = pressed('ArrowLeft') ? [-1, 0, 'left'] as const : pressed('ArrowRight') ? [1, 0, 'right'] as const : pressed('ArrowUp') ? [0, -1, 'up'] as const : pressed('ArrowDown') ? [0, 1, 'down'] as const : null;
   if (dir) {
     ui.kbNav = true;
-    const fx = focus.x + focus.w / 2, fy = focus.y + focus.h / 2;
-    let best: Zone | null = null, bestScore = 1e9;
+    const f = focus, fx = f.x + f.w / 2, fy = f.y + f.h / 2;
+    let best: Zone | null = null, bestScore = 1e9, inLine = false;
     for (const z of prevZones) {
       const dx = z.x + z.w / 2 - fx, dy = z.y + z.h / 2 - fy;
       const along = dx * dir[0] + dy * dir[1], across = Math.abs(dx * dir[1]) + Math.abs(dy * dir[0]);
       if (along < 1) continue; // must actually lie in that direction
-      const score = along + across * 3;
-      if (score < bestScore) { bestScore = score; best = z; }
+      // Something straight across from the focus (in the same row for left/right, the same column for up/down)
+      // always beats something off to one side, however near: left of a button is the button to its left.
+      const shared = dir[0] ? Math.min(z.y + z.h, f.y + f.h) - Math.max(z.y, f.y) : Math.min(z.x + z.w, f.x + f.w) - Math.max(z.x, f.x);
+      const straight = shared >= Math.min(dir[0] ? z.h : z.w, dir[0] ? f.h : f.w) * 0.5;
+      if (inLine && !straight) continue;
+      const score = straight ? along + across * 0.01 : along + across * 3;
+      if ((straight && !inLine) || score < bestScore) { bestScore = score; best = z; inLine = straight; }
     }
     if (best) focus = best;
     else ui.miss = dir[2];
