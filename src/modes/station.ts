@@ -59,6 +59,7 @@ export function stationMode(): Mode {
         const total = RES_IDS.reduce((n, r) => n + qty[r]! * (buying ? buyAt(r) : sellAt(r)), 0);
         const room = cargoCap(st) - cargoUsed(st);
         // SELL / BUY switch on the left, the button that does the deal on the right
+        if (!slim) ry -= 2;
         (['SELL', 'BUY'] as const).forEach((m, i) => {
           if (button(x + 6 + i * 36, ry, 34, 12, m, { on: buying === (i === 1) }) && buying !== (i === 1)) { buying = i === 1; clearQty(); sfx('ui'); }
         });
@@ -76,29 +77,28 @@ export function stationMode(): Mode {
           sfx('good');
           progress();
         }
-        ry += slim ? 16 : 15;
-        // goods by category: one column in a narrow view, two side by side otherwise.
-        // Each row reads: name, TOTAL (how many you have), PRICE (for one), then the - n + buttons at the right edge.
-        const cw = slim ? inner : Math.floor((inner - 4) / 2), pitch = slim ? 12 : 10, bh = slim ? 10 : 9;
-        const xP = cw - 62, xT = Math.max(60, xP - 35); // right edges of the price and total columns
-        // the column headings share the MINERALS line when the column is wide enough, else they get a line of their own
-        const inline = textW('MINERALS') + 4 + textW('TOTAL') + 6 + textW('PRICE') <= xP;
-        const heads = (hx: number, hy: number) => { text('TOTAL', hx + Math.min(xT, xP - textW('PRICE') - 4), hy, PAL.s, 2); text('PRICE', hx + xP, hy, PAL.s, 2); };
+        ry += slim ? 16 : 14;
+        // One row per good: name, TOTAL (how many you have), PRICE (for one), then the - n + buttons at the right edge.
+        // A narrow view puts each category's name on a line of its own; a wide one has no height to spare, so the
+        // category names go in a column down the left instead.
+        const cx = x + 6, cw = inner, pitch = slim ? 12 : 10, bh = slim ? 10 : 9, gut = slim ? 0 : 52;
+        // TOTAL and PRICE share the space between the names and the buttons evenly (packed together if it is tight)
+        const xN = gut + 50, xP = cw - 62, half = (xP - xN) / 2, xT = half >= textW('PRICE') + 2 ? Math.round(xN + half) : xP - textW('PRICE') - 4;
+        // their headings sit on the MINERALS line when that leaves room for the word, else on a line of their own
+        const inline = slim && textW('MINERALS') + 4 <= xT - textW('TOTAL');
+        const heads = (hy: number) => { text('TOTAL', cx + xT, hy, PAL.s, 2); text('PRICE', cx + xP, hy, PAL.s, 2); };
+        const headY = ry;
+        if (!inline) { heads(ry); ry += 9; }
         let tip = '', tipCol: string = PAL.s;
-        if (!inline) { for (let c = 0; c < (slim ? 1 : 2); c++) heads(x + 6 + c * (cw + 4), ry); ry += 9; }
-        const top = ry;
-        let cx = x + 6;
         RES_GROUPS.forEach(([title, ids], gi) => {
-          if (!slim && gi === 2) { cx += cw + 4; ry = top; } // second column
-          text(title, cx, ry, PAL.y);
-          if (inline && gi === 0) heads(cx, ry);
-          ry += slim ? 10 : 9;
+          if (slim) { text(title, cx, ry, PAL.y); if (inline && gi === 0) heads(ry); ry += 10; }
+          else { if (gi) rect(cx, ry - 1, cw, 1, PAL.e); text(title, cx, ry + 1, PAL.y); }
           for (const r of ids) {
             const have = Math.floor(st.cargo[r] ?? 0), n = qty[r]!, price = buying ? buyAt(r) : sellAt(r), on = buying ? canBuy(r) : have > 0;
             const dear = sellAt(r) > RES[r].price * 1.15, cheap = sellAt(r) < RES[r].price * 0.85;
             const goodDeal = buying ? cheap : dear, badDeal = buying ? dear : cheap;
-            rect(cx, ry + 2, 5, 5, RES[r].color);
-            text(RES[r].short, cx + 7, ry + 1, on ? PAL.w : PAL.d);
+            rect(cx + gut, ry + 2, 5, 5, RES[r].color);
+            text(RES[r].short, cx + gut + 7, ry + 1, on ? PAL.w : PAL.d);
             text(String(have), cx + xT, ry + 1, have ? PAL.w : PAL.d, 2);
             if (!buying || canBuy(r)) {
               text('~' + price, cx + xP, ry + 1, goodDeal ? PAL.l : badDeal ? PAL.o : on ? PAL.w : PAL.s, 2);
@@ -109,15 +109,18 @@ export function stationMode(): Mode {
               if (!buying && button(cx + cw - 20, ry, 20, bh, 'ALL', { off: have < 1, on: have > 0 && n === have })) { qty[r] = n === have ? 0 : have; sfx('ui'); }
             } else text('NOT SOLD', cx + cw, ry + 1, PAL.d, 2);
             if (hot(cx, ry, cw, pitch - 1) && (goodDeal || badDeal)) {
-              tip = buying ? (goodDeal ? RES[r].name + ' IS CHEAP HERE' : RES[r].name + ' IS EXPENSIVE HERE') : goodDeal ? 'THIS STATION PAYS WELL FOR ' + RES[r].name : 'POOR PRICE HERE - TRY ANOTHER STATION';
+              // (the wide layout only has a short space for this, beside the headings)
+              tip = buying ? (goodDeal ? (slim ? RES[r].name + ' IS CHEAP HERE' : 'CHEAP HERE') : slim ? RES[r].name + ' IS EXPENSIVE HERE' : 'EXPENSIVE HERE')
+                : goodDeal ? (slim ? 'THIS STATION PAYS WELL FOR ' + RES[r].name : 'GOOD PRICE HERE') : slim ? 'POOR PRICE HERE - TRY ANOTHER STATION' : 'POOR PRICE HERE';
               tipCol = goodDeal ? PAL.l : PAL.o;
             }
             ry += pitch;
           }
-          ry += slim ? 2 : 3;
+          if (slim) ry += 2;
         });
-        if (!tip) tip = buying && count > room ? 'NOT ENOUGH ROOM IN THE CARGO BAY' : buying && total > st.credits ? 'NOT ENOUGH CREDITS' : 'PRICE FOR ONE. GREEN = GOOD DEAL, ORANGE = POOR';
-        wrap(tip, inner).slice(0, slim ? 2 : 1).forEach((l, i) => text(l, x + 6, y + h - (slim ? 21 : 11) + i * 9, tipCol));
+        if (!tip) tip = buying && count > room ? (slim ? 'NOT ENOUGH ROOM IN THE CARGO BAY' : 'CARGO BAY IS FULL') : buying && total > st.credits ? 'NOT ENOUGH CREDITS' : slim ? 'PRICE FOR ONE. GREEN = GOOD DEAL, ORANGE = POOR' : '';
+        if (slim) wrap(tip, inner).slice(0, 2).forEach((l, i) => text(l, x + 6, y + h - 21 + i * 9, tipCol));
+        else text(tip, cx, headY, tipCol);
       } else if (tab === 1) {
         const hullNeed = maxHull(st) - Math.ceil(st.ship.hull), fuelNeed = Math.ceil(maxFuel(st) - st.ship.fuel - 0.05);
         const half = slim ? Math.floor((inner - 4) / 2) : 148;
