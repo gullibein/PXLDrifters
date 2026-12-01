@@ -18,6 +18,13 @@ export const RES: Record<ResId, { name: string; short: string; price: number; co
   food: { name: 'FOOD', short: 'FOOD', price: 10, color: '#b13e53' },
 };
 export const RES_IDS = Object.keys(RES) as ResId[];
+/** How the market lists goods. */
+export const RES_GROUPS: [string, ResId[]][] = [
+  ['MINERALS', ['iron', 'copper', 'titanium', 'uranium', 'crystal']],
+  ['SUPPLIES', ['water', 'food']],
+  ['FUEL', ['oil', 'gas']],
+  ['OTHER', ['bio', 'relic', 'scrap']],
+];
 export type Bag = Partial<Record<ResId, number>>;
 
 export type Skill = 'pilot' | 'engineer' | 'gunner' | 'science' | 'miner' | 'botany';

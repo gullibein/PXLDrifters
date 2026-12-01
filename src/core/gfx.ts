@@ -84,12 +84,71 @@ export function draw(img: HTMLCanvasElement, x: number, y: number) {
   g.drawImage(img, Math.round(x), Math.round(y));
 }
 
-export function drawRot(img: HTMLCanvasElement, x: number, y: number, ang: number) {
-  g.save();
-  g.translate(Math.round(x), Math.round(y));
-  g.rotate(ang);
-  g.drawImage(img, -img.width / 2, -img.height / 2);
-  g.restore();
+/** A quarter turn clockwise, pixel for pixel. */
+export function turn90(src: HTMLCanvasElement): HTMLCanvasElement {
+  const w = src.width, h = src.height, [c, x] = mk(h, w);
+  const from = src.getContext('2d')!.getImageData(0, 0, w, h), to = x.createImageData(h, w);
+  for (let j = 0; j < h; j++)
+    for (let i = 0; i < w; i++) {
+      const s = (j * w + i) * 4, d = (i * h + (h - 1 - j)) * 4;
+      for (let k = 0; k < 4; k++) to.data[d + k] = from.data[s + k];
+    }
+  x.putImageData(to, 0, 0);
+  return c;
+}
+
+const rotCache = new WeakMap<HTMLCanvasElement, Map<number, HTMLCanvasElement>>();
+/**
+ * A sprite turned clockwise by `ang`, rounded to one of `steps` directions, and kept as crisp pixel art:
+ * every new pixel takes the colour that most of it lands on (no blending, no new colours, no holes).
+ * Quarter turns are exact copies. Results are remembered, so each sprite is only ever turned once per direction.
+ */
+export function rotated(img: HTMLCanvasElement, ang: number, steps = 32): HTMLCanvasElement {
+  const idx = ((Math.round((ang / (Math.PI * 2)) * steps) % steps) + steps) % steps;
+  if (idx === 0) return img;
+  let byIdx = rotCache.get(img);
+  if (!byIdx) rotCache.set(img, (byIdx = new Map()));
+  const key = idx * 1000 + steps;
+  let out = byIdx.get(key);
+  if (out) return out;
+  if ((idx * 4) % steps === 0) {
+    out = img;
+    for (let k = 0; k < (idx * 4) / steps; k++) out = turn90(out);
+  } else {
+    const w = img.width, h = img.height, a = (idx / steps) * Math.PI * 2, cos = Math.cos(a), sin = Math.sin(a);
+    let D = Math.ceil(Math.hypot(w, h));
+    if ((D - w) % 2) D++; // keep the middle of the sprite on the same half-pixel as before
+    const src = new Uint32Array(img.getContext('2d')!.getImageData(0, 0, w, h).data.buffer);
+    const [c, x] = mk(D, D), dst = x.createImageData(D, D), px = new Uint32Array(dst.data.buffer);
+    const S = 4, votes = new Map<number, number>();
+    for (let dy = 0; dy < D; dy++)
+      for (let dx = 0; dx < D; dx++) {
+        votes.clear();
+        let clear = 0;
+        for (let sy = 0; sy < S; sy++)
+          for (let sx = 0; sx < S; sx++) {
+            const qx = dx + (sx + 0.5) / S - D / 2, qy = dy + (sy + 0.5) / S - D / 2;
+            const ix = Math.floor(qx * cos + qy * sin + w / 2), iy = Math.floor(-qx * sin + qy * cos + h / 2);
+            const col = ix >= 0 && ix < w && iy >= 0 && iy < h ? src[iy * w + ix] : 0;
+            if (col >>> 24 === 0) clear++;
+            else votes.set(col, (votes.get(col) ?? 0) + 1);
+          }
+        if (clear * 2 >= S * S) continue;
+        let best = 0, n = 0;
+        for (const [col, m] of votes) if (m > n) { best = col; n = m; }
+        px[dy * D + dx] = best;
+      }
+    x.putImageData(dst, 0, 0);
+    out = c;
+  }
+  byIdx.set(key, out);
+  return out;
+}
+
+/** Draw a sprite centred on (x, y), turned clockwise by `ang` (see `rotated`). */
+export function drawRot(img: HTMLCanvasElement, x: number, y: number, ang: number, steps = 32) {
+  const r = rotated(img, ang, steps);
+  g.drawImage(r, Math.round(x - r.width / 2), Math.round(y - r.height / 2));
 }
 
 // ---------------------------------------------------------------- bitmap font (5x7)

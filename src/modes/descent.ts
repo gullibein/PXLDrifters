@@ -1,13 +1,13 @@
 // Landing approach: fly the lander over the planet's world map and pick where to set down.
 // The region you choose (forest, mountain peak, island, ice cap...) shapes the ground you get.
-import { g, view, rect, text, wrap, panel, button, draw, drawRot, outline, PAL } from '../core/gfx';
+import { g, view, rect, text, wrap, panel, button, draw, outline, PAL } from '../core/gfx';
 import { down, pressed, setTouchBtns, touch, gest } from '../core/input';
 import { sfx } from '../core/audio';
 import { game, Mode, push, removeMode, toast } from '../game';
 import { PlanetDef, MW, MH, Site, siteAt, siteDef, siteKey, siteFromKey, planetPos } from '../gen';
 import { RES, ResId } from '../data';
 import { suitRange } from '../state';
-import { planetMapCanvas, MAP_CELL, shipSprite, flagSprite } from '../art';
+import { planetMapCanvas, MAP_CELL, shipFacing, flagSprite } from '../art';
 import { planetMode } from './planet';
 import { placeShipNear } from './space';
 
@@ -86,7 +86,7 @@ export function descentMode(planet: PlanetDef): Mode {
       rect(sx - 1, sy, 3, 1, ok ? PAL.w : PAL.r); rect(sx, sy - 1, 1, 3, ok ? PAL.w : PAL.r);
       g.fillStyle = 'rgba(12,13,24,0.35)';
       g.fillRect(Math.round(sx) - 4, sy - 2, 9, 5);
-      drawRot(shipSprite(), sx, sy - 14 + Math.sin(t * 3), sh.a + Math.PI / 2);
+      { const me = shipFacing(sh.a); draw(me, Math.round(sx - me.width / 2), Math.round(sy - 14 + Math.sin(t * 3) - me.height / 2)); }
       g.restore();
 
       const head = wrap('CHOOSE WHERE TO LAND ON ' + planet.name, W - 8);

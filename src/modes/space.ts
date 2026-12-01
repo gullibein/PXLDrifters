@@ -7,7 +7,7 @@ import { game, Mode, push, toast, save, progress } from '../game';
 import { planetPos, PlanetDef, AsteroidDef, PirateDef, siteFromKey } from '../gen';
 import { addCargo, cargoCap, cargoUsed, maxHull, maxFuel, sysSave } from '../state';
 import { ResId, OBJECTIVES } from '../data';
-import { shipSprite, pirateSprite, wreckSprite, stationSprite, planetSprite, starSprite, asteroidSprite, resIcon } from '../art';
+import { shipFacing, pirateFacing, wreckSprite, stationSprite, planetSprite, starSprite, asteroidSprite, resIcon } from '../art';
 import { galaxyMap, shipScreen, dialog } from './screens';
 import { stationMode } from './station';
 import { planetMode } from './planet';
@@ -284,21 +284,24 @@ export const spaceMode: Mode = {
     if (sys.station) {
       const sp = planetPos(sys.station, st.time);
       if (on(sp.x, sp.y, 40)) {
-        drawRot(stationSprite(), sp.x - camX, sp.y - camY, st.time * 0.15);
+        // the station keeps still (turning it smeared the pixels); its beacons blink instead
+        const sx = Math.round(sp.x - camX), sy = Math.round(sp.y - camY), lit = Math.floor(st.time * 1.5) % 2 === 0;
+        draw(stationSprite(), sx - 22, sy - 22);
+        for (const [bx, by] of [[0, -21], [20, 0], [0, 20], [-21, 0]]) rect(sx + bx, sy + by, 2, 2, lit === (bx === 0) ? PAL.r : PAL.y);
         textMid(sys.station.name, sp.x - camX, sp.y - camY + 27, PAL.y, true);
       }
     }
     const ss = sysSave(st, sys.def.id);
     for (const w of sys.wrecks) if (!ss.wrecks.includes(w.i) && on(w.x, w.y, 20)) drawRot(wreckSprite(), w.x - camX, w.y - camY, (w.seed % 628) / 100);
-    for (const a of asts) if (on(a.x, a.y, 14)) drawRot(asteroidSprite(a.def.size, a.def.ore, a.def.i % 3), a.x - camX, a.y - camY, a.rot + st.time * 0.1 * ((a.def.i % 5) - 2));
+    for (const a of asts) if (on(a.x, a.y, 14)) drawRot(asteroidSprite(a.def.size, a.def.ore, a.def.i % 3), a.x - camX, a.y - camY, a.rot + st.time * 0.1 * ((a.def.i % 5) - 2), 64);
     for (const p of pickups) if (p.t > 4 || Math.floor(p.t * 6) % 2) draw(resIcon(p.res), p.x - camX - 2, p.y - camY - 2);
     for (const p of parts) rect(p.x - camX, p.y - camY, 1, 1, p.c);
     for (const b of bolts) rect(b.x - camX - 1, b.y - camY - 1, 2, 2, PAL.l);
     for (const p of pirates) if (on(p.x, p.y, 20)) {
-      drawRot(pirateSprite(), p.x - camX, p.y - camY, p.angle + Math.PI / 2);
+      { const ps = pirateFacing(p.angle); draw(ps, Math.round(p.x - camX - ps.width / 2), Math.round(p.y - camY - ps.height / 2)); }
       if (p.calm <= 0 && Math.hypot(sh.x - p.x, sh.y - p.y) < 340 && Math.floor(st.time * 4) % 2) text('!', p.x - camX, p.y - camY - 16, PAL.r, 1);
     }
-    drawRot(shipSprite(), W / 2, H / 2, sh.angle + Math.PI / 2);
+    { const me = shipFacing(sh.angle); draw(me, Math.round(W / 2 - me.width / 2), Math.round(H / 2 - me.height / 2)); }
 
     // ---- edge markers for things off screen
     const mark = (x: number, y: number, c: string, label: string) => {

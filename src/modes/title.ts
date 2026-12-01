@@ -1,5 +1,5 @@
 // Title screen: continue, or start a new seeded universe.
-import { view, rect, text, wrap, bigText, button, drawRot, draw, ui, PAL } from '../core/gfx';
+import { view, rect, text, wrap, bigText, button, draw, ui, PAL } from '../core/gfx';
 import { setTouchBtns } from '../core/input';
 import { sfx } from '../core/audio';
 import { hash2 } from '../core/rng';
@@ -7,7 +7,7 @@ import { Mode, setRoot, startGame, save } from '../game';
 import { loadGame, newGame, wipeSave } from '../state';
 import { placeName } from '../data';
 import { RNG } from '../core/rng';
-import { shipSprite, planetSprite, astronaut } from '../art';
+import { shipFacing, planetSprite, astronaut } from '../art';
 import { genPlanet } from '../gen';
 import { spaceMode, resetSpace } from './space';
 
@@ -42,7 +42,7 @@ export const titleMode: Mode = {
     draw(planetSprite(deco2), W - 52, -34); // gas giant tucked into the corner, clear of the title
     draw(planetSprite(deco), 10, H - 94);
     draw(astronaut(0, false), 34, H - 102 + Math.round(Math.sin(t * 1.5) * 2));
-    drawRot(shipSprite(), W / 2 + Math.cos(t * 0.7) * 90, 44 + Math.sin(t * 1.1) * 8, Math.PI / 2 + Math.sin(t * 1.1) * 0.2);
+    { const me = shipFacing(Math.sin(t * 1.1) * 0.2); draw(me, Math.round(W / 2 + Math.cos(t * 0.7) * 90 - me.width / 2), Math.round(44 + Math.sin(t * 1.1) * 8 - me.height / 2)); }
     const title = 'PXLDRIFTERS', big = W < 210 ? 2 : 3; // a smaller logo on a narrow screen
     for (let i = 0; i < title.length; i++) {
       const x = W / 2 - title.length * big * 3 + i * big * 6, y = 58 + Math.round(Math.sin(t * 2 + i * 0.6) * 2);

@@ -1,5 +1,5 @@
 // All artwork is generated in code so the whole game shares one palette and one pixel scale.
-import { PAL, sprite, flipX, mk, pxCircle } from './core/gfx';
+import { PAL, sprite, flipX, mk, pxCircle, turn90, rotated } from './core/gfx';
 import { hash2, noise2, fbm } from './core/rng';
 import { PlanetDef, PlanetType, T, Lifeform, genPlanetMap, MW, MH, REGION } from './gen';
 import { ResId, RES, StructId } from './data';
@@ -29,6 +29,24 @@ export const shipSprite = () => memo('ship', () => sprite([
   'rr.ddsssdd.rr',
   'r...dd.dd...r',
 ]));
+/** The player's ship drawn pointing up and to the right. With quarter turns of the two drawings that makes eight. */
+const shipDiagonal = () => memo('shipNE', () => sprite([
+  '...............',
+  '...............',
+  '..........www..',
+  '.......wwwssw..',
+  '.....wwsaaasw..',
+  'rrrwwsssacaw...',
+  'rrdddsssaaaw...',
+  '..dssssssssw...',
+  '..dsssssssw....',
+  '..ddssssssw....',
+  '..ddssssdw.....',
+  '....ddssdw.....',
+  '....dddddr.....',
+  '........rr.....',
+  '........rr.....',
+]));
 export const pirateSprite = () => memo('pirate', () => sprite([
   '......r......',
   '.....rpr.....',
@@ -42,6 +60,42 @@ export const pirateSprite = () => memo('pirate', () => sprite([
   '..rp.ppp.pr..',
   '...r.....r...',
 ]));
+const pirateDiagonal = () => memo('pirateNE', () => sprite([
+  '...............',
+  '...............',
+  '....r..........',
+  '...r......rr...',
+  '..rp..pppppr...',
+  '.rpppppyyyp....',
+  '.rppppppyyp....',
+  '.rppkppppyp....',
+  '.rpkppppppp....',
+  '.r..pppppp.....',
+  '...ppppkpp..r..',
+  '....p.kppppr...',
+  '......ppppr....',
+  '.....rrrrr.....',
+  '...............',
+]));
+
+/**
+ * A ship pointing along `heading` (radians, 0 = right, clockwise). Ships are drawn by hand in eight
+ * directions; in between, the nearest drawing is turned by a small step (never more than 22.5 degrees),
+ * so the picture always stays close to a hand-drawn one.
+ */
+function facing(key: string, up: Cv, diagonal: Cv, heading: number): Cv {
+  const eight = Array.from({ length: 8 }, (_, i) => memo(key + i, () => {
+    let c = i % 2 ? diagonal : up;
+    for (let k = 0; k < Math.floor(i / 2); k++) c = turn90(c);
+    return c;
+  }));
+  const STEPS = 32, idx = ((Math.round(((heading + Math.PI / 2) / (Math.PI * 2)) * STEPS) % STEPS) + STEPS) % STEPS;
+  const base = Math.floor((idx + 1) / 4) % 8, extra = idx - Math.floor((idx + 1) / 4) * 4; // -1, 0, 1 or 2 steps past the drawing
+  return rotated(eight[base], (extra / STEPS) * Math.PI * 2, STEPS);
+}
+export const shipFacing = (heading: number) => facing('ship8', shipSprite(), shipDiagonal(), heading);
+export const pirateFacing = (heading: number) => facing('pirate8', pirateSprite(), pirateDiagonal(), heading);
+
 export const wreckSprite = () => memo('wreck', () => sprite([
   '....dd.......',
   '...dsed..d...',

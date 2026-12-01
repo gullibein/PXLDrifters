@@ -27,6 +27,7 @@ Every push to `main` runs the tests, builds the game and publishes it to GitHub 
 | Planet | `A`/`D` walk, `W` or `Up` jump (high enough to clear one square), hold `Space` for the jetpack (limited fuel: recharges slowly on the ground, fast at the ship or a habitat), `X` zapper, hold `S` to dig down, walk into a wall to tunnel (drilling needs both feet on the ground; in the air she is eased round corners and into side tunnels instead; walking more than half over an open shaft drops her in). With a block right overhead the jump and jetpack do nothing, unless she is far enough past its corner to slip round it. `E` use (at a building: open the base), `B` build, `C` base, `I` info about the place you have landed (climate, air, gravity, weather, life, and the controls). Standing at the ship shows how full its cargo bay is; standing at a building shows the base's store (and air, at a habitat) |
 | Battle | `Space` or `P` pause, click an enemy room to aim, click crew then a room to move them, `+`/`-` to route power |
 | Panels | arrow keys move between buttons, `Enter` or `Space` presses one, `Esc` closes. Everything is clickable too |
+| Market | goods are listed by kind (minerals, supplies, fuel, other). Pick SELL or BUY, set how many of each with `+` and `-` (hold to keep counting; ALL takes everything you have), then press the one button that does the whole deal |
 
 On a touch screen:
 
@@ -38,7 +39,9 @@ On a touch screen:
 
 The whole game is drawn on one grid of game pixels, the same on every screen, with each
 game pixel a whole number of real screen pixels. The mouse pointer is drawn on that grid
-too. Normally the grid is at least 320x180. A phone held upright keeps the same big pixels
+too. Nothing is spun freely: ships are drawn by hand in eight directions and in between
+the nearest drawing is turned by a small step (at most 22.5 degrees) with a pixel-art
+rotation that never blends colours; stations do not turn at all. Normally the grid is at least 320x180. A phone held upright keeps the same big pixels
 with a narrower grid instead (at least 180 wide and 300 tall), and every panel has a
 narrow layout for it: tabs on their own row, one thing per line, buttons that carry the
 prices, the two ships in a battle stacked one above the other.
