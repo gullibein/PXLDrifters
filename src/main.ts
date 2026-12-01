@@ -6,6 +6,7 @@ import { game, setRoot, save } from './game';
 import { titleMode } from './modes/title';
 import { bestiaryMode } from './modes/bestiary';
 import { combatMode } from './modes/combat';
+import { orbitBody } from './modes/space';
 import { push } from './game';
 
 resize();
@@ -68,5 +69,6 @@ requestAnimationFrame(frame);
 // Handy for debugging and automated play-tests.
 game.dbg.fight = (level: number) => push(combatMode(level, false, () => {}));
 game.dbg.shipFacing = shipFacing; game.dbg.pirateFacing = pirateFacing;
+game.dbg.orbit = orbitBody; // (play-tests: put the ship straight into orbit)
 (window as unknown as Record<string, unknown>).__game = game;
 (window as unknown as Record<string, unknown>).__overflow = overflow;

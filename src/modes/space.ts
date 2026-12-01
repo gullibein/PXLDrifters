@@ -56,6 +56,7 @@ const orbitBodyOf = (o: OrbitRef) => (o.kind === 'station' ? game.sys.station : 
 const orbitRadius = (o: OrbitRef) => (o.kind === 'station' ? 36 : game.sys.planets[o.i].radius + 16);
 let orbitPut: { x: number; y: number } | null = null; // where the orbit last put the ship (if it is elsewhere, something moved it)
 let camK = 0, camRef: OrbitRef | null = null; // the view slides from the ship to the body it orbits, and back
+let easeK = 0; // how far into being eased into an orbit the ship is (the view starts to slide across with it)
 let tooFast = false; // inside a gravity field but moving too fast to be caught (the HUD says so)
 let flownT = 0; // seconds of free flight this session (the how-to-fly tips show for the first few)
 /** Put the ship straight into orbit (after a launch, an undocking, a tow...). */
@@ -122,15 +123,15 @@ export const spaceMode: Mode = {
       // gravity eases it in: the distance settles onto the orbit and the turning speed settles to the orbit's own
       const c = planetPos(orbBody, st.time), R = orbitRadius(orb), wT = (orb.dir * ORBIT_V) / R, r0 = orb.r;
       orb.w ??= wT;
-      orb.r += (R - orb.r) * Math.min(1, 0.9 * dt);
-      orb.w += (wT - orb.w) * Math.min(1, 1.5 * dt);
+      orb.r += (R - orb.r) * Math.min(1, 0.8 * dt);
+      orb.w += (wT - orb.w) * Math.min(1, 1.2 * dt);
       orb.a += orb.w * dt;
       const px = sh.x, py = sh.y;
       sh.x = c.x + Math.cos(orb.a) * orb.r; sh.y = c.y + Math.sin(orb.a) * orb.r;
       // nose along the way it is actually going (a spiral at first, then the circle), turning to it smoothly
       const along = Math.atan2(Math.sin(orb.a) * (orb.r - r0) + Math.cos(orb.a) * orb.r * orb.w * dt, Math.cos(orb.a) * (orb.r - r0) - Math.sin(orb.a) * orb.r * orb.w * dt);
       const want = orbitPut ? Math.atan2(sh.y - py, sh.x - px) : along;
-      sh.angle += Math.atan2(Math.sin(want - sh.angle), Math.cos(want - sh.angle)) * Math.min(1, 5 * dt);
+      sh.angle += Math.atan2(Math.sin(want - sh.angle), Math.cos(want - sh.angle)) * Math.min(1, 4 * dt);
       sh.vx = sh.vy = 0;
       orbitPut = { x: sh.x, y: sh.y };
       camRef = { kind: orb.kind, i: orb.i };
@@ -141,7 +142,7 @@ export const spaceMode: Mode = {
         orb = st.orbit = null; orbitPut = null;
       }
     } else orbitPut = null;
-    camK += ((st.orbit ? 1 : 0) - camK) * Math.min(1, 5 * dt);
+    camK += ((st.orbit ? 1 : easeK) - camK) * Math.min(1, 3 * dt);
     const orbiting = !!st.orbit;
     if (!orbiting) flownT += dt;
 
@@ -276,25 +277,41 @@ export const spaceMode: Mode = {
     // ---- what can we interact with?
     prompt = null;
     tooFast = false;
+    let easing = 0; // how strongly the ship is being eased into an orbit right now (0 = not at all)
     if (!st.orbit) {
-      // inside the gravity of a planet or a station: pulled gently toward it and, if slow enough, drawn into orbit
+      // Inside the gravity of a planet or a station. Gravity always pulls: only a little on a fast ship, more on a
+      // slow one. A ship slow enough (and not under thrust) is also steered, gently, onto the orbit - its real
+      // velocity is bent toward the orbit's, so nothing jumps - and once it is on it, it is in orbit.
       const refs: OrbitRef[] = [...(sys.station ? [{ kind: 'station' as const, i: 0 }] : []), ...sys.planets.map((_, i) => ({ kind: 'planet' as const, i }))];
       for (const ref of refs) {
-        const body = orbitBodyOf(ref)!, c = planetPos(body, st.time), dx = sh.x - c.x, dy = sh.y - c.y, d = Math.hypot(dx, dy), reach = orbitRadius(ref) + GRAVITY_REACH;
+        const body = orbitBodyOf(ref)!, c = planetPos(body, st.time), dx = sh.x - c.x, dy = sh.y - c.y, d = Math.hypot(dx, dy), R = orbitRadius(ref), reach = R + GRAVITY_REACH;
         if (d >= reach) continue;
         const bv = bodyVel(body, st.time), rvx = sh.vx - bv.x, rvy = sh.vy - bv.y, speed = Math.hypot(rvx, rvy);
-        if (speed < CAPTURE_SPEED && !thrusting) {
-          // caught: it carries on round the way it was already going, and eases onto the orbit from here
-          const w0 = d > 1 ? (dx * rvy - dy * rvx) / (d * d) : 0;
-          st.orbit = { ...ref, a: Math.atan2(dy, dx), r: d, dir: w0 < 0 ? -1 : 1, w: w0 };
-          orbitPut = null;
-          sfx('pick');
-        } else {
-          // too fast (or under thrust): gravity only bends the path
-          const pull = 18 * (1 - d / reach) * dt;
-          if (d > 1) { sh.vx -= (dx / d) * pull; sh.vy -= (dy / d) * pull; }
-          tooFast = !thrusting;
-        }
+        const ux = d > 1 ? dx / d : 1, uy = d > 1 ? dy / d : 0; // outward from the body
+        const dir = dx * rvy - dy * rvx < 0 ? -1 : 1; // which way round it is already going
+        const slow = Math.max(0.2, Math.min(1, 1 - (speed - CAPTURE_SPEED) / 120));
+        easing = thrusting ? 0 : Math.max(0, Math.min(1, (CAPTURE_SPEED * 1.3 - speed) / (CAPTURE_SPEED * 0.5)));
+        const pull = 60 * (1 - d / reach) * slow * (1 - easing) * dt; // (as the easing takes over, it does gravity's job)
+        sh.vx -= ux * pull; sh.vy -= uy * pull;
+        if (easing > 0) {
+          // the velocity it should have: round the body at orbit speed, drifting in or out toward the ring
+          const drift = Math.max(-25, Math.min(25, (R - d) * 0.8));
+          const wantX = -uy * dir * ORBIT_V + ux * drift, wantY = ux * dir * ORBIT_V + uy * drift, gain = Math.min(1, 1.2 * easing * dt);
+          sh.vx += (wantX - rvx) * gain; sh.vy += (wantY - rvy) * gain;
+          // and the steady inward pull that keeps a circling ship circling
+          const hold = ((ORBIT_V * ORBIT_V) / Math.max(d, R * 0.6)) * Math.min(1, d / (R * 0.6)) * easing * dt; // (fading out near the middle of the body)
+          sh.vx -= ux * hold; sh.vy -= uy * hold;
+          // the nose comes round to the way it is going, at an unhurried rate
+          const along = Math.atan2(sh.vy - bv.y, sh.vx - bv.x), off = Math.atan2(Math.sin(along - sh.angle), Math.cos(along - sh.angle));
+          sh.angle += Math.max(-2.2 * easing * dt, Math.min(2.2 * easing * dt, off));
+          camRef = ref;
+          if (easing >= 1 && Math.abs(d - R) < 2.5 && Math.hypot(wantX - rvx, wantY - rvy) < 5 && Math.abs(off) < 0.2) {
+            // settled: from here it simply keeps going round
+            st.orbit = { ...ref, a: Math.atan2(dy, dx), r: d, dir, w: (dx * rvy - dy * rvx) / (d * d) };
+            orbitPut = null;
+            sfx('pick');
+          }
+        } else tooFast = !thrusting;
         break;
       }
     } else if (st.orbit.kind === 'station') {
@@ -313,6 +330,7 @@ export const spaceMode: Mode = {
         },
       };
     }
+    easeK = easing;
     for (const w of sys.wrecks) {
       if (ss.wrecks.includes(w.i)) continue;
       if (Math.hypot(sh.x - w.x, sh.y - w.y) < 30) prompt = { label: 'SALVAGE WRECK', act: () => { ss.wrecks.push(w.i); sh.vx = sh.vy = 0; push(dialog(wreckEvent(w.seed))); } };
@@ -440,6 +458,7 @@ export const spaceMode: Mode = {
       if (button(W / 2 - w / 2, py, w, 13, label)) prompt.act();
     }
     if (tooFast && Math.floor(st.time * 3) % 2) text('TOO FAST TO ORBIT - SLOW DOWN', W / 2, bannerY + (banner > 0 ? 32 : 0), PAL.y, 1, true);
+    else if (!orbNow && easeK > 0) text('ENTERING ORBIT', W / 2, bannerY + (banner > 0 ? 32 : 0), PAL.l, 1, true);
     if (banner > 0) {
       text(sys.def.name + ' SYSTEM', W / 2, bannerY, PAL.w, 1, true);
       text(sys.star.name, W / 2, bannerY + 10, PAL.s, 1, true);

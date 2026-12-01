@@ -127,7 +127,7 @@ export function combatMode(level: number, ambush: boolean, done: (won: boolean) 
     float(isP, s.room, '-' + s.def.dmg, PAL.r);
     sfx('boom');
     // a hit can set the room alight: torpedoes most of all
-    if (Math.random() < (s.def.pierce ? 0.6 : 0.3)) { def.fire[s.room] = Math.max(def.fire[s.room], 0.5); def.age[s.room] = 0; }
+    if (Math.random() < (s.def.pierce ? 0.5 : 0.22)) { def.fire[s.room] = Math.max(def.fire[s.room], 0.5); def.age[s.room] = 0; }
     if (isP) {
       shake = 0.25;
       for (const h of at(s.room)) { h.c.hp -= 15; if (h.c.hp <= 0) knock(h); }
