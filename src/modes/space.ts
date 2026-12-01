@@ -49,13 +49,17 @@ type OrbitRef = { kind: 'planet' | 'station'; i: number };
 /** How fast the ship goes round, in pixels a second along the orbit. */
 const ORBIT_V = 30;
 /** A body's gravity reaches this far beyond its orbit; a ship inside that is slower than CAPTURE_SPEED (and not thrusting) is drawn into orbit. */
-const GRAVITY_REACH = 50, CAPTURE_SPEED = 55;
+const GRAVITY_REACH = 40, CAPTURE_SPEED = 80; // (the reach is measured from the outside of the orbit band)
 /** how fast a body itself is moving round its star */
 const bodyVel = (b: { orbitR: number; phase: number; speed: number }, time: number) => { const a = b.phase + b.speed * time; return { x: -Math.sin(a) * b.orbitR * b.speed, y: Math.cos(a) * b.orbitR * b.speed }; };
 const orbitBodyOf = (o: OrbitRef) => (o.kind === 'station' ? game.sys.station : game.sys.planets[o.i]) ?? null;
-const orbitRadius = (o: OrbitRef) => (o.kind === 'station' ? 36 : game.sys.planets[o.i].radius + 16);
+/** An orbit can be anywhere in this band round a body: a slow arrival circles close in, a faster one further out. */
+const orbitBand = (o: OrbitRef): [number, number] => { const lo = o.kind === 'station' ? 30 : game.sys.planets[o.i].radius + 10; return [lo, lo + 36]; };
+/** the size of the circle a ship is on (or, for one put straight into orbit, a middling one) */
+const orbitRadius = (o: OrbitRef & { R?: number }) => o.R ?? orbitBand(o)[0] + 12;
 let orbitPut: { x: number; y: number } | null = null; // where the orbit last put the ship (if it is elsewhere, something moved it)
 let camK = 0, camRef: OrbitRef | null = null; // the view slides from the ship to the body it orbits, and back
+let easeTo: (OrbitRef & { R: number; V: number }) | null = null; // the circle a ship being eased in is heading for
 let easeK = 0; // how far into being eased into an orbit the ship is (the view starts to slide across with it)
 let tooFast = false; // inside a gravity field but moving too fast to be caught (the HUD says so)
 let flownT = 0; // seconds of free flight this session (the how-to-fly tips show for the first few)
@@ -64,7 +68,7 @@ export function orbitBody(kind: 'planet' | 'station', i: number) {
   const st = game.st, ref = { kind, i }, body = orbitBodyOf(ref);
   if (!body) { st.orbit = null; return; }
   const c = planetPos(body, st.time), r = orbitRadius(ref);
-  st.orbit = { kind, i, a: -Math.PI / 2, r, dir: 1, w: ORBIT_V / r };
+  st.orbit = { kind, i, a: -Math.PI / 2, r, dir: 1, w: ORBIT_V / r, R: r, v: ORBIT_V };
   st.ship.x = c.x; st.ship.y = c.y - r; st.ship.vx = st.ship.vy = 0;
   orbitPut = null;
 }
@@ -121,7 +125,7 @@ export const spaceMode: Mode = {
     if (orb && (!orbBody || (orbitPut && Math.hypot(sh.x - orbitPut.x, sh.y - orbitPut.y) > 3))) orb = st.orbit = null; // gone, or the ship was moved
     if (orb && orbBody) {
       // gravity eases it in: the distance settles onto the orbit and the turning speed settles to the orbit's own
-      const c = planetPos(orbBody, st.time), R = orbitRadius(orb), wT = (orb.dir * ORBIT_V) / R, r0 = orb.r;
+      const c = planetPos(orbBody, st.time), R = orbitRadius(orb), wT = (orb.dir * (orb.v ?? ORBIT_V)) / R, r0 = orb.r;
       orb.w ??= wT;
       orb.r += (R - orb.r) * Math.min(1, 0.8 * dt);
       orb.w += (wT - orb.w) * Math.min(1, 1.2 * dt);
@@ -280,40 +284,50 @@ export const spaceMode: Mode = {
     let easing = 0; // how strongly the ship is being eased into an orbit right now (0 = not at all)
     if (!st.orbit) {
       // Inside the gravity of a planet or a station. Gravity always pulls: only a little on a fast ship, more on a
-      // slow one. A ship slow enough (and not under thrust) is also steered, gently, onto the orbit - its real
-      // velocity is bent toward the orbit's, so nothing jumps - and once it is on it, it is in orbit.
+      // slow one. A ship slow enough (and not under thrust) is also steered, gently, into a circle round the body -
+      // its real velocity is bent toward the circle's, so nothing jumps. How big a circle depends on how fast it
+      // came in: a slow ship circles close, a faster one further out. Once it is on its circle, it is in orbit.
       const refs: OrbitRef[] = [...(sys.station ? [{ kind: 'station' as const, i: 0 }] : []), ...sys.planets.map((_, i) => ({ kind: 'planet' as const, i }))];
+      let inField = false;
       for (const ref of refs) {
-        const body = orbitBodyOf(ref)!, c = planetPos(body, st.time), dx = sh.x - c.x, dy = sh.y - c.y, d = Math.hypot(dx, dy), R = orbitRadius(ref), reach = R + GRAVITY_REACH;
+        const body = orbitBodyOf(ref)!, c = planetPos(body, st.time), dx = sh.x - c.x, dy = sh.y - c.y, d = Math.hypot(dx, dy), [lo, hi] = orbitBand(ref), reach = hi + GRAVITY_REACH;
         if (d >= reach) continue;
+        inField = true;
         const bv = bodyVel(body, st.time), rvx = sh.vx - bv.x, rvy = sh.vy - bv.y, speed = Math.hypot(rvx, rvy);
         const ux = d > 1 ? dx / d : 1, uy = d > 1 ? dy / d : 0; // outward from the body
         const dir = dx * rvy - dy * rvx < 0 ? -1 : 1; // which way round it is already going
-        const slow = Math.max(0.2, Math.min(1, 1 - (speed - CAPTURE_SPEED) / 120));
+        const depth = 1 - d / reach, slow = Math.max(0.3, Math.min(1, 1 - (speed - CAPTURE_SPEED) / 120));
         easing = thrusting ? 0 : Math.max(0, Math.min(1, (CAPTURE_SPEED * 1.3 - speed) / (CAPTURE_SPEED * 0.5)));
-        const pull = 60 * (1 - d / reach) * slow * (1 - easing) * dt; // (as the easing takes over, it does gravity's job)
+        // gravity, and a little drag from the field: both let go as the easing takes over, and the drag has less
+        // grip the faster the ship is going, so a really fast one is hardly slowed at all
+        const pull = 90 * depth * slow * (1 - easing) * dt;
         sh.vx -= ux * pull; sh.vy -= uy * pull;
+        if (!thrusting) { const drag = 0.6 * depth * Math.max(0, Math.min(1, 1 - (speed - CAPTURE_SPEED) / 100)) * (1 - easing) * dt; sh.vx -= rvx * drag; sh.vy -= rvy * drag; }
         if (easing > 0) {
-          // the velocity it should have: round the body at orbit speed, drifting in or out toward the ring
-          const drift = Math.max(-25, Math.min(25, (R - d) * 0.8));
-          const wantX = -uy * dir * ORBIT_V + ux * drift, wantY = ux * dir * ORBIT_V + uy * drift, gain = Math.min(1, 1.2 * easing * dt);
+          // the circle it is heading for is fixed as the easing begins: its size and its speed from how fast the ship is
+          if (!easeTo || easeTo.kind !== ref.kind || easeTo.i !== ref.i) { const k = Math.min(1, speed / CAPTURE_SPEED); easeTo = { ...ref, R: Math.round(lo + k * (hi - lo)), V: 24 + k * 20 }; }
+          const R = easeTo.R, V = easeTo.V;
+          // the velocity it should have: round the body at the circle's speed, drifting in or out toward the circle
+          const drift = Math.max(-35, Math.min(35, (R - d) * 0.9));
+          const wantX = -uy * dir * V + ux * drift, wantY = ux * dir * V + uy * drift, gain = Math.min(1, 1.6 * easing * dt);
           sh.vx += (wantX - rvx) * gain; sh.vy += (wantY - rvy) * gain;
-          // and the steady inward pull that keeps a circling ship circling
-          const hold = ((ORBIT_V * ORBIT_V) / Math.max(d, R * 0.6)) * Math.min(1, d / (R * 0.6)) * easing * dt; // (fading out near the middle of the body)
+          // and the steady inward pull that keeps a circling ship circling (fading out near the middle of the body)
+          const vt = (dx * rvy - dy * rvx) / Math.max(d, 1), hold = ((vt * vt) / Math.max(d, lo * 0.6)) * Math.min(1, d / (lo * 0.6)) * easing * dt;
           sh.vx -= ux * hold; sh.vy -= uy * hold;
           // the nose comes round to the way it is going, at an unhurried rate
           const along = Math.atan2(sh.vy - bv.y, sh.vx - bv.x), off = Math.atan2(Math.sin(along - sh.angle), Math.cos(along - sh.angle));
           sh.angle += Math.max(-2.2 * easing * dt, Math.min(2.2 * easing * dt, off));
           camRef = ref;
-          if (easing >= 1 && Math.abs(d - R) < 2.5 && Math.hypot(wantX - rvx, wantY - rvy) < 5 && Math.abs(off) < 0.2) {
+          if (easing >= 1 && Math.abs(d - R) < 4 && Math.hypot(wantX - rvx, wantY - rvy) < 5 && Math.abs(off) < 0.25) {
             // settled: from here it simply keeps going round
-            st.orbit = { ...ref, a: Math.atan2(dy, dx), r: d, dir, w: (dx * rvy - dy * rvx) / (d * d) };
-            orbitPut = null;
+            st.orbit = { ...ref, a: Math.atan2(dy, dx), r: d, dir, w: (dx * rvy - dy * rvx) / (d * d), R, v: V };
+            orbitPut = null; easeTo = null;
             sfx('pick');
           }
-        } else tooFast = !thrusting;
+        } else { tooFast = !thrusting; easeTo = null; }
         break;
       }
+      if (!inField) easeTo = null;
     } else if (st.orbit.kind === 'station') {
       prompt = { label: 'DOCK AT ' + sys.station!.name, act: () => { sfx('ui'); push(stationMode()); } };
     } else {
@@ -407,7 +421,8 @@ export const spaceMode: Mode = {
       const n = Math.floor(orbR * 0.9);
       for (let i = 0; i < n; i++) { const a = (i / n) * 6.2832; g.fillRect(Math.round(orbC.x + Math.cos(a) * orbR - camX), Math.round(orbC.y + Math.sin(a) * orbR - camY), 1, 1); }
     }
-    { const me = shipFacing(sh.angle); draw(me, Math.round(sh.x - camX - me.width / 2), Math.round(sh.y - camY - me.height / 2)); }
+    // (placed from the point the view follows, not from the rounded camera: otherwise it trembles by a pixel as it flies)
+    { const me = shipFacing(sh.angle); draw(me, Math.round(W / 2 + (sh.x - fx) - me.width / 2), Math.round(H / 2 + (sh.y - fy) - me.height / 2)); }
 
     // ---- edge markers for things off screen
     const mark = (x: number, y: number, c: string, label: string) => {
