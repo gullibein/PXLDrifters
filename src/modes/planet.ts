@@ -7,7 +7,7 @@ import { RNG, hash2 } from '../core/rng';
 import { game, Mode, push, removeMode, toast, save, progress } from '../game';
 import { PlanetDef, genTerrain, planetPos, tempAt, STORM_TEMP, T, TW, TH, TILE, TILE_INFO, SEA_ROW, isSolid } from '../gen';
 import { Bag, RES, RES_IDS, ResId, STRUCTS, STRUCT_IDS, StructId, OBJECTIVES, MAX_PART, PARTS, PartId } from '../data';
-import { addCargo, bagText, bagTotal, bestSkill, cargoCap, cargoUsed, o2Cap, packCap, planetSave, suitRange, jetBurn, jetLift, jetCharge, drillSpeed, zapper, Struct } from '../state';
+import { addCargo, bagText, bagTotal, bestSkill, cargoCap, cargoUsed, o2Cap, packCap, planetSave, suitRange, jetBurn, jetLift, jetCharge, drillSpeed, zapper, hasZapper, Struct } from '../state';
 import { colonyCatchUp, colonyInfo, colonyStep, colonists } from '../colony';
 import { astronaut, BIOMES, AIRLESS, hills, landedShip, structSprite, tileSet, chip, treeSprite, creatureSprite } from '../art';
 import { dialog, crewRow } from './screens';
@@ -259,10 +259,10 @@ export function planetMode(def: PlanetDef): Mode {
       }
 
       // ---- movement
-      // keys: A/D walk, W or Up fires the jetpack for as long as it is held, X jumps (one square high), S drills, Space shoots
+      // keys: A/D walk, W or Up fires the jetpack for as long as it is held, Space jumps (one square high), S drills, X shoots
       let L = down('ArrowLeft', 'KeyA'), R = down('ArrowRight', 'KeyD'), D = down('ArrowDown', 'KeyS'), J = down('ArrowUp', 'KeyW');
-      const jumpKey = down('KeyX');
-      if (pressed('KeyX')) jumpBuf = 0.12;
+      const jumpKey = down('Space');
+      if (pressed('Space')) jumpBuf = 0.12;
       if (gest.n >= 1) {
         // touch: swipe and keep the finger down - sideways walks (and tunnels), up flies,
         // down drills. The swipe is measured from where the finger started; on a long swipe
@@ -394,7 +394,8 @@ export function planetMode(def: PlanetDef): Mode {
         const side = gest.pts[1].x - (pl.x + 3 - camSeen.x);
         if (Math.abs(side) > 10) pl.face = Math.sign(side);
       }
-      if ((down('Space') || twoFingers) && pl.zapCd <= 0 && !locked) {
+      if ((down('KeyX') || twoFingers) && !locked && !hasZapper(st)) toast('NO ZAPPER - BUY ONE AT A SHIPYARD', PAL.y, 10);
+      if ((down('KeyX') || twoFingers) && pl.zapCd <= 0 && !locked && hasZapper(st)) {
         const gun = zapper(st); // the first zapper is slow, short-ranged and weak
         pl.zapCd = gun.cd;
         zapsFired++;
@@ -771,7 +772,7 @@ export function planetMode(def: PlanetDef): Mode {
   const placeName = (def.site ? def.site.label + ' ON ' : 'PLANET ') + def.name;
   const controlTips = () => touch.on
     ? ['SWIPE AND HOLD: SIDEWAYS TO WALK, UP TO FLY, DOWN TO DRILL', 'TOUCH WITH A SECOND FINGER TO SHOOT']
-    : ['MOVE: A/D   JETPACK: W   JUMP: X', 'ZAP: SPACE   DIG: HOLD S, OR WALK INTO A WALL'];
+    : ['MOVE: A/D   JETPACK: W   JUMP: SPACE', 'ZAP: X   DIG: HOLD S, OR WALK INTO A WALL'];
   /** the things about this place that will hurt: shown on arrival and at the top of the INFO panel */
   const dangers = (): [string, string][] => {
     const [coldLim, hotLim] = suitRange(st), out: [string, string][] = [];
@@ -831,7 +832,7 @@ export function planetMode(def: PlanetDef): Mode {
       const gun = zapper(st);
       const rows: [PartId, string][] = [
         ['drill', `${Math.round(drillSpeed(st) * 100)}% SPEED`],
-        ['zapper', `${(1 / gun.cd).toFixed(1)}/S  REACH ${Math.round(gun.reach / 8)}  HIT ${gun.dmg}`],
+        ['zapper', hasZapper(st) ? `${(1 / gun.cd).toFixed(1)}/S  REACH ${Math.round(gun.reach / 8)}  HIT ${gun.dmg}` : 'NONE YET'],
         ['jetpack', `${(100 / jetBurn(st)).toFixed(1)}S BURST`],
         ['suit', `${coldLim}C TO ${hotLim}C, ${o2Cap(st)}S AIR`],
       ];
@@ -870,7 +871,7 @@ export function planetMode(def: PlanetDef): Mode {
       // ---- the controls
       const keys = touch.on
         ? ['SWIPE AND KEEP YOUR FINGER DOWN:', '  SIDEWAYS TO WALK AND TUNNEL', '  UP TO FLY', '  DOWN TO DRILL', 'A SECOND FINGER SHOOTS', 'TAP BUTTONS AND PROMPTS']
-        : ['A / D: WALK. INTO A WALL: TUNNEL', 'W: JETPACK (HOLD)', 'X: JUMP ONE SQUARE', 'S: DRILL DOWN (HOLD)', 'SPACE: ZAPPER', 'E: USE, PICK UP, LAUNCH', 'B: BUILD   C: BASE   I: INFO'];
+        : ['A / D: WALK. INTO A WALL: TUNNEL', 'W: JETPACK (HOLD)', 'SPACE: JUMP ONE SQUARE', 'S: DRILL DOWN (HOLD)', 'X: ZAPPER', 'E: USE, PICK UP, LAUNCH', 'B: BUILD   C: BASE   I: INFO'];
       for (const k of keys) para(k, PAL.w);
     }
   }

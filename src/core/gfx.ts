@@ -371,6 +371,17 @@ export function press(x: number, y: number, w: number, h: number, def = false): 
   return clicked(x, y, w, h);
 }
 
+/**
+ * A place the keyboard focus can rest on that does nothing when pressed: a greyed-out button. Letting the
+ * focus pass over these keeps the arrow keys moving in straight lines through a grid of buttons.
+ */
+export function rest(x: number, y: number, w: number, h: number) {
+  x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
+  if (!ui.enabled || !ui.nav) return;
+  zones.push({ x, y, w, h, def: false });
+  if (input.kb && focus && sameZone(focus, x, y, w, h)) outline(x - 1, y - 1, w + 2, h + 2, PAL.y);
+}
+
 export function clicked(x: number, y: number, w: number, h: number): boolean {
   if (!ui.enabled) return false;
   if (mouse.clicked && hover(x, y, w, h)) {
@@ -387,7 +398,7 @@ export function button(x: number, y: number, w: number, h: number, label: string
   rect(x, y, w, h, o.off ? PAL.e : o.danger ? (hot ? PAL.o : PAL.r) : o.on ? PAL.t : hot ? PAL.b : PAL.n);
   outline(x, y, w, h, o.off ? PAL.d : o.danger ? (hot ? PAL.w : PAL.o) : hot || o.on ? PAL.a : PAL.c);
   text(fit(String(label).toUpperCase(), w - 3), x + w / 2, y + Math.floor((h - 7) / 2), o.off ? PAL.d : o.color || PAL.w, 1);
-  if (o.off) return false;
+  if (o.off) { rest(x, y, w, h); return false; }
   return press(x, y, w, h, o.def);
 }
 

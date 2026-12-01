@@ -197,6 +197,8 @@ describe('hills, temperature and volcanoes', () => {
   test('starting equipment is poor and every level of it is better than the last', () => {
     const st = newGame('X');
     expect(cargoCap(st)).toBe(30);
+    expect(st.ship.parts.zapper).toBe(0); // unarmed to begin with
+    expect(upgradeCost(st, 'zapper')).toEqual({ cost: 90, need: null });
     expect(st.ship.fuel).toBe(maxFuel(st));
     expect(maxFuel(st)).toBeLessThanOrEqual(10);
     const up = (part: PartId, read: () => number) => [1, 2, 3, 4].map((l) => { st.ship.parts[part] = l; return read(); });

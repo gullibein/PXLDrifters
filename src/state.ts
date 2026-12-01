@@ -33,6 +33,7 @@ export const SHIP_JOBS = ['helm', 'shields', 'weapons', 'engines'];
 export function newGame(seed: string): GameState {
   const parts = {} as Record<PartId, number>;
   for (const p of PART_IDS) parts[p] = 1;
+  parts.zapper = 0; // the astronaut starts unarmed: the first zapper is bought at a shipyard
   const sk = (o: Partial<Record<Skill, number>>) => {
     const s = {} as Record<Skill, number>;
     for (const k of SKILLS) s[k] = o[k] ?? 0;
@@ -70,6 +71,8 @@ export const jetLift = (s: GameState) => [0.7, 0.85, 1, 1.15][lvl(s, 'jetpack')]
 export const jetCharge = (s: GameState) => [7, 9, 12, 16][lvl(s, 'jetpack')];
 /** How fast the drill cuts, as a multiple of a tile's base digging time. */
 export const drillSpeed = (s: GameState) => [0.6, 1.1, 1.8, 2.8][lvl(s, 'drill')];
+/** Has the astronaut got a zapper at all? */
+export const hasZapper = (s: GameState) => (s.ship.parts.zapper ?? 0) >= 1;
 /** The astronaut's gun: seconds between shots, how far a shot carries (pixels), and damage. */
 export const zapper = (s: GameState) => [{ cd: 0.7, reach: 28, dmg: 1 }, { cd: 0.45, reach: 54, dmg: 1 }, { cd: 0.33, reach: 80, dmg: 2 }, { cd: 0.24, reach: 110, dmg: 3 }][lvl(s, 'zapper')];
 /** Temperatures (Celsius) the suit keeps you safe in: the first suit only copes with mild weather. */
@@ -133,6 +136,7 @@ export function planetSave(s: GameState, id: string): PlanetSave {
 export function upgradeCost(s: GameState, p: PartId): { cost: number; need: Bag | null } | null {
   const lvl = s.ship.parts[p];
   if (lvl >= MAX_PART) return null;
+  if (lvl < 1) return { cost: PARTS[p].first ?? 0, need: null }; // buying the first one
   return { cost: PARTS[p].cost[lvl - 1], need: PARTS[p].need[lvl - 1] };
 }
 
