@@ -7,7 +7,7 @@ import { Skill, SKILLS, SKILL_NAME, ResId, RES, RES_IDS, crewName } from './data
 import { addCargo, bestSkill, giveXp, maxFuel, maxHull, shipCrew } from './state';
 import { planetPos } from './gen';
 import { combatMode } from './modes/combat';
-import { spaceMode, placeShipNear } from './modes/space';
+import { spaceMode, orbitBody } from './modes/space';
 import { dialog } from './modes/screens';
 
 /** cancel = the walk-away choice: pressing Esc picks it. A node with a single choice is closed by Esc too. */
@@ -180,9 +180,7 @@ export function shipLost(why: string) {
   st.credits = Math.floor(st.credits * 0.8);
   for (const k of RES_IDS) st.cargo[k] = Math.floor((st.cargo[k] ?? 0) / 2);
   st.landed = null;
-  const stn = game.sys.station ?? game.sys.planets[0];
-  const p = planetPos(stn, st.time);
-  placeShipNear(p.x, p.y, 70);
+  orbitBody(game.sys.station ? 'station' : 'planet', 0); // towed into orbit round the station
   for (const c of shipCrew(st)) c.hp = Math.max(c.hp, 50);
   sfx('bad');
   setRoot(spaceMode);

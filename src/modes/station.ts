@@ -27,29 +27,33 @@ export function stationMode(): Mode {
   };
   const leave = () => { removeMode(self); save(); };
   const self: Mode = {
+    overlay: true, // the space outside stays in view behind the panel
     update() {
       if (pressed('Escape')) leave();
     },
     draw() {
       setTouchBtns([]);
       const W = view.w, H = view.h, slim = narrow();
-      const w = Math.min(316, W - 4), h = slim ? H - 4 : Math.min(176, H - 4), x = Math.floor((W - w) / 2), y = Math.floor((H - h) / 2);
-      const inner = w - 12;
-      rect(0, 0, W, H, '#14152a');
-      for (let i = 0; i < 40; i++) rect((i * 61) % W, (i * 37) % H, 1, 1, PAL.e);
-      panel(x, y, w, h, stn.name);
+      // The panel sits under the flight HUD (which goes on showing credits, cargo, hull and fuel) and leaves the
+      // space outside in view round it wherever the screen has room.
+      const hud = slim ? 22 : 12;
+      const w = slim ? Math.min(W - 4, Math.max(176, W - 24)) : Math.min(288, W - 32), h = slim ? Math.min(H - hud - 6, 284) : Math.min(164, H - hud - 4);
+      const x = Math.floor((W - w) / 2), y = hud + 2, inner = w - 12;
+      rect(0, hud, W, H - hud, 'rgba(12,13,24,0.5)');
+      // clicking outside the panel undocks, like the UNDOCK button
+      if (ui.enabled && mouse.clicked && !hover(x, y, w, h)) { mouse.clicked = false; return leave(); }
+      panel(x, y, w, h, slim ? stn.name : stn.name.replace(/ STATION$/, ''));
       ui.nav = true;
-      const status = `~${Math.floor(st.credits)}   CARGO ${cargoUsed(st)}/${cargoCap(st)}`;
-      // wide: credits in the title bar, tabs and UNDOCK on one row.
-      // narrow: UNDOCK in the title bar, credits on their own line, three tabs across the full width.
-      const tabY = y + (slim ? 27 : 16), tabW = slim ? Math.floor((inner - 4) / 3) : 60;
-      ['MARKET', 'SHIPYARD', 'CANTINA'].forEach((t, i) => {
-        if (button(x + 6 + i * (tabW + 2), tabY, tabW, 12, t, { on: tab === i })) { tab = i; sfx('ui'); }
+      // tabs: on their own row in a narrow view, in the title bar otherwise
+      const TABS = ['MARKET', 'SHIPYARD', 'CANTINA'], tabW = Math.floor((inner - 4) / 3), wideW = [44, 56, 50];
+      let tx = x + w - 50 - (wideW[0] + wideW[1] + wideW[2] + 4);
+      TABS.forEach((t, i) => {
+        const hit = slim ? button(x + 6 + i * (tabW + 2), y + 16, tabW, 12, t, { on: tab === i }) : button(tx, y + 2, wideW[i], 11, t, { on: tab === i });
+        tx += wideW[i] + 2;
+        if (hit) { tab = i; sfx('ui'); }
       });
-      if (slim ? button(x + w - 46, y + 2, 44, 11, 'UNDOCK') : button(x + w - 62, y + 16, 56, 12, 'UNDOCK')) return leave();
-      if (slim) text(status, x + 6, y + 16, PAL.y);
-      else text(status, x + w - 6, y + 4, PAL.y, 2);
-      let ry = tabY + 17;
+      if (button(x + w - 46, y + 2, 44, 11, 'UNDOCK')) return leave();
+      let ry = slim ? y + 33 : y + 18;
       if (tab === 0) {
         if (!mouse.down) holdId = '';
         const canBuy = (r: ResId) => r !== 'relic' && r !== 'bio';
@@ -59,7 +63,6 @@ export function stationMode(): Mode {
         const total = RES_IDS.reduce((n, r) => n + qty[r]! * (buying ? buyAt(r) : sellAt(r)), 0);
         const room = cargoCap(st) - cargoUsed(st);
         // SELL / BUY switch on the left, the button that does the deal on the right
-        if (!slim) ry -= 2;
         (['SELL', 'BUY'] as const).forEach((m, i) => {
           if (button(x + 6 + i * 36, ry, 34, 12, m, { on: buying === (i === 1) }) && buying !== (i === 1)) { buying = i === 1; clearQty(); sfx('ui'); }
         });
@@ -119,11 +122,11 @@ export function stationMode(): Mode {
           if (slim) ry += 2;
         });
         if (!tip) tip = buying && count > room ? (slim ? 'NOT ENOUGH ROOM IN THE CARGO BAY' : 'CARGO BAY IS FULL') : buying && total > st.credits ? 'NOT ENOUGH CREDITS' : slim ? 'PRICE FOR ONE. GREEN = GOOD DEAL, ORANGE = POOR' : '';
-        if (slim) wrap(tip, inner).slice(0, 2).forEach((l, i) => text(l, x + 6, y + h - 21 + i * 9, tipCol));
+        if (slim) { const lines = wrap(tip, inner).slice(0, 2), ty = y + h - 3 - lines.length * 9; if (ry <= ty) lines.forEach((l, i) => text(l, x + 6, ty + i * 9, tipCol)); }
         else text(tip, cx, headY, tipCol);
       } else if (tab === 1) {
         const hullNeed = maxHull(st) - Math.ceil(st.ship.hull), fuelNeed = Math.ceil(maxFuel(st) - st.ship.fuel - 0.05);
-        const half = slim ? Math.floor((inner - 4) / 2) : 148;
+        const half = Math.floor((inner - 4) / 2);
         if (button(x + 6, ry, half, 12, hullNeed > 0 ? (slim ? `REPAIR ~${hullNeed * 4}` : `REPAIR HULL ~${hullNeed * 4}`) : slim ? 'HULL OK' : 'HULL IS FINE', { off: hullNeed <= 0 || st.credits < 4 })) {
           const n = Math.min(hullNeed, Math.floor(st.credits / 4)); st.credits -= n * 4; st.ship.hull = Math.ceil(st.ship.hull) + n; sfx('good');
         }
@@ -135,6 +138,7 @@ export function stationMode(): Mode {
         // one line per part: name, level pips, then the price button. Materials it also needs go on a short line
         // underneath. One column in a narrow view, two side by side otherwise.
         const cols = slim ? 1 : 2, cw = Math.floor((inner - 4 * (cols - 1)) / cols), perCol = Math.ceil(PART_IDS.length / cols), top = ry;
+        let rowsEnd = ry;
         PART_IDS.forEach((p, i) => {
           if (i % perCol === 0) ry = top;
           const cx = x + 6 + Math.floor(i / perCol) * (cw + 4);
@@ -153,11 +157,13 @@ export function stationMode(): Mode {
               sfx('good');
               toast(PARTS[p].name + ' UPGRADED!', PAL.l);
             }
-          } else text('MAXED OUT', cx + 86, ry + 1, PAL.y);
+          } else text(cw - 86 < 56 ? 'MAXED' : 'MAXED OUT', cx + 86, ry + 1, PAL.y);
           if (hot(cx, ry, cw, rowH)) tip = PARTS[p].desc;
           ry += rowH;
+          rowsEnd = Math.max(rowsEnd, ry);
         });
-        wrap(tip, inner).slice(0, slim ? 2 : 1).forEach((l, i) => text(l, x + 6, y + h - (slim ? 21 : 11) + i * 9, PAL.s));
+        ry = rowsEnd;
+        { const lines = wrap(tip, inner).slice(0, slim ? 2 : 1), ty = y + h - 3 - lines.length * 9; if (ry <= ty) lines.forEach((l, i) => text(l, x + 6, ty + i * 9, PAL.s)); }
       } else {
         text('CREW FOR HIRE', x + 6, ry, PAL.s);
         text(`YOUR CREW ${st.crew.length}/8`, x + w - 6, ry, PAL.s, 2);

@@ -14,7 +14,7 @@ import { dialog, crewRow } from './screens';
 import { SKILL_SHORT } from '../data';
 import { portrait } from '../art';
 import { relicEvent } from '../events';
-import { placeShipNear } from './space';
+import { placeShipNear, orbitBody } from './space';
 import { makeWildlife } from './wildlife';
 import { ALIENS } from '../aliens';
 
@@ -155,8 +155,10 @@ export function planetMode(def: PlanetDef): Mode {
     deposit();
     ps.lastT = st.time;
     st.landed = null;
-    const p = planetPos(def, st.time);
-    placeShipNear(p.x, p.y, def.radius + 34);
+    // back up to orbit round the planet
+    const pi = game.sys.planets.findIndex((q) => def.id.startsWith(q.id + '@') || def.id === q.id);
+    if (pi >= 0) orbitBody('planet', pi);
+    else { const p = planetPos(def, st.time); placeShipNear(p.x, p.y, def.radius + 34); }
     sfx('jump');
     removeMode(self);
     save();

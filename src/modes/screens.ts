@@ -125,6 +125,7 @@ export function galaxyMap(): Mode {
           st.stats.jumps++;
           enterSystem(sel);
           resetSpace();
+          st.orbit = null;
           const a = Math.atan2(cur.y - s.y, cur.x - s.x); // arrive on the side you came from
           st.ship.x = Math.cos(a) * (game.sys.radius - 350); st.ship.y = Math.sin(a) * (game.sys.radius - 350);
           st.ship.vx = st.ship.vy = 0; st.ship.angle = a + Math.PI;
@@ -182,7 +183,7 @@ export function crewCard(c: { id: number; name: string; species: number; hue: nu
   });
 }
 /** How many crew cards fit side by side: three, or two on a very narrow screen. */
-export const cardCols = (w: number) => (w >= 300 ? 3 : 2);
+export const cardCols = (w: number) => (w >= 280 ? 3 : 2);
 
 export function shipScreen(): Mode {
   let tab = 0, off = 0; // off = first crew member shown when there are more than fit

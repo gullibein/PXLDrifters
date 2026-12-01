@@ -9,7 +9,7 @@ import { RES, ResId } from '../data';
 import { suitRange } from '../state';
 import { planetMapCanvas, MAP_CELL, shipFacing, flagSprite } from '../art';
 import { planetMode } from './planet';
-import { placeShipNear } from './space';
+import { orbitBody } from './space';
 
 export function descentMode(planet: PlanetDef): Mode {
   const st = game.st, C = MAP_CELL, WW = MW * C, WH = MH * C;
@@ -26,8 +26,7 @@ export function descentMode(planet: PlanetDef): Mode {
   game.dbg.siteAt = (cx: number, cy: number) => siteAt(planet, cx, cy);
 
   const backToOrbit = () => {
-    const p = planetPos(planet, st.time);
-    placeShipNear(p.x, p.y, planet.radius + 34);
+    if (!st.orbit) orbitBody('planet', game.sys.planets.indexOf(planet)); // (normally still in orbit from before)
     removeMode(self);
   };
   const land = () => {

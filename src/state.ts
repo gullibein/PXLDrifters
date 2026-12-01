@@ -19,6 +19,8 @@ export interface GameState {
   sysSave: Record<number, SysSave>; planets: Record<string, PlanetSave>;
   stats: { mined: number; sold: number; landings: number; dug: number; kills: number; jumps: number; hires: number };
   obj: number; objDone: number[]; blueprints: number; landed: string | null;
+  /** the planet (by index in its system) or station the ship is orbiting: a = angle round it, r = distance, dir = which way round */
+  orbit: { kind: 'planet' | 'station'; i: number; a: number; r: number; dir: number } | null;
   /** life forms the astronaut has been close enough to log: `planet id:name` */
   lifeLog: string[];
 }
@@ -47,7 +49,7 @@ export function newGame(seed: string): GameState {
     ],
     nextId: 2, sys: 0, visited: [0], sysSave: {}, planets: {},
     stats: { mined: 0, sold: 0, landings: 0, dug: 0, kills: 0, jumps: 0, hires: 0 },
-    obj: 0, objDone: [], blueprints: 0, landed: null, lifeLog: [],
+    obj: 0, objDone: [], blueprints: 0, landed: null, lifeLog: [], orbit: null,
   };
 }
 

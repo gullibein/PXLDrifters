@@ -82,6 +82,7 @@ function migrate(st: GameState) {
   st.ship.x = st.ship.y = st.ship.vx = st.ship.vy = 0;
   st.objDone ??= [];
   st.lifeLog ??= [];
+  st.orbit ??= null;
   st.v = 2;
 }
 export function enterSystem(id: number) {

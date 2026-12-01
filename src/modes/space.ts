@@ -42,6 +42,29 @@ export function resetSpace() {
   loadedSys = -1;
 }
 
+// ---------------------------------------------------------------- orbits
+// Fly into a planet or a station and the ship settles into orbit round it. Landing, docking and gas scooping
+// are done from orbit; thrusting leaves it.
+type OrbitRef = { kind: 'planet' | 'station'; i: number };
+/** How fast the ship goes round, in pixels a second along the orbit. */
+const ORBIT_V = 30;
+const orbitBodyOf = (o: OrbitRef) => (o.kind === 'station' ? game.sys.station : game.sys.planets[o.i]) ?? null;
+const orbitRadius = (o: OrbitRef) => (o.kind === 'station' ? 36 : game.sys.planets[o.i].radius + 16);
+let orbitBlock: OrbitRef | null = null; // the body just left: it does not catch the ship again until it has flown clear
+let orbitPut: { x: number; y: number } | null = null; // where the orbit last put the ship (if it is elsewhere, something moved it)
+let camK = 0, camRef: OrbitRef | null = null; // the view slides from the ship to the body it orbits, and back
+let wantLeave = false, twoWas = false;
+let flownT = 0; // seconds of free flight this session (the how-to-fly tips show for the first few)
+/** Put the ship straight into orbit (after a launch, an undocking, a tow...). */
+export function orbitBody(kind: 'planet' | 'station', i: number) {
+  const st = game.st, ref = { kind, i }, body = orbitBodyOf(ref);
+  if (!body) { st.orbit = null; return; }
+  const c = planetPos(body, st.time), r = orbitRadius(ref);
+  st.orbit = { kind, i, a: -Math.PI / 2, r, dir: 1 };
+  st.ship.x = c.x; st.ship.y = c.y - r; st.ship.vx = st.ship.vy = 0;
+  orbitPut = null; orbitBlock = null;
+}
+
 function puff(x: number, y: number, n: number, c: string, sp = 40) {
   for (let i = 0; i < n; i++) {
     const a = Math.random() * 6.28, v = Math.random() * sp;
@@ -65,9 +88,8 @@ export const spaceMode: Mode = {
     if (loadedSys !== game.sys.def.id) loadSystem();
     const st = game.st;
     if (st.ship.x === 0 && st.ship.y === 0) {
-      const stn = game.sys.station;
-      const p = stn ? planetPos(stn, st.time) : planetPos(game.sys.planets[0], st.time);
-      placeShipNear(p.x, p.y, 90);
+      // a new game begins in orbit round the station
+      orbitBody(game.sys.station ? 'station' : 'planet', 0);
     }
     // resume a save made while standing on a planet
     if (st.landed) {
@@ -88,50 +110,78 @@ export const spaceMode: Mode = {
     fireCd -= dt; bumpCd -= dt; banner -= dt; scoopCd -= dt; edgeWarn -= dt;
     if ((autosave += dt) > 20) { autosave = 0; save(); }
 
+    // ---- orbit: the ship goes round the body it has been caught by, until it thrusts away
+    const twoNow = gest.n >= 2, leaveKey = pressed('ArrowUp', 'KeyW') || (twoNow && !twoWas) || wantLeave;
+    twoWas = twoNow; wantLeave = false;
+    let orb = st.orbit;
+    const orbBody = orb && orbitBodyOf(orb);
+    if (orb && (!orbBody || (orbitPut && Math.hypot(sh.x - orbitPut.x, sh.y - orbitPut.y) > 3))) orb = st.orbit = null; // gone, or the ship was moved
+    if (orb && orbBody) {
+      const c = planetPos(orbBody, st.time), R = orbitRadius(orb);
+      orb.r += (R - orb.r) * Math.min(1, 4 * dt);
+      orb.a += orb.dir * (ORBIT_V / R) * dt;
+      sh.x = c.x + Math.cos(orb.a) * orb.r; sh.y = c.y + Math.sin(orb.a) * orb.r;
+      sh.angle = orb.a + (orb.dir * Math.PI) / 2; // nose along the orbit
+      sh.vx = sh.vy = 0;
+      orbitPut = { x: sh.x, y: sh.y };
+      camRef = { kind: orb.kind, i: orb.i };
+      if (leaveKey) {
+        // off along the way it was already going
+        sh.vx = Math.cos(sh.angle) * ORBIT_V * 2; sh.vy = Math.sin(sh.angle) * ORBIT_V * 2;
+        orbitBlock = camRef; orb = st.orbit = null; orbitPut = null;
+        sfx('ui');
+      }
+    } else orbitPut = null;
+    camK += ((st.orbit ? 1 : 0) - camK) * Math.min(1, 5 * dt);
+    const orbiting = !!st.orbit;
+    if (!orbiting) flownT += dt;
+
     // ---- flight
-    const eng = sh.parts.engine, turn = 2.3 + 0.5 * sh.parts.gyro, acc = 70 + 28 * eng, vmax = 170 + 35 * eng;
-    if (down('ArrowLeft', 'KeyA')) sh.angle -= turn * dt;
-    sh.angle += gest.dx * view.scale * SWIPE_TURN; // touch: swipe sideways to turn
-    if (down('ArrowRight', 'KeyD')) sh.angle += turn * dt;
-    const thrust = down('ArrowUp', 'KeyW') || gest.n >= 2, dry = sh.fuel <= 0; // touch: two fingers down = thrust
-    if (thrust) {
-      // an empty tank is never a dead end: emergency thrusters give a quarter of the push
-      const a = acc * (dry ? 0.25 : 1);
-      sh.vx += Math.cos(sh.angle) * a * dt;
-      sh.vy += Math.sin(sh.angle) * a * dt;
-      sh.fuel = Math.max(0, sh.fuel - FUEL_BURN * dt);
-      if (Math.random() < (dry ? 0.2 : 0.7))
-        parts.push({ x: sh.x - Math.cos(sh.angle) * 7, y: sh.y - Math.sin(sh.angle) * 7, vx: sh.vx - Math.cos(sh.angle) * 50 + (Math.random() - 0.5) * 20, vy: sh.vy - Math.sin(sh.angle) * 50 + (Math.random() - 0.5) * 20, t: 0.3, c: Math.random() < 0.5 ? PAL.y : PAL.o });
-    }
-    const brake = down('ArrowDown', 'KeyS');
-    if (brake && Math.hypot(sh.vx, sh.vy) > 4) sh.fuel = Math.max(0, sh.fuel - FUEL_BURN * 0.5 * dt);
-    if (dry) toast('OUT OF FUEL! LIMPING ON EMERGENCY THRUSTERS', PAL.r, 25);
-    else if (sh.fuel < 3) toast('FUEL IS LOW - REFUEL AT A STATION', PAL.y, 90);
-    const damp = Math.max(0, 1 - (brake ? 2.2 : 0.05) * dt);
-    sh.vx *= damp; sh.vy *= damp;
-    const sp = Math.hypot(sh.vx, sh.vy);
-    if (sp > vmax) { sh.vx *= vmax / sp; sh.vy *= vmax / sp; }
-    sh.x += sh.vx * dt; sh.y += sh.vy * dt;
-    const dC = Math.hypot(sh.x, sh.y);
-    if (dC > sys.radius) {
-      sh.vx -= (sh.x / dC) * 120 * dt; sh.vy -= (sh.y / dC) * 120 * dt;
-      if (edgeWarn <= 0) { toast('EDGE OF THE SYSTEM - PRESS M TO JUMP AWAY', PAL.y); edgeWarn = 8; }
-    }
-    if (dC < sys.star.r + 30) {
-      sh.hull -= 3 * dt;
-      toast('TOO CLOSE TO THE STAR!', PAL.r);
-      if (sh.hull <= 0) { shipLost('Your ship melted a little. A lot, actually.'); return; }
+    if (!orbiting) {
+      const eng = sh.parts.engine, turn = 2.3 + 0.5 * sh.parts.gyro, acc = 70 + 28 * eng, vmax = 170 + 35 * eng;
+      if (down('ArrowLeft', 'KeyA')) sh.angle -= turn * dt;
+      sh.angle += gest.dx * view.scale * SWIPE_TURN; // touch: swipe sideways to turn
+      if (down('ArrowRight', 'KeyD')) sh.angle += turn * dt;
+      const thrust = down('ArrowUp', 'KeyW') || gest.n >= 2, dry = sh.fuel <= 0; // touch: two fingers down = thrust
+      if (thrust) {
+        // an empty tank is never a dead end: emergency thrusters give a quarter of the push
+        const a = acc * (dry ? 0.25 : 1);
+        sh.vx += Math.cos(sh.angle) * a * dt;
+        sh.vy += Math.sin(sh.angle) * a * dt;
+        sh.fuel = Math.max(0, sh.fuel - FUEL_BURN * dt);
+        if (Math.random() < (dry ? 0.2 : 0.7))
+          parts.push({ x: sh.x - Math.cos(sh.angle) * 7, y: sh.y - Math.sin(sh.angle) * 7, vx: sh.vx - Math.cos(sh.angle) * 50 + (Math.random() - 0.5) * 20, vy: sh.vy - Math.sin(sh.angle) * 50 + (Math.random() - 0.5) * 20, t: 0.3, c: Math.random() < 0.5 ? PAL.y : PAL.o });
+      }
+      const brake = down('ArrowDown', 'KeyS');
+      if (brake && Math.hypot(sh.vx, sh.vy) > 4) sh.fuel = Math.max(0, sh.fuel - FUEL_BURN * 0.5 * dt);
+      if (dry) toast('OUT OF FUEL! LIMPING ON EMERGENCY THRUSTERS', PAL.r, 25);
+      else if (sh.fuel < 3) toast('FUEL IS LOW - REFUEL AT A STATION', PAL.y, 90);
+      const damp = Math.max(0, 1 - (brake ? 2.2 : 0.05) * dt);
+      sh.vx *= damp; sh.vy *= damp;
+      const sp = Math.hypot(sh.vx, sh.vy);
+      if (sp > vmax) { sh.vx *= vmax / sp; sh.vy *= vmax / sp; }
+      sh.x += sh.vx * dt; sh.y += sh.vy * dt;
+      const dC = Math.hypot(sh.x, sh.y);
+      if (dC > sys.radius) {
+        sh.vx -= (sh.x / dC) * 120 * dt; sh.vy -= (sh.y / dC) * 120 * dt;
+        if (edgeWarn <= 0) { toast('EDGE OF THE SYSTEM - PRESS M TO JUMP AWAY', PAL.y); edgeWarn = 8; }
+      }
+      if (dC < sys.star.r + 30) {
+        sh.hull -= 3 * dt;
+        toast('TOO CLOSE TO THE STAR!', PAL.r);
+        if (sh.hull <= 0) { shipLost('Your ship melted a little. A lot, actually.'); return; }
+      }
     }
 
     // ---- mining laser
     // on a touch screen the mining laser fires by itself when a rock is lined up
     let lined = false;
-    if (touch.on)
+    if (touch.on && !orbiting)
       for (const a of asts) {
         const dx = a.x - sh.x, dy = a.y - sh.y, d = Math.hypot(dx, dy);
         if (d < 150 && Math.abs(Math.atan2(Math.sin(Math.atan2(dy, dx) - sh.angle), Math.cos(Math.atan2(dy, dx) - sh.angle))) < 0.2 + 8 / d) { lined = true; break; }
       }
-    if ((down('Space') || lined) && fireCd <= 0) {
+    if ((down('Space') || lined) && fireCd <= 0 && !orbiting) {
       fireCd = 0.28;
       bolts.push({ x: sh.x + Math.cos(sh.angle) * 8, y: sh.y + Math.sin(sh.angle) * 8, vx: sh.vx + Math.cos(sh.angle) * 280, vy: sh.vy + Math.sin(sh.angle) * 280, t: 0.55 });
       sfx('shoot');
@@ -208,7 +258,7 @@ export const spaceMode: Mode = {
         p.calm = 25;
         push(dialog(pirateEvent(p.def.level, (won) => {
           if (won) { ss.pirates.push(p.def.i); pirates = pirates.filter((q) => q !== p); puff(p.x, p.y, 20, PAL.o, 80); }
-          else placeShipNear(sh.x, sh.y, 60);
+          else { st.orbit = null; placeShipNear(sh.x, sh.y, 60); }
         })));
         return;
       }
@@ -216,25 +266,34 @@ export const spaceMode: Mode = {
 
     // ---- what can we interact with?
     prompt = null;
-    if (sys.station) {
-      const sp2 = planetPos(sys.station, st.time);
-      if (Math.hypot(sh.x - sp2.x, sh.y - sp2.y) < 46) prompt = { label: 'DOCK AT ' + sys.station.name, act: () => { sh.vx = sh.vy = 0; sfx('ui'); push(stationMode()); } };
-    }
-    for (const p of sys.planets) {
-      const pp = planetPos(p, st.time);
-      if (Math.hypot(sh.x - pp.x, sh.y - pp.y) < p.radius + 14) {
-        if (p.landable) prompt = { label: 'LAND ON ' + p.name, act: () => { sh.vx = sh.vy = 0; landOn(p); } };
-        else prompt = {
-          label: 'SCOOP GAS FROM ' + p.name,
-          act: () => {
-            if (scoopCd > 0) return toast('SCOOP IS RECHARGING', PAL.s);
-            const n = addCargo(st, 'gas', 4);
-            scoopCd = 30;
-            toast(n ? `SCOOPED ${n} GAS` : 'CARGO BAY FULL', n ? PAL.a : PAL.y);
-            if (n) sfx('pick');
-          },
-        };
+    if (!st.orbit) {
+      // flying into a planet or a station: caught into orbit round it
+      const refs: OrbitRef[] = [...(sys.station ? [{ kind: 'station' as const, i: 0 }] : []), ...sys.planets.map((_, i) => ({ kind: 'planet' as const, i }))];
+      for (const ref of refs) {
+        const c = planetPos(orbitBodyOf(ref)!, st.time), dx = sh.x - c.x, dy = sh.y - c.y, d = Math.hypot(dx, dy), reach = orbitRadius(ref) + 8;
+        if (orbitBlock && orbitBlock.kind === ref.kind && orbitBlock.i === ref.i) { if (d > reach + 14) orbitBlock = null; continue; }
+        if (d < reach) {
+          st.orbit = { ...ref, a: Math.atan2(dy, dx), r: d, dir: dx * sh.vy - dy * sh.vx < 0 ? -1 : 1 }; // keep going round the way it came in
+          orbitPut = null;
+          sfx('pick');
+          break;
+        }
       }
+    } else if (st.orbit.kind === 'station') {
+      prompt = { label: 'DOCK AT ' + sys.station!.name, act: () => { sfx('ui'); push(stationMode()); } };
+    } else {
+      const p = sys.planets[st.orbit.i];
+      if (p.landable) prompt = { label: 'LAND ON ' + p.name, act: () => landOn(p) };
+      else prompt = {
+        label: 'SCOOP GAS FROM ' + p.name,
+        act: () => {
+          if (scoopCd > 0) return toast('SCOOP IS RECHARGING', PAL.s);
+          const n = addCargo(st, 'gas', 4);
+          scoopCd = 30;
+          toast(n ? `SCOOPED ${n} GAS` : 'CARGO BAY FULL', n ? PAL.a : PAL.y);
+          if (n) sfx('pick');
+        },
+      };
     }
     for (const w of sys.wrecks) {
       if (ss.wrecks.includes(w.i)) continue;
@@ -247,7 +306,11 @@ export const spaceMode: Mode = {
 
   draw() {
     const st = game.st, sh = st.ship, sys = game.sys, W = view.w, H = view.h;
-    const camX = sh.x - W / 2, camY = sh.y - H / 2;
+    // the view follows the ship; in orbit it slides across to the planet or station, and the ship circles it
+    let fx = sh.x, fy = sh.y;
+    const camBody = camK > 0.002 && camRef ? orbitBodyOf(camRef) : null;
+    if (camBody) { const c = planetPos(camBody, st.time); fx += (c.x - sh.x) * camK; fy += (c.y - sh.y) * camK; }
+    const camX = Math.round(fx - W / 2), camY = Math.round(fy - H / 2);
     rect(0, 0, W, H, '#0c0d18');
     // parallax starfield, hashed per cell so it is endless and stable
     for (let layer = 0; layer < 3; layer++) {
@@ -301,11 +364,18 @@ export const spaceMode: Mode = {
       { const ps = pirateFacing(p.angle); draw(ps, Math.round(p.x - camX - ps.width / 2), Math.round(p.y - camY - ps.height / 2)); }
       if (p.calm <= 0 && Math.hypot(sh.x - p.x, sh.y - p.y) < 340 && Math.floor(st.time * 4) % 2) text('!', p.x - camX, p.y - camY - 16, PAL.r, 1);
     }
-    { const me = shipFacing(sh.angle); draw(me, Math.round(W / 2 - me.width / 2), Math.round(H / 2 - me.height / 2)); }
+    const orbNow = st.orbit, orbC = orbNow ? planetPos(orbitBodyOf(orbNow)!, st.time) : null, orbR = orbNow ? orbitRadius(orbNow) : 0;
+    if (orbNow && orbC) {
+      // the orbit, as a dotted ring
+      g.fillStyle = PAL.d;
+      const n = Math.floor(orbR * 0.9);
+      for (let i = 0; i < n; i++) { const a = (i / n) * 6.2832; g.fillRect(Math.round(orbC.x + Math.cos(a) * orbR - camX), Math.round(orbC.y + Math.sin(a) * orbR - camY), 1, 1); }
+    }
+    { const me = shipFacing(sh.angle); draw(me, Math.round(sh.x - camX - me.width / 2), Math.round(sh.y - camY - me.height / 2)); }
 
     // ---- edge markers for things off screen
     const mark = (x: number, y: number, c: string, label: string) => {
-      const dx = x - sh.x, dy = y - sh.y;
+      const dx = x - fx, dy = y - fy;
       if (Math.abs(dx) < W / 2 - 4 && Math.abs(dy) < H / 2 - 4) return;
       const k = Math.min((W / 2 - 8) / Math.abs(dx || 1), (H / 2 - 22) / Math.abs(dy || 1));
       const mx = W / 2 + dx * k, my = H / 2 + dy * k;
@@ -344,18 +414,25 @@ export const spaceMode: Mode = {
     for (const p of pirates) rect(mx + p.x * sc, my + p.y * sc, 1, 1, PAL.r);
     if (Math.floor(st.time * 3) % 2) rect(Math.max(mx - mr, Math.min(mx + mr, mx + sh.x * sc)), Math.max(my - mr, Math.min(my + mr, my + sh.y * sc)), 1, 1, PAL.w);
 
+    // in orbit: what you can do here, and the way out - both under the ring
+    const py = orbNow ? Math.min(Math.round(H / 2 + orbR + 9), H - 32) : H / 2 + 22;
+    if (orbNow && banner <= 0) text('ORBITING ' + (orbNow.kind === 'station' ? sys.station!.name : sys.planets[orbNow.i].name), W / 2, Math.max(bannerY, Math.round(H / 2 - orbR - 16)), PAL.w, 1, true);
     if (prompt) {
       const label = (touch.on ? '' : 'E: ') + prompt.label, w = Math.min(W - 8, textW(label) + 10);
-      if (button(W / 2 - w / 2, H / 2 + 22, w, 13, label)) prompt.act();
+      if (button(W / 2 - w / 2, py, w, 13, label)) prompt.act();
+    }
+    if (orbNow) {
+      const label = touch.on ? 'LEAVE ORBIT' : 'W: LEAVE ORBIT', w = textW(label) + 10;
+      if (button(W / 2 - w / 2, py + 15, w, 13, label)) wantLeave = true;
     }
     if (banner > 0) {
       text(sys.def.name + ' SYSTEM', W / 2, bannerY, PAL.w, 1, true);
       text(sys.star.name, W / 2, bannerY + 10, PAL.s, 1, true);
       text(sys.def.danger ? 'DANGER ' + '!'.repeat(sys.def.danger) : 'SAFE SPACE', W / 2, bannerY + 20, sys.def.danger ? PAL.o : PAL.l, 1, true);
     }
-    if (st.time < 25) {
+    if (flownT < 25 && st.time < 900 && !orbNow) {
       // how to fly, above the minimap and the brake button
-      const tips = touch.on ? ['SWIPE SIDEWAYS TO TURN', 'HOLD TWO FINGERS TO THRUST', 'THE LASER FIRES AT ROCKS AHEAD'] : ['TURN: A/D   THRUST: W', 'BRAKE: S   LASER: SPACE', 'M: STAR MAP   C: SHIP + CREW'];
+      const tips = touch.on ? ['SWIPE SIDEWAYS TO TURN', 'HOLD TWO FINGERS TO THRUST', 'THE LASER FIRES AT ROCKS AHEAD', 'FLY INTO A PLANET OR STATION TO ORBIT IT'] : ['TURN: A/D   THRUST: W', 'BRAKE: S   LASER: SPACE', 'M: STAR MAP   C: SHIP + CREW', 'FLY INTO A PLANET OR STATION TO ORBIT IT'];
       const help = tips.flatMap((l) => wrap(l, W - 8)), low = W < 380 || touch.on ? 58 : 4;
       help.forEach((l, i) => text(l, W < 380 || touch.on ? W / 2 : (W - 52) / 2, H - low - (help.length - i) * 10, PAL.s, 1, true));
     }
