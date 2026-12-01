@@ -1,5 +1,5 @@
 // Space station: market (shared economy), shipyard (upgrades), cantina (crew for hire).
-import { view, rect, text, wrap, panel, button, hot, hover, ui, narrow, PAL } from '../core/gfx';
+import { view, rect, text, textW, wrap, panel, button, hot, hover, ui, narrow, PAL } from '../core/gfx';
 import { pressed, setTouchBtns, mouse } from '../core/input';
 import { sfx } from '../core/audio';
 import { game, Mode, removeMode, toast, progress, save } from '../game';
@@ -77,14 +77,21 @@ export function stationMode(): Mode {
           progress();
         }
         ry += slim ? 16 : 15;
-        // goods by category: one column in a narrow view, two side by side otherwise
-        const cw = slim ? inner : Math.floor((inner - 4) / 2), pitch = slim ? 12 : 10, bh = slim ? 10 : 9, ex = cw - 150;
+        // goods by category: one column in a narrow view, two side by side otherwise.
+        // Each row reads: name, TOTAL (how many you have), PRICE (for one), then the - n + buttons at the right edge.
+        const cw = slim ? inner : Math.floor((inner - 4) / 2), pitch = slim ? 12 : 10, bh = slim ? 10 : 9;
+        const xP = cw - 62, xT = Math.max(60, xP - 35); // right edges of the price and total columns
+        // the column headings share the MINERALS line when the column is wide enough, else they get a line of their own
+        const inline = textW('MINERALS') + 4 + textW('TOTAL') + 6 + textW('PRICE') <= xP;
+        const heads = (hx: number, hy: number) => { text('TOTAL', hx + Math.min(xT, xP - textW('PRICE') - 4), hy, PAL.s, 2); text('PRICE', hx + xP, hy, PAL.s, 2); };
         let tip = '', tipCol: string = PAL.s;
+        if (!inline) { for (let c = 0; c < (slim ? 1 : 2); c++) heads(x + 6 + c * (cw + 4), ry); ry += 9; }
         const top = ry;
         let cx = x + 6;
         RES_GROUPS.forEach(([title, ids], gi) => {
           if (!slim && gi === 2) { cx += cw + 4; ry = top; } // second column
           text(title, cx, ry, PAL.y);
+          if (inline && gi === 0) heads(cx, ry);
           ry += slim ? 10 : 9;
           for (const r of ids) {
             const have = Math.floor(st.cargo[r] ?? 0), n = qty[r]!, price = buying ? buyAt(r) : sellAt(r), on = buying ? canBuy(r) : have > 0;
@@ -92,15 +99,15 @@ export function stationMode(): Mode {
             const goodDeal = buying ? cheap : dear, badDeal = buying ? dear : cheap;
             rect(cx, ry + 2, 5, 5, RES[r].color);
             text(RES[r].short, cx + 7, ry + 1, on ? PAL.w : PAL.d);
-            text(String(have), cx + 62 + Math.floor(ex / 2), ry + 1, have ? PAL.w : PAL.d, 2);
+            text(String(have), cx + xT, ry + 1, have ? PAL.w : PAL.d, 2);
             if (!buying || canBuy(r)) {
-              text('~' + price, cx + 88 + ex, ry + 1, goodDeal ? PAL.l : badDeal ? PAL.o : on ? PAL.w : PAL.s, 2);
+              text('~' + price, cx + xP, ry + 1, goodDeal ? PAL.l : badDeal ? PAL.o : on ? PAL.w : PAL.s, 2);
               const more = buying ? total + price <= st.credits && count < room : n < have;
-              if (stepper(r + '-', cx + 91 + ex, ry, 10, bh, '-', n <= 0)) { qty[r] = n - 1; sfx('ui'); }
-              text(String(n), cx + 109 + ex, ry + 1, n ? PAL.y : PAL.d, 1);
-              if (stepper(r + '+', cx + 118 + ex, ry, 10, bh, '+', !more)) { qty[r] = n + 1; sfx('ui'); }
-              if (!buying && button(cx + 130 + ex, ry, 20, bh, 'ALL', { off: have < 1, on: have > 0 && n === have })) { qty[r] = n === have ? 0 : have; sfx('ui'); }
-            } else text('NOT SOLD', cx + 150 + ex, ry + 1, PAL.d, 2);
+              if (stepper(r + '-', cx + cw - 59, ry, 10, bh, '-', n <= 0)) { qty[r] = n - 1; sfx('ui'); }
+              text(String(n), cx + cw - 41, ry + 1, n ? PAL.y : PAL.d, 1);
+              if (stepper(r + '+', cx + cw - 32, ry, 10, bh, '+', !more)) { qty[r] = n + 1; sfx('ui'); }
+              if (!buying && button(cx + cw - 20, ry, 20, bh, 'ALL', { off: have < 1, on: have > 0 && n === have })) { qty[r] = n === have ? 0 : have; sfx('ui'); }
+            } else text('NOT SOLD', cx + cw, ry + 1, PAL.d, 2);
             if (hot(cx, ry, cw, pitch - 1) && (goodDeal || badDeal)) {
               tip = buying ? (goodDeal ? RES[r].name + ' IS CHEAP HERE' : RES[r].name + ' IS EXPENSIVE HERE') : goodDeal ? 'THIS STATION PAYS WELL FOR ' + RES[r].name : 'POOR PRICE HERE - TRY ANOTHER STATION';
               tipCol = goodDeal ? PAL.l : PAL.o;
