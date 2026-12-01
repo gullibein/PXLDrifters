@@ -29,24 +29,6 @@ export const shipSprite = () => memo('ship', () => sprite([
   'rr.ddsssdd.rr',
   'r...dd.dd...r',
 ]));
-/** The player's ship drawn pointing up and to the right. With quarter turns of the two drawings that makes eight. */
-const shipDiagonal = () => memo('shipNE', () => sprite([
-  '...............',
-  '...............',
-  '..........www..',
-  '.......wwwssw..',
-  '.....wwsaaasw..',
-  'rrrwwsssacaw...',
-  'rrdddsssaaaw...',
-  '..dssssssssw...',
-  '..dsssssssw....',
-  '..ddssssssw....',
-  '..ddssssdw.....',
-  '....ddssdw.....',
-  '....dddddr.....',
-  '........rr.....',
-  '........rr.....',
-]));
 export const pirateSprite = () => memo('pirate', () => sprite([
   '......r......',
   '.....rpr.....',
@@ -79,7 +61,7 @@ const pirateDiagonal = () => memo('pirateNE', () => sprite([
 ]));
 
 /**
- * A ship pointing along `heading` (radians, 0 = right, clockwise). Ships are drawn by hand in eight
+ * A pirate ship pointing along `heading` (radians, 0 = right, clockwise). It is drawn by hand in eight
  * directions; in between, the nearest drawing is turned by a small step (never more than 22.5 degrees),
  * so the picture always stays close to a hand-drawn one.
  */
@@ -93,7 +75,160 @@ function facing(key: string, up: Cv, diagonal: Cv, heading: number): Cv {
   const base = Math.floor((idx + 1) / 4) % 8, extra = idx - Math.floor((idx + 1) / 4) * 4; // -1, 0, 1 or 2 steps past the drawing
   return rotated(eight[base], (extra / STEPS) * Math.PI * 2, STEPS);
 }
-export const shipFacing = (heading: number) => facing('ship8', shipSprite(), shipDiagonal(), heading);
+/** The player's ship, hand-drawn turning through its first 45 degrees: pointing up, then every 11.25 degrees clockwise.
+ * (art/ship-turning.png is the sheet these came from.) Each is 23x23 with the ship's middle on the middle pixel. */
+const SHIP_TURN: string[][] = [
+  [
+    '.......................',
+    '.......................',
+    '.......................',
+    '.......................',
+    '.......................',
+    '...........w...........',
+    '..........wsw..........',
+    '.........wsssw.........',
+    '.........saaas.........',
+    '........wsacasw........',
+    '........ssaaass........',
+    '........sssssss........',
+    '.......wsssssssw.......',
+    '.......sdsssssds.......',
+    '......rsdsssssdsr......',
+    '.....rrsdsssssdsrr.....',
+    '.....rr.ddsssdd.rr.....',
+    '.....r...dd.dd...r.....',
+    '.......................',
+    '.......................',
+    '.......................',
+    '.......................',
+    '.......................',
+  ],
+  [
+    '.......................',
+    '.......................',
+    '.......................',
+    '.......................',
+    '.......................',
+    '............ww.........',
+    '...........wsw.........',
+    '..........ssssw........',
+    '.........wsaass........',
+    '........ssacass........',
+    '........ssaaasw........',
+    '.......wsssssss........',
+    '.......sdssssss........',
+    '.....rrdsssssssw.......',
+    '....rrsdsssssdss.......',
+    '....rr.ddssssdsr.......',
+    '....r...dsssddsrr......',
+    '........dd.dd..rr......',
+    '................r......',
+    '.......................',
+    '.......................',
+    '.......................',
+    '.......................',
+  ],
+  [
+    '.......................',
+    '.......................',
+    '.......................',
+    '.......................',
+    '.......................',
+    '..............w........',
+    '...........swws........',
+    '..........sssssw.......',
+    '.........wsaassw.......',
+    '.........ssacass.......',
+    '.......wsssaaass.......',
+    '.......ssssssssw.......',
+    '....rrsdsssssss........',
+    '....rrsdsssssss........',
+    '...rr.ddsssssds........',
+    '.......dsssssds........',
+    '.......ddssddsr........',
+    '..........ddd.rr.......',
+    '..............rr.......',
+    '..............r........',
+    '.......................',
+    '.......................',
+    '.......................',
+  ],
+  [
+    '.......................',
+    '.......................',
+    '.......................',
+    '.......................',
+    '.......................',
+    '...............w.......',
+    '............wwss.......',
+    '..........wsssssw......',
+    '.........sssaaasw......',
+    '........wsssacasw......',
+    '...rrrrwssssaass.......',
+    '....rrssdsssssss.......',
+    '......sdssssssss.......',
+    '......dsssssssw........',
+    '......dssssssdw........',
+    '.......dssdsdsr........',
+    '........dsddsrr........',
+    '.........dd..rr........',
+    '.............rr........',
+    '..............r........',
+    '.......................',
+    '.......................',
+    '.......................',
+  ],
+  [
+    '.......................',
+    '.......................',
+    '.......................',
+    '.......................',
+    '.......................',
+    '.......................',
+    '............sswww......',
+    '..........wsssssw......',
+    '.........sssaaasw......',
+    '...rrrrsssssacass......',
+    '....rrssdsssaaass......',
+    '......sdssssssss.......',
+    '.....ddssssssssw.......',
+    '.....dsssssssss........',
+    '......dsssssdw.........',
+    '........sssdsw.........',
+    '........dsdssr.........',
+    '.........dd.rr.........',
+    '............rr.........',
+    '.............r.........',
+    '.......................',
+    '.......................',
+    '.......................',
+  ],
+];
+/** A square sprite mirrored in its rising diagonal: something pointing up comes out pointing right. */
+function mirrorDiagonal(src: Cv): Cv {
+  const n = src.width, [c, x] = mk(n, n);
+  const from = src.getContext('2d')!.getImageData(0, 0, n, n), to = x.createImageData(n, n);
+  for (let j = 0; j < n; j++)
+    for (let i = 0; i < n; i++) {
+      const sI = (j * n + i) * 4, dI = ((n - 1 - i) * n + (n - 1 - j)) * 4;
+      for (let k = 0; k < 4; k++) to.data[dI + k] = from.data[sI + k];
+    }
+  x.putImageData(to, 0, 0);
+  return c;
+}
+/**
+ * The player's ship in 32 directions, every one a pixel-for-pixel copy of a hand-drawn frame: the five drawn
+ * ones cover 0 to 45 degrees, their mirror images in the diagonal cover 45 to 90, and quarter turns do the rest.
+ */
+const shipFrames = () => {
+  const eighth = (i: number) => memo('shipTurn' + i, () => (i <= 4 ? sprite(SHIP_TURN[i]) : mirrorDiagonal(sprite(SHIP_TURN[8 - i]))));
+  return Array.from({ length: 32 }, (_, i) => memo('shipDir' + i, () => {
+    let c = eighth(i % 8);
+    for (let k = 0; k < Math.floor(i / 8); k++) c = turn90(c);
+    return c;
+  }));
+};
+export const shipFacing = (heading: number) => shipFrames()[((Math.round(((heading + Math.PI / 2) / (Math.PI * 2)) * 32) % 32) + 32) % 32];
 export const pirateFacing = (heading: number) => facing('pirate8', pirateSprite(), pirateDiagonal(), heading);
 
 export const wreckSprite = () => memo('wreck', () => sprite([

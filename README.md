@@ -39,9 +39,10 @@ On a touch screen:
 
 The whole game is drawn on one grid of game pixels, the same on every screen, with each
 game pixel a whole number of real screen pixels. The mouse pointer is drawn on that grid
-too. Nothing is spun freely: ships are drawn by hand in eight directions and in between
-the nearest drawing is turned by a small step (at most 22.5 degrees) with a pixel-art
-rotation that never blends colours; stations do not turn at all. Normally the grid is at least 320x180. A phone held upright keeps the same big pixels
+too. Nothing is spun freely. Your ship has 32 directions, every one a pixel-for-pixel copy of a
+hand-drawn frame: five drawn frames cover the first 45 degrees (`art/ship-turning.png`),
+their mirror images cover the next 45, and quarter turns do the rest. Pirate ships are
+drawn in eight directions with a small pixel-art turn in between; stations do not turn at all. Normally the grid is at least 320x180. A phone held upright keeps the same big pixels
 with a narrower grid instead (at least 180 wide and 300 tall), and every panel has a
 narrow layout for it: tabs on their own row, one thing per line, buttons that carry the
 prices, the two ships in a battle stacked one above the other.
