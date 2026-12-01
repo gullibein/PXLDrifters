@@ -81,6 +81,7 @@ function migrate(st: GameState) {
   for (const k in st.sysSave) st.sysSave[k].ast = [];
   st.ship.x = st.ship.y = st.ship.vx = st.ship.vy = 0;
   st.objDone ??= [];
+  st.lifeLog ??= [];
   st.v = 2;
 }
 export function enterSystem(id: number) {

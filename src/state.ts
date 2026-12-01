@@ -19,6 +19,8 @@ export interface GameState {
   sysSave: Record<number, SysSave>; planets: Record<string, PlanetSave>;
   stats: { mined: number; sold: number; landings: number; dug: number; kills: number; jumps: number; hires: number };
   obj: number; objDone: number[]; blueprints: number; landed: string | null;
+  /** life forms the astronaut has been close enough to log: `planet id:name` */
+  lifeLog: string[];
 }
 
 export const SAVE_KEY = 'pxldrifters-save';
@@ -45,7 +47,7 @@ export function newGame(seed: string): GameState {
     ],
     nextId: 2, sys: 0, visited: [0], sysSave: {}, planets: {},
     stats: { mined: 0, sold: 0, landings: 0, dug: 0, kills: 0, jumps: 0, hires: 0 },
-    obj: 0, objDone: [], blueprints: 0, landed: null,
+    obj: 0, objDone: [], blueprints: 0, landed: null, lifeLog: [],
   };
 }
 
@@ -60,7 +62,10 @@ export const packCap = (s: GameState) => 8 + 6 * (s.ship.parts.suit - 1);
 export const o2Cap = (s: GameState) => [35, 70, 110, 160][lvl(s, 'suit')];
 export const reactorCap = (s: GameState) => 2 + 2 * s.ship.parts.reactor;
 /** Jetpack fuel (out of a 100-unit tank) burned per second of flight: the first jetpack only manages a short burst. */
-export const jetBurn = (s: GameState) => [70, 40, 22, 12][lvl(s, 'jetpack')];
+export const jetBurn = (s: GameState) => [110, 60, 30, 14][lvl(s, 'jetpack')];
+/** How hard the jetpack pushes (1 = the standard pack) and how fast its tank refills while you stand on the ground. */
+export const jetLift = (s: GameState) => [0.7, 0.85, 1, 1.15][lvl(s, 'jetpack')];
+export const jetCharge = (s: GameState) => [7, 9, 12, 16][lvl(s, 'jetpack')];
 /** How fast the drill cuts, as a multiple of a tile's base digging time. */
 export const drillSpeed = (s: GameState) => [0.6, 1.1, 1.8, 2.8][lvl(s, 'drill')];
 /** The astronaut's gun: seconds between shots, how far a shot carries (pixels), and damage. */

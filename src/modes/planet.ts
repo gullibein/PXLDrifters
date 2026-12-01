@@ -7,7 +7,7 @@ import { RNG, hash2 } from '../core/rng';
 import { game, Mode, push, removeMode, toast, save, progress } from '../game';
 import { PlanetDef, genTerrain, planetPos, tempAt, STORM_TEMP, T, TW, TH, TILE, TILE_INFO, SEA_ROW, isSolid } from '../gen';
 import { Bag, RES, RES_IDS, ResId, STRUCTS, STRUCT_IDS, StructId, OBJECTIVES, MAX_PART, PARTS, PartId } from '../data';
-import { addCargo, bagText, bagTotal, bestSkill, cargoCap, cargoUsed, o2Cap, packCap, planetSave, suitRange, jetBurn, drillSpeed, zapper, Struct } from '../state';
+import { addCargo, bagText, bagTotal, bestSkill, cargoCap, cargoUsed, o2Cap, packCap, planetSave, suitRange, jetBurn, jetLift, jetCharge, drillSpeed, zapper, Struct } from '../state';
 import { colonyCatchUp, colonyInfo, colonyStep, colonists } from '../colony';
 import { astronaut, BIOMES, AIRLESS, hills, landedShip, structSprite, tileSet, chip, treeSprite, creatureSprite } from '../art';
 import { dialog, crewRow } from './screens';
@@ -25,6 +25,8 @@ const SLIP = 6, SLIP_SPEED = 90;
 const JUMP_H = 9.5;
 /** Seconds the red damage tint takes to fade in and out again. */
 const FLASH = 0.35;
+/** How close (pixels) the astronaut must stand to a creature to log it. */
+const LOG_RANGE = 26;
 /** Touch: how far (screen points of finger travel) a swipe must go to count, and how far its start point lets the finger get ahead. */
 const SWIPE_MIN_PT = 9, SWIPE_REACH_PT = 28;
 interface Part { x: number; y: number; vx: number; vy: number; t: number; c: string }
@@ -69,7 +71,6 @@ export function planetMode(def: PlanetDef): Mode {
   let openBase = false; // open the base panel on the next frame (so the key that asked for it does not also press a button in it)
   let jumpBuf = 0; // a jump pressed a moment before landing still counts
   let lastHp = 100, flashT = 9; // damage flash: time since the red tint last started
-  let sureT = 0; // the RESCUE button asks once more before it acts
   let infoTab = 0;
   let slipUp = false; // she is being eased up into an opening beside her (so the easing carries on once a jump's speed is spent)
   const camSeen = { x: 0, y: 0 }; // where the camera was when last drawn (to read finger positions) // the "backpack full" notice shows once each time it fills up
@@ -306,8 +307,8 @@ export function planetMode(def: PlanetDef): Mode {
       else {
         pl.vy = Math.min(270, pl.vy + grav * dt);
         // the jetpack lifts her up to its top speed; a jump may briefly be faster than that
-        const top = 85 / Math.sqrt(def.gravity);
-        if (jet && pl.vy > -top) pl.vy = Math.max(-top, pl.vy - (grav + 150 / Math.sqrt(def.gravity)) * dt);
+        const lift = jetLift(st), top = (85 * lift) / Math.sqrt(def.gravity);
+        if (jet && pl.vy > -top) pl.vy = Math.max(-top, pl.vy - (grav + (150 * lift) / Math.sqrt(def.gravity)) * dt);
       }
       // The astronaut is exactly as tall as a tunnel and nearly as wide, so without help she
       // would have to line up to the pixel. Instead she is eased round corners: `slip` is how
@@ -411,6 +412,13 @@ export function planetMode(def: PlanetDef): Mode {
       zaps = zaps.filter((z) => z.t > 0);
 
       wild.update(dt);
+      // standing close to a creature logs its kind (the LIFE tab of the INFO panel lists what has been logged)
+      for (const c of crits) {
+        if (c.hp <= 0 || st.lifeLog.includes(lifeKey(c.lf)) || Math.hypot(c.x + c.w / 2 - pl.x - 3, c.y + c.h / 2 - pl.y - 4) > LOG_RANGE) continue;
+        st.lifeLog.push(lifeKey(c.lf));
+        toast('LIFE FORM LOGGED: ' + c.lf.name, PAL.l);
+        sfx('pick');
+      }
 
       // ---- interactions
       const here = tileAt(cx, cy), habitat = inStruct(['habitat']);
@@ -499,10 +507,10 @@ export function planetMode(def: PlanetDef): Mode {
       for (const p of smoke) { p.x += p.vx * dt; p.y += p.vy * dt; p.t -= dt; }
       smoke = smoke.filter((p) => p.t > 0);
       if (safe) pl.hp = Math.min(100, pl.hp + 12 * dt);
-      if (!jet) pl.jet = Math.min(100, pl.jet + (safe ? 60 : pl.ground ? 12 : 0) * dt);
+      if (!jet) pl.jet = Math.min(100, pl.jet + (safe ? 60 : pl.ground ? jetCharge(st) : 0) * dt);
       if (pl.hp <= 0) rescue();
       // taking damage tints the whole screen red for a moment; under steady damage, once a second
-      flashT += dt; sureT -= dt;
+      flashT += dt;
       if (pl.hp < lastHp - 1e-6 && flashT >= FLASH + 1) flashT = 0;
       lastHp = pl.hp;
 
@@ -703,11 +711,8 @@ export function planetMode(def: PlanetDef): Mode {
         rect(ax + 2, ay, 1, 5, PAL.s); rect(ax, ay + 3, 5, 1, PAL.s); rect(ax + 1, ay + 4, 3, 1, PAL.s); rect(ax + 2, ay + 5, 1, 1, PAL.s);
         text(`${depth * 2}M`, ax + 8, ay, PAL.s, 0, !slim);
       }
-      // RESCUE: for when you are stuck. The same rescue as running out of health, without the wait; it asks twice.
-      if (!nearShip() && !panelOpen() && button(2, top + 2, 44, 11, sureT > 0 ? 'SURE?' : 'RESCUE', { danger: true })) {
-        if (sureT > 0) { sureT = 0; ui = 'none'; rescue(); }
-        else { sureT = 3; toast('RESCUE COSTS YOUR BACKPACK AND 20 CREDITS. PRESS AGAIN TO GO', PAL.o); }
-      }
+      // RESCUE: for when you are stuck. The same rescue as running out of health, without the wait.
+      if (!nearShip() && !panelOpen() && button(2, top + 2, 44, 11, 'RESCUE', { danger: true })) { ui = 'none'; rescue(); }
       const hudBottom = top + 15;
       if (stormOn) text(def.weather + '!', W / 2, hudBottom + 2, PAL.o, 1, true);
       else if (def.storm > 0 && stormT < 6 && Math.floor(time * 3) % 2) text(def.weather + ' COMING...', W / 2, hudBottom + 2, PAL.y, 1, true);
@@ -759,6 +764,7 @@ export function planetMode(def: PlanetDef): Mode {
     },
   };
 
+  const lifeKey = (lf: { name: string }) => def.id.split('@')[0] + ':' + lf.name; // logged per planet, whichever site you met it at
   const panelOpen = () => ui === 'colony' || ui === 'info';
   const placeName = (def.site ? def.site.label + ' ON ' : 'PLANET ') + def.name;
   const controlTips = () => touch.on
@@ -837,9 +843,14 @@ export function planetMode(def: PlanetDef): Mode {
       para(`BACKPACK: ${packN()}/${packCap(st)}   SHIP CARGO: ${cargoUsed(st)}/${cargoCap(st)}`, PAL.s);
       para('BETTER GEAR IS SOLD AT A STATION SHIPYARD', PAL.d);
     } else if (infoTab === 3) {
-      // ---- the creatures of this place, each with its picture
-      const seen = def.fauna.filter((f, i) => def.fauna.findIndex((q) => q.name === f.name) === i);
-      if (!seen.length) para('NO LIFE HAS BEEN SEEN HERE', PAL.s);
+      // ---- the creatures of this world that you have logged, each with its picture
+      const kinds = def.fauna.filter((f, i) => def.fauna.findIndex((q) => q.name === f.name) === i), seen = kinds.filter((f) => st.lifeLog.includes(lifeKey(f)));
+      if (!kinds.length) para('NO LIFE HERE', PAL.s);
+      else {
+        para(`${seen.length} OF ${kinds.length} LIFE FORMS LOGGED HERE`, PAL.w);
+        if (seen.length < kinds.length) para('STAND CLOSE TO A CREATURE TO LOG IT', PAL.d);
+        ry += 3;
+      }
       for (const lf of seen) {
         if (ry + 12 > bottom) break;
         const sp = creatureSprite(lf, Math.floor(time * 3) % 2, false), top = ry;

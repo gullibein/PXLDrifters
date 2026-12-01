@@ -191,7 +191,8 @@ describe('hills, temperature and volcanoes', () => {
     const burns = [1, 2, 3, 4].map((l) => { st.ship.parts.jetpack = l; return jetBurn(st); });
     for (let i = 1; i < 4; i++) expect(burns[i]).toBeLessThan(burns[i - 1]);
     expect(100 / burns[0]).toBeLessThan(3);
-    expect(100 / burns[3]).toBeGreaterThan(8);
+    expect(100 / burns[0]).toBeLessThan(1.2); // barely a hop
+    expect(100 / burns[3]).toBeGreaterThan(6);
   });
   test('starting equipment is poor and every level of it is better than the last', () => {
     const st = newGame('X');
