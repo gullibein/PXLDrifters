@@ -60,6 +60,7 @@ const orbitRadius = (o: OrbitRef & { R?: number }) => o.R ?? orbitBand(o)[0] + 1
 let orbitPut: { x: number; y: number } | null = null; // where the orbit last put the ship (if it is elsewhere, something moved it)
 let camK = 0, camRef: OrbitRef | null = null; // the view slides from the ship to the body it orbits, and back
 let easeTo: (OrbitRef & { R: number; V: number }) | null = null; // the circle a ship being eased in is heading for
+let escaping: OrbitRef | null = null; // the body whose orbit was just broken: its gravity lets the ship go until it is clear
 let easeK = 0; // how far into being eased into an orbit the ship is (the view starts to slide across with it)
 let tooFast = false; // inside a gravity field but moving too fast to be caught (the HUD says so)
 let flownT = 0; // seconds of free flight this session (the how-to-fly tips show for the first few)
@@ -70,7 +71,7 @@ export function orbitBody(kind: 'planet' | 'station', i: number) {
   const c = planetPos(body, st.time), r = orbitRadius(ref);
   st.orbit = { kind, i, a: -Math.PI / 2, r, dir: 1, w: ORBIT_V / r, R: r, v: ORBIT_V };
   st.ship.x = c.x; st.ship.y = c.y - r; st.ship.vx = st.ship.vy = 0;
-  orbitPut = null;
+  orbitPut = null; escaping = null;
 }
 
 function puff(x: number, y: number, n: number, c: string, sp = 40) {
@@ -141,8 +142,10 @@ export const spaceMode: Mode = {
       camRef = { kind: orb.kind, i: orb.i };
       if (thrusting) {
         // thrust breaks orbit: off along the way it was already going, at the speed it was going
-        const v = Math.abs(orb.r * orb.w), bv = bodyVel(orbBody, st.time);
+        // (with a push from the orbit itself - and the body's gravity lets go of it until it is clear)
+        const v = Math.abs(orb.r * orb.w) + 30, bv = bodyVel(orbBody, st.time);
         sh.vx = Math.cos(sh.angle) * v + bv.x; sh.vy = Math.sin(sh.angle) * v + bv.y;
+        escaping = { kind: orb.kind, i: orb.i };
         orb = st.orbit = null; orbitPut = null;
       }
     } else orbitPut = null;
@@ -291,7 +294,9 @@ export const spaceMode: Mode = {
       let inField = false;
       for (const ref of refs) {
         const body = orbitBodyOf(ref)!, c = planetPos(body, st.time), dx = sh.x - c.x, dy = sh.y - c.y, d = Math.hypot(dx, dy), [lo, hi] = orbitBand(ref), reach = hi + GRAVITY_REACH;
-        if (d >= reach) continue;
+        const leaving = !!escaping && escaping.kind === ref.kind && escaping.i === ref.i;
+        if (d >= reach) { if (leaving) escaping = null; continue; }
+        if (leaving) break; // on its way out: nothing holds it back
         inField = true;
         const bv = bodyVel(body, st.time), rvx = sh.vx - bv.x, rvy = sh.vy - bv.y, speed = Math.hypot(rvx, rvy);
         const ux = d > 1 ? dx / d : 1, uy = d > 1 ? dy / d : 0; // outward from the body
@@ -300,7 +305,7 @@ export const spaceMode: Mode = {
         easing = thrusting ? 0 : Math.max(0, Math.min(1, (CAPTURE_SPEED * 1.3 - speed) / (CAPTURE_SPEED * 0.5)));
         // gravity, and a little drag from the field: both let go as the easing takes over, and the drag has less
         // grip the faster the ship is going, so a really fast one is hardly slowed at all
-        const pull = 90 * depth * slow * (1 - easing) * dt;
+        const pull = thrusting ? 0 : 90 * depth * slow * (1 - easing) * dt; // (engines on: the ship goes where it is pointed)
         sh.vx -= ux * pull; sh.vy -= uy * pull;
         if (!thrusting) { const drag = 0.6 * depth * Math.max(0, Math.min(1, 1 - (speed - CAPTURE_SPEED) / 100)) * (1 - easing) * dt; sh.vx -= rvx * drag; sh.vy -= rvy * drag; }
         if (easing > 0) {
