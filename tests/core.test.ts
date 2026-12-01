@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { genGalaxy, genSystem, genTerrain, genPlanetMap, siteAt, siteDef, siteFromKey, defaultCell, BASE_JUMP, JUMP_PER_ENGINE, T, TW, TH, MW, MH, REGION, SEA_ROW, SURFACE_Y, tempAt, isSolid, stationPrices, PlanetDef, Site } from '../src/gen';
-import { newGame, addCargo, cargoCap, cargoUsed, planetSave, checkObjective, upgradeCost, suitRange, jetBurn } from '../src/state';
+import { newGame, addCargo, cargoCap, cargoUsed, planetSave, checkObjective, upgradeCost, suitRange, jetBurn, maxFuel, o2Cap, drillSpeed, zapper } from '../src/state';
+import { PartId } from '../src/data';
 import { colonyInfo, colonyStep, colonyCatchUp } from '../src/colony';
 import { RES, RES_IDS } from '../src/data';
 import { ALIENS, ALIEN_KINDS } from '../src/aliens';
@@ -174,15 +175,40 @@ describe('hills, temperature and volcanoes', () => {
   });
   test('a better suit survives a wider range of temperatures', () => {
     const st = newGame('X');
-    expect(suitRange(st)).toEqual([-30, 50]);
-    st.ship.parts.suit = 3;
-    expect(suitRange(st)).toEqual([-80, 100]);
+    const first = suitRange(st);
+    expect(first[1] - first[0]).toBeLessThan(50); // the first suit only copes with mild weather
+    let last = first;
+    for (const l of [2, 3, 4]) {
+      st.ship.parts.suit = l;
+      const r = suitRange(st);
+      expect(r[0]).toBeLessThan(last[0]);
+      expect(r[1]).toBeGreaterThan(last[1]);
+      last = r;
+    }
   });
-  test('a better jetpack burns less fuel', () => {
+  test('a better jetpack burns less fuel, and the first one only manages a short burst', () => {
     const st = newGame('X');
     const burns = [1, 2, 3, 4].map((l) => { st.ship.parts.jetpack = l; return jetBurn(st); });
     for (let i = 1; i < 4; i++) expect(burns[i]).toBeLessThan(burns[i - 1]);
-    expect(100 / burns[0]).toBeGreaterThan(4); // a full tank gives several seconds of flight
+    expect(100 / burns[0]).toBeLessThan(3);
+    expect(100 / burns[3]).toBeGreaterThan(8);
+  });
+  test('starting equipment is poor and every level of it is better than the last', () => {
+    const st = newGame('X');
+    expect(cargoCap(st)).toBe(30);
+    expect(st.ship.fuel).toBe(maxFuel(st));
+    expect(maxFuel(st)).toBeLessThanOrEqual(10);
+    const up = (part: PartId, read: () => number) => [1, 2, 3, 4].map((l) => { st.ship.parts[part] = l; return read(); });
+    const rising = (v: number[]) => v.every((n, i) => i === 0 || n > v[i - 1]);
+    expect(rising(up('cargo', () => cargoCap(st)))).toBe(true);
+    expect(rising(up('tank', () => maxFuel(st)))).toBe(true);
+    expect(rising(up('suit', () => o2Cap(st)))).toBe(true);
+    expect(rising(up('drill', () => drillSpeed(st)))).toBe(true);
+    expect(rising(up('zapper', () => zapper(st).reach))).toBe(true);
+    expect(rising(up('zapper', () => 1 / zapper(st).cd))).toBe(true);
+    expect(drillSpeed(st)).toBeGreaterThan(2);
+    st.ship.parts.drill = 1;
+    expect(drillSpeed(st)).toBeLessThan(1);
   });
   test('lava worlds are always volcanic and only some others are', () => {
     for (const p of planets) if (p.type === 'lava') expect(p.volcanic).toBeGreaterThan(0.5);

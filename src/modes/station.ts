@@ -120,22 +120,22 @@ export function stationMode(): Mode {
         if (button(x + 10 + half, ry, half, 12, fuelNeed > 0 ? `REFUEL ~${fuelNeed * 5}` : slim ? 'TANK FULL' : 'TANK IS FULL', { off: fuelNeed <= 0 || st.credits < 5 })) {
           const n = Math.min(fuelNeed, Math.floor(st.credits / 5)); st.credits -= n * 5; st.ship.fuel = Math.min(maxFuel(st), st.ship.fuel + n); sfx('good');
         }
-        ry += 16;
-        let tip = st.blueprints ? 'ANCIENT BLUEPRINT: YOUR NEXT UPGRADE COSTS NO CREDITS' : '';
-        for (const p of PART_IDS) {
+        ry += 14;
+        let tip = st.blueprints ? 'BLUEPRINT: YOUR NEXT UPGRADE COSTS NO CREDITS' : '';
+        // one line per part: name, level pips, then the price button. Materials it also needs go on a short line
+        // underneath. One column in a narrow view, two side by side otherwise.
+        const cols = slim ? 1 : 2, cw = Math.floor((inner - 4 * (cols - 1)) / cols), perCol = Math.ceil(PART_IDS.length / cols), top = ry;
+        PART_IDS.forEach((p, i) => {
+          if (i % perCol === 0) ry = top;
+          const cx = x + 6 + Math.floor(i / perCol) * (cw + 4);
           const lvl = st.ship.parts[p], up = upgradeCost(st, p);
-          // one line per part: name, level pips, then the upgrade button filling the rest of the row.
-          // In a narrow view the button carries the price alone and any materials go on a line underneath.
-          const px = slim ? x + 62 : x + 66, bx = px + 4 * 6 + (slim ? 4 : 6), bw = x + w - 6 - bx;
-          text(PARTS[p].name, x + 6, ry + 1, PAL.w);
-          for (let i = 0; i < MAX_PART; i++) rect(px + i * 6, ry + 1, 5, 7, i < lvl ? PAL.l : PAL.e);
-          let rowH = slim ? 12 : 10;
+          text(PARTS[p].name, cx, ry + 1, PAL.w);
+          for (let k = 0; k < MAX_PART; k++) rect(cx + 57 + k * 6, ry + 1, 5, 7, k < lvl ? PAL.l : PAL.e);
+          let rowH = 11;
           if (up) {
             const cost = st.blueprints ? 0 : up.cost, hasNeed = hasBag(st.cargo, up.need), ok = st.credits >= cost && hasNeed;
-            const price = st.blueprints ? (slim ? 'FREE' : 'FREE (BLUEPRINT)') : `~${cost}`;
-            const label = slim ? price : price + (up.need ? ' + ' + bagText(up.need) : '');
-            if (slim && up.need) { text('+ ' + bagText(up.need), x + 14, ry + 11, hasNeed ? PAL.l : PAL.o); rowH = 21; }
-            if (button(bx, ry, bw, slim ? 10 : 9, label, { off: !ok })) {
+            if (up.need) { text('+ ' + bagText(up.need), cx + 8, ry + 10, hasNeed ? PAL.l : PAL.o); rowH = 18; }
+            if (button(cx + 84, ry, cw - 84, 10, st.blueprints ? 'FREE' : `~${cost}`, { off: !ok })) {
               if (st.blueprints) st.blueprints--; else st.credits -= cost;
               takeBag(st.cargo, up.need);
               st.ship.parts[p]++;
@@ -143,11 +143,11 @@ export function stationMode(): Mode {
               sfx('good');
               toast(PARTS[p].name + ' UPGRADED!', PAL.l);
             }
-            if (hot(x + 6, ry, inner, rowH)) tip = PARTS[p].desc + (up.need && !hasNeed ? ' - BRING ' + bagText(up.need) : '');
-          } else text('MAXED OUT', bx + 4, ry + 1, PAL.y);
+          } else text('MAXED OUT', cx + 86, ry + 1, PAL.y);
+          if (hot(cx, ry, cw, rowH)) tip = PARTS[p].desc;
           ry += rowH;
-        }
-        wrap(tip, inner).slice(0, 2).forEach((l, i) => text(l, x + 6, y + h - 21 + i * 9, PAL.s));
+        });
+        wrap(tip, inner).slice(0, slim ? 2 : 1).forEach((l, i) => text(l, x + 6, y + h - (slim ? 21 : 11) + i * 9, PAL.s));
       } else {
         text('CREW FOR HIRE', x + 6, ry, PAL.s);
         text(`YOUR CREW ${st.crew.length}/8`, x + w - 6, ry, PAL.s, 2);

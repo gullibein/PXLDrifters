@@ -32,11 +32,12 @@ export const SKILLS: Skill[] = ['pilot', 'engineer', 'gunner', 'science', 'miner
 export const SKILL_NAME: Record<Skill, string> = { pilot: 'PILOT', engineer: 'ENGINEER', gunner: 'GUNNER', science: 'SCIENCE', miner: 'MINER', botany: 'BOTANY' };
 export const SKILL_SHORT: Record<Skill, string> = { pilot: 'PIL', engineer: 'ENG', gunner: 'GUN', science: 'SCI', miner: 'MIN', botany: 'BOT' };
 
-export type PartId = 'engine' | 'gyro' | 'shield' | 'weapon' | 'reactor' | 'hull' | 'cargo' | 'drill' | 'suit' | 'jetpack';
+export type PartId = 'engine' | 'tank' | 'gyro' | 'shield' | 'weapon' | 'reactor' | 'hull' | 'cargo' | 'drill' | 'zapper' | 'suit' | 'jetpack';
 export const MAX_PART = 4;
 /** cost[i] / need[i] = price of upgrading from level i+1 to level i+2 */
 export const PARTS: Record<PartId, { name: string; desc: string; cost: number[]; need: (Bag | null)[] }> = {
   engine: { name: 'ENGINE', desc: 'THRUST, SPEED, JUMP RANGE', cost: [250, 600, 1400], need: [null, { titanium: 4 }, { crystal: 3 }] },
+  tank: { name: 'FUEL TANK', desc: 'MORE FUEL: FLY AND JUMP FURTHER', cost: [150, 380, 850], need: [null, { iron: 8 }, { titanium: 5 }] },
   gyro: { name: 'GYRO', desc: 'TURNING', cost: [120, 300, 700], need: [null, null, { titanium: 4 }] },
   shield: { name: 'SHIELDS', desc: 'SHIELD LAYERS IN COMBAT', cost: [300, 700, 1500], need: [null, { crystal: 2 }, { crystal: 5 }] },
   weapon: { name: 'WEAPONS', desc: 'MORE AND BIGGER GUNS', cost: [280, 650, 1500], need: [null, { titanium: 3 }, { uranium: 3 }] },
@@ -44,8 +45,9 @@ export const PARTS: Record<PartId, { name: string; desc: string; cost: number[];
   hull: { name: 'HULL', desc: 'HULL STRENGTH', cost: [200, 450, 1000], need: [null, { titanium: 5 }, { titanium: 10 }] },
   cargo: { name: 'CARGO BAY', desc: 'SHIP CARGO SPACE', cost: [180, 400, 900], need: [null, null, { titanium: 4 }] },
   drill: { name: 'DRILL', desc: 'DIG FASTER, HARDER ROCK', cost: [150, 420, 1000], need: [null, { titanium: 3 }, { crystal: 2 }] },
+  zapper: { name: 'ZAPPER', desc: 'ASTRONAUT GUN: RANGE, RATE, POWER', cost: [130, 360, 800], need: [null, { copper: 5 }, { crystal: 2 }] },
   suit: { name: 'SUIT', desc: 'OXYGEN, BACKPACK, HEAT + COLD', cost: [140, 380, 850], need: [null, null, { crystal: 1 }] },
-  jetpack: { name: 'JETPACK', desc: 'JETPACK BURNS LESS FUEL', cost: [160, 420, 950], need: [null, { copper: 6 }, { titanium: 4 }] },
+  jetpack: { name: 'JETPACK', desc: 'LONGER JETPACK BURSTS', cost: [160, 420, 950], need: [null, { copper: 6 }, { titanium: 4 }] },
 };
 export const PART_IDS = Object.keys(PARTS) as PartId[];
 

@@ -52,7 +52,7 @@ function puff(x: number, y: number, n: number, c: string, sp = 40) {
 /** Radians turned per screen point of sideways swipe (finger travel, whatever the zoom): about a third of a turn for a thumb-length swipe. */
 const SWIPE_TURN = 0.012;
 /** Fuel burned per second of main-engine thrust (braking burns half). Coasting is free. */
-const FUEL_BURN = 0.05;
+const FUEL_BURN = 0.07;
 let cargoFullShown = false; // the "cargo full" notice shows once each time the bay fills up
 
 function landOn(p: PlanetDef) {

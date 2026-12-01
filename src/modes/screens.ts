@@ -237,6 +237,7 @@ export function shipScreen(): Mode {
       } else if (tab === 1) {
         let ry = top, tip = '';
         const status = [`HULL ${Math.ceil(st.ship.hull)}/${maxHull(st)}`, `FUEL ${Math.floor(st.ship.fuel)}/${maxFuel(st)}`, `~${Math.floor(st.credits)}`];
+        if (st.blueprints && !slim) status.push(`BLUEPRINTS ${st.blueprints}`); // (a wide panel has no room for a line of its own)
         for (const l of wrap(status.join('   '), inner)) { text(l, x + 6, ry, PAL.w); ry += 10; }
         ry += 1;
         for (const p of PART_IDS) {
@@ -251,7 +252,7 @@ export function shipScreen(): Mode {
         ry += 4;
         if (slim && tip) { text(tip, x + 6, ry, PAL.s); }
         if (slim) ry += 10;
-        if (st.blueprints) for (const l of wrap(`ANCIENT BLUEPRINTS: ${st.blueprints} (FREE UPGRADE AT A SHIPYARD)`, inner)) { text(l, x + 6, ry, PAL.P); ry += 10; }
+        if (st.blueprints && slim) for (const l of wrap(`ANCIENT BLUEPRINTS: ${st.blueprints} (FREE UPGRADE AT A SHIPYARD)`, inner)) { text(l, x + 6, ry, PAL.P); ry += 10; }
         const gas = Math.floor(st.cargo.gas ?? 0), oil = Math.floor(st.cargo.oil ?? 0), full = st.ship.fuel >= maxFuel(st);
         const bw = slim ? inner : 130; // side by side normally, stacked in a narrow view
         if (button(x + 6, ry, bw, 13, 'REFINE 1 GAS > 1 FUEL', { off: gas < 1 || full })) { st.cargo.gas = gas - 1; st.ship.fuel = Math.min(maxFuel(st), st.ship.fuel + 1); sfx('pick'); }

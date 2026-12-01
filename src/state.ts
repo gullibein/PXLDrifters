@@ -38,7 +38,7 @@ export function newGame(seed: string): GameState {
   return {
     v: 2, seed, time: 0, credits: 150,
     cargo: { water: 6, food: 8 }, // supplies only: every bit of metal has to be mined or bought
-    ship: { hull: 20, fuel: 16, parts, x: 0, y: 0, vx: 0, vy: 0, angle: -Math.PI / 2 },
+    ship: { hull: 20, fuel: 10, parts, x: 0, y: 0, vx: 0, vy: 0, angle: -Math.PI / 2 },
     crew: [
       { id: 0, name: 'CAPTAIN', species: 0, hue: r.int(0, 19), skills: sk({ pilot: 2, miner: 1, science: 1 }), hp: 100, xp: 0, level: 1, loc: 'ship', job: 'helm' },
       { id: 1, name: 'BOLT', species: 1, hue: r.int(0, 19), skills: sk({ engineer: 2, gunner: 1 }), hp: 100, xp: 0, level: 1, loc: 'ship', job: 'weapons' },
@@ -51,15 +51,22 @@ export function newGame(seed: string): GameState {
 
 // ---------------------------------------------------------------- derived ship stats
 export const maxHull = (s: GameState) => 14 + 6 * s.ship.parts.hull;
-export const maxFuel = (_s: GameState) => 20;
-export const cargoCap = (s: GameState) => 40 + 20 * (s.ship.parts.cargo - 1);
+// What each level of a part gives. Everything starts out poor (level 1) and is worth upgrading.
+const lvl = (s: GameState, p: PartId) => Math.max(1, Math.min(MAX_PART, s.ship.parts[p] ?? 1)) - 1;
+export const maxFuel = (s: GameState) => [10, 16, 24, 34][lvl(s, 'tank')];
+export const cargoCap = (s: GameState) => [30, 50, 75, 100][lvl(s, 'cargo')];
 export const packCap = (s: GameState) => 8 + 6 * (s.ship.parts.suit - 1);
-export const o2Cap = (s: GameState) => 60 + 40 * (s.ship.parts.suit - 1);
+/** Seconds of oxygen in the suit. */
+export const o2Cap = (s: GameState) => [35, 70, 110, 160][lvl(s, 'suit')];
 export const reactorCap = (s: GameState) => 2 + 2 * s.ship.parts.reactor;
-/** Jetpack fuel (out of a 100-unit tank) burned per second of flight; each jetpack level burns less. */
-export const jetBurn = (s: GameState) => 18 * [1, 0.75, 0.55, 0.4][Math.max(1, Math.min(4, s.ship.parts.jetpack ?? 1)) - 1];
-/** Temperatures (Celsius) the suit keeps you safe in; each suit level widens the range by 25 degrees either way. */
-export const suitRange = (s: GameState): [number, number] => [-30 - 25 * (s.ship.parts.suit - 1), 50 + 25 * (s.ship.parts.suit - 1)];
+/** Jetpack fuel (out of a 100-unit tank) burned per second of flight: the first jetpack only manages a short burst. */
+export const jetBurn = (s: GameState) => [70, 40, 22, 12][lvl(s, 'jetpack')];
+/** How fast the drill cuts, as a multiple of a tile's base digging time. */
+export const drillSpeed = (s: GameState) => [0.6, 1.1, 1.8, 2.8][lvl(s, 'drill')];
+/** The astronaut's gun: seconds between shots, how far a shot carries (pixels), and damage. */
+export const zapper = (s: GameState) => [{ cd: 0.7, reach: 28, dmg: 1 }, { cd: 0.45, reach: 54, dmg: 1 }, { cd: 0.33, reach: 80, dmg: 2 }, { cd: 0.24, reach: 110, dmg: 3 }][lvl(s, 'zapper')];
+/** Temperatures (Celsius) the suit keeps you safe in: the first suit only copes with mild weather. */
+export const suitRange = (s: GameState): [number, number] => [[-5, -30, -60, -100][lvl(s, 'suit')], [38, 60, 90, 125][lvl(s, 'suit')]];
 
 export function bagTotal(b: Bag): number {
   let n = 0;

@@ -1,6 +1,6 @@
 // Shared runtime: current save, the generated galaxy, the mode stack and toasts.
 import { SystemDef, SystemFull, genGalaxy, genSystem, defaultCell, siteKey } from './gen';
-import { GameState, saveGame, checkObjective } from './state';
+import { GameState, saveGame, checkObjective, maxFuel } from './state';
 import { sfx } from './core/audio';
 import { PART_IDS } from './data';
 import { PAL } from './core/gfx';
@@ -58,6 +58,7 @@ export function startGame(st: GameState) {
   game.st = st;
   game.galaxy = genGalaxy(st.seed);
   for (const p of PART_IDS) st.ship.parts[p] ??= 1; // parts added since this save was made
+  st.ship.fuel = Math.min(st.ship.fuel, maxFuel(st)); // (the tank may be smaller than it was)
   migrate(st);
   game.sys = genSystem(game.galaxy[st.sys]);
 }

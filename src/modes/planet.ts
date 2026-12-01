@@ -7,7 +7,7 @@ import { RNG, hash2 } from '../core/rng';
 import { game, Mode, push, removeMode, toast, save, progress } from '../game';
 import { PlanetDef, genTerrain, planetPos, tempAt, STORM_TEMP, T, TW, TH, TILE, TILE_INFO, SEA_ROW, isSolid } from '../gen';
 import { Bag, RES, RES_IDS, ResId, STRUCTS, STRUCT_IDS, StructId, OBJECTIVES } from '../data';
-import { addCargo, bagText, bagTotal, bestSkill, cargoCap, cargoUsed, o2Cap, packCap, planetSave, suitRange, jetBurn, Struct } from '../state';
+import { addCargo, bagText, bagTotal, bestSkill, cargoCap, cargoUsed, o2Cap, packCap, planetSave, suitRange, jetBurn, drillSpeed, zapper, Struct } from '../state';
 import { colonyCatchUp, colonyInfo, colonyStep, colonists } from '../colony';
 import { astronaut, BIOMES, AIRLESS, hills, landedShip, structSprite, tileSet, chip, treeSprite } from '../art';
 import { dialog, crewRow } from './screens';
@@ -70,7 +70,7 @@ export function planetMode(def: PlanetDef): Mode {
   const camSeen = { x: 0, y: 0 }; // where the camera was when last drawn (to read finger positions) // the "backpack full" notice shows once each time it fills up
   let ui: 'none' | 'build' | 'colony' | 'info' = 'none', buildSel = 0;
   let banner = 6, stormOn = false, stormT = 40 + Math.random() * 40, saveT = 0, time = 0;
-  let parts: Part[] = [], zaps: { x: number; y: number; vx: number; t: number }[] = [];
+  let parts: Part[] = [], zaps: { x: number; y: number; vx: number; t: number; dmg: number }[] = [];
   // temperature the astronaut feels right now, and how much of it comes from lava close by
   let temp = def.tempC, lavaHeat = 0, heatScanT = 0;
   // volcano state: time until the next eruption, how long the current one has left
@@ -123,7 +123,7 @@ export function planetMode(def: PlanetDef): Mode {
   game.dbg.wild = wild;
   game.dbg.tileAt = tileAt;
   game.dbg.setTile = setTile;
-  game.dbg.zap = (x: number, y: number) => { zaps.push({ x, y, vx: 0, t: 0.1 }); };
+  game.dbg.zap = (x: number, y: number) => { zaps.push({ x, y, vx: 0, t: 0.1, dmg: 1 }); };
   game.dbg.surface = surface;
   const petTarget = () => crits.find((c) => c.hp > 0 && c.lf.temper === 'peaceful' && Math.hypot(c.x + c.w / 2 - pl.x - 3, c.y + c.h / 2 - pl.y - 4) < 14);
 
@@ -213,7 +213,7 @@ export function planetMode(def: PlanetDef): Mode {
     if (info.minDrill > st.ship.parts.drill) { toast('TOO HARD! UPGRADE YOUR DRILL AT A SHIPYARD', PAL.y, 6); return false; }
     const key = ty * TW + tx;
     if (key !== digKey) { digKey = key; digT = 0; }
-    digNeed = info.hard / (1 + 0.6 * (st.ship.parts.drill - 1)) / (1 + 0.1 * bestSkill(st, 'miner'));
+    digNeed = info.hard / drillSpeed(st) / (1 + 0.1 * bestSkill(st, 'miner'));
     digT += dt;
     if (Math.random() < 0.3) puff(tx * 8 + 4, ty * 8 + 4, 1, biome.rock[2], 40);
     if (Math.floor(digT * 9) !== Math.floor((digT - dt) * 9)) sfx('dig');
@@ -249,10 +249,10 @@ export function planetMode(def: PlanetDef): Mode {
       }
 
       // ---- movement
-      // keys: A/D walk, W or Up jumps (one square high), Space fires the jetpack for as long as it is held, S drills
-      let L = down('ArrowLeft', 'KeyA'), R = down('ArrowRight', 'KeyD'), D = down('ArrowDown', 'KeyS'), J = down('Space');
-      const upKey = down('ArrowUp', 'KeyW');
-      if (pressed('ArrowUp', 'KeyW')) jumpBuf = 0.12;
+      // keys: A/D walk, W or Up fires the jetpack for as long as it is held, Space jumps (one square high), S drills
+      let L = down('ArrowLeft', 'KeyA'), R = down('ArrowRight', 'KeyD'), D = down('ArrowDown', 'KeyS'), J = down('ArrowUp', 'KeyW');
+      const jumpKey = down('Space');
+      if (pressed('Space')) jumpBuf = 0.12;
       if (gest.n >= 1) {
         // touch: swipe and keep the finger down - sideways walks (and tunnels), up flies,
         // down drills. The swipe is measured from where the finger started; on a long swipe
@@ -281,7 +281,7 @@ export function planetMode(def: PlanetDef): Mode {
       };
       const canRise = !pl.ground || swim || headroom();
       // the jetpack runs on its own small tank: it recharges slowly while you stand, fast at the ship or a habitat
-      const wantJet = (J || (swim && upKey)) && !locked; // in water, up swims as well
+      const wantJet = (J || (swim && jumpKey)) && !locked; // in water, the jump key swims up as well
       const jet = wantJet && canRise && (swim || pl.jet > 0);
       if (wantJet && !swim && pl.jet <= 0) toast('JETPACK EMPTY - STAND ON THE GROUND TO RECHARGE', PAL.y, 12);
       jumpBuf -= dt;
@@ -385,16 +385,17 @@ export function planetMode(def: PlanetDef): Mode {
         if (Math.abs(side) > 10) pl.face = Math.sign(side);
       }
       if ((down('KeyX') || twoFingers) && pl.zapCd <= 0 && !locked) {
-        pl.zapCd = 0.35;
+        const gun = zapper(st); // the first zapper is slow, short-ranged and weak
+        pl.zapCd = gun.cd;
         zapsFired++;
-        zaps.push({ x: pl.x + 3 + pl.face * 4, y: pl.y + 3, vx: pl.face * 170, t: 0.32 });
+        zaps.push({ x: pl.x + 3 + pl.face * 4, y: pl.y + 3, vx: pl.face * 170, t: gun.reach / 170, dmg: gun.dmg });
         sfx('zap');
       }
       for (const z of zaps) {
         z.x += z.vx * dt; z.t -= dt;
         if (solidPx(z.x, z.y)) z.t = 0;
         for (const c of crits) if (c.hp > 0 && Math.abs(c.x + c.w / 2 - z.x) < c.w / 2 + 2 && Math.abs(c.y + c.h / 2 - z.y) < c.h / 2 + 2) {
-          z.t = 0; c.hp--; c.stun = 0.6;
+          z.t = 0; c.hp -= z.dmg; c.stun = 0.6;
           puff(c.x + c.w / 2, c.y + c.h / 2, 6, c.lf.c1);
           sfx('hit');
           if (c.hp <= 0) { toPack(c.loot ?? 'bio'); if (c.lf.temper === 'peaceful') say('...OH NO', PAL.s); } // ore eaters give back their last meal
@@ -491,7 +492,7 @@ export function planetMode(def: PlanetDef): Mode {
       for (const p of smoke) { p.x += p.vx * dt; p.y += p.vy * dt; p.t -= dt; }
       smoke = smoke.filter((p) => p.t > 0);
       if (safe) pl.hp = Math.min(100, pl.hp + 12 * dt);
-      if (!jet) pl.jet = Math.min(100, pl.jet + (safe ? 60 : pl.ground ? 5 : 0) * dt);
+      if (!jet) pl.jet = Math.min(100, pl.jet + (safe ? 60 : pl.ground ? 12 : 0) * dt);
       if (pl.hp <= 0) rescue();
 
       for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 120 * dt; p.t -= dt; }
@@ -746,7 +747,7 @@ export function planetMode(def: PlanetDef): Mode {
   const placeName = (def.site ? def.site.label + ' ON ' : 'PLANET ') + def.name;
   const controlTips = () => touch.on
     ? ['SWIPE AND HOLD: SIDEWAYS TO WALK, UP TO FLY, DOWN TO DRILL', 'TOUCH WITH A SECOND FINGER TO SHOOT']
-    : ['MOVE: A/D   JUMP: W   JETPACK: SPACE', 'ZAP: X   DIG: HOLD S, OR WALK INTO A WALL'];
+    : ['MOVE: A/D   JETPACK: W   JUMP: SPACE', 'ZAP: X   DIG: HOLD S, OR WALK INTO A WALL'];
   /** the things about this place that will hurt: shown on arrival and at the top of the INFO panel */
   const dangers = (): [string, string][] => {
     const [coldLim, hotLim] = suitRange(st), out: [string, string][] = [];
@@ -755,32 +756,36 @@ export function planetMode(def: PlanetDef): Mode {
     return out;
   };
 
-  /** INFO: everything about the place you have landed, and the controls. */
+  /** INFO: everything about the place you have landed, the controls, and a rescue call. */
   function drawInfo(W: number, H: number) {
-    const w = Math.min(240, W - 4), inner = w - 12, [coldLim, hotLim] = suitRange(st);
-    const rows: [string, string][] = [
-      [placeName, PAL.w],
-      ...dangers(),
-      ['WORLD: ' + def.type.toUpperCase(), PAL.s],
-      [`CLIMATE: ${def.temp}, ${def.tempC}C`, PAL.s],
-      [`NOW: ${Math.round(temp)}C. SUIT SAFE ${coldLim}C TO ${hotLim}C`, temp > hotLim || temp < coldLim ? PAL.o : PAL.l],
-      [`GRAVITY: ${def.gravity}G`, PAL.s],
-      ['AIR: ' + def.atmo.toUpperCase(), breathable ? PAL.l : PAL.o],
-      ['WEATHER: ' + def.weather, PAL.s],
-    ];
+    const slim = narrow(), w = Math.min(300, W - 4), inner = w - 12, [coldLim, hotLim] = suitRange(st);
+    const tempCol = temp > hotLim || temp < coldLim ? PAL.o : PAL.l;
+    // a narrow panel is tall, so one fact per line; a wide one is short, so two per line
+    const facts: [string, string][] = slim
+      ? [['WORLD: ' + def.type.toUpperCase(), PAL.s], [`CLIMATE: ${def.temp}, ${def.tempC}C`, PAL.s], [`NOW: ${Math.round(temp)}C. SUIT SAFE ${coldLim}C TO ${hotLim}C`, tempCol],
+        [`GRAVITY: ${def.gravity}G`, PAL.s], ['AIR: ' + def.atmo.toUpperCase(), breathable ? PAL.l : PAL.o], ['WEATHER: ' + def.weather, PAL.s]]
+      : [[`WORLD: ${def.type.toUpperCase()}   GRAVITY: ${def.gravity}G   WEATHER: ${def.weather}`, PAL.s], [`CLIMATE: ${def.temp}, ${def.tempC}C   AIR: ${def.atmo.toUpperCase()}`, breathable ? PAL.s : PAL.o],
+        [`NOW: ${Math.round(temp)}C. YOUR SUIT IS SAFE FROM ${coldLim}C TO ${hotLim}C`, tempCol]];
+    const rows: [string, string][] = [[placeName, PAL.w], ...dangers(), ...facts];
     if (def.volcanic > 0 && !vents.length) rows.push(['THIS WORLD IS VOLCANIC', PAL.o]);
     rows.push(['LIFE: ' + (def.fauna.length ? [...new Set(def.fauna.map((f) => ALIENS[f.kind].plural))].join(', ') : 'NONE SEEN'), PAL.P]);
     const lines: [string, string][] = rows.flatMap(([msg, colr]) => wrap(msg, inner).map((l): [string, string] => [l, colr]));
-    const help = controlTips().flatMap((l) => wrap(l, inner));
-    const h = Math.min(H - 16, 17 + lines.length * 9 + 5 + 9 + help.length * 9 + 5), x = Math.floor((W - w) / 2), y = Math.max(14, Math.floor((H - h) / 2));
+    const sos = wrap(slim ? 'STUCK? A RESCUE TAKES YOU BACK TO THE SHIP. IT COSTS YOUR BACKPACK AND 20 CREDITS.' : 'STUCK? A RESCUE COSTS YOUR PACK AND 20 CREDITS', inner);
+    const base = 17 + lines.length * 9 + 5 + sos.length * 9 + 17;
+    // the controls go in too, unless that would make a short panel too tall
+    let help = [...(slim ? ['CONTROLS'] : []), ...controlTips().flatMap((l) => wrap(l, inner))];
+    if (base + help.length * 9 + 5 > H - 16) help = [];
+    const h = base + (help.length ? help.length * 9 + 5 : 0), x = Math.floor((W - w) / 2), y = Math.max(14, Math.floor((H - h) / 2));
     panel(x, y, w, h, 'THIS PLACE');
     gui.nav = true;
     if (button(x + w - 44, y + 2, 42, 11, 'CLOSE', { def: true })) ui = 'none';
     let ry = y + 17;
     for (const [l, colr] of lines) { text(l, x + 6, ry, colr); ry += 9; }
     ry += 5;
-    text('CONTROLS', x + 6, ry, PAL.y); ry += 9;
-    for (const l of help) { text(l, x + 6, ry, PAL.w); ry += 9; }
+    help.forEach((l, i) => { text(l, x + 6, ry, slim && i === 0 ? PAL.y : PAL.w); ry += 9; });
+    if (help.length) ry += 5;
+    for (const l of sos) { text(l, x + 6, ry, PAL.s); ry += 9; }
+    if (button(x + 6, ry + 1, Math.min(inner, 110), 12, 'CALL FOR RESCUE', { off: nearShip() })) { ui = 'none'; rescue(); }
   }
 
   function drawColony(W: number, H: number) {

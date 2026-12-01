@@ -24,7 +24,7 @@ Every push to `main` runs the tests, builds the game and publishes it to GitHub 
 | ------ | ---- |
 | Space  | `A`/`D` turn, `W` thrust, `S` brake, `Space` mining laser, `E` dock / land / salvage, `M` star map, `C` ship + crew. Thrusting and braking burn fuel; coasting is free |
 | Landing | `A`/`D` steer, `W` thrust over the planet's map, `E` land on the spot under the ship, `Q` back to orbit |
-| Planet | `A`/`D` walk, `W` or `Up` jump (high enough to clear one square), hold `Space` for the jetpack (limited fuel: recharges slowly on the ground, fast at the ship or a habitat), `X` zapper, hold `S` to dig down, walk into a wall to tunnel (drilling needs both feet on the ground; in the air she is eased round corners and into side tunnels instead; walking more than half over an open shaft drops her in). With a block right overhead the jump and jetpack do nothing, unless she is far enough past its corner to slip round it. `E` use (at a building: open the base), `B` build, `C` base, `I` info about the place you have landed (climate, air, gravity, weather, life, and the controls). Standing at the ship shows how full its cargo bay is; standing at a building shows the base's store (and air, at a habitat) |
+| Planet | `A`/`D` walk, hold `W` or `Up` for the jetpack (a small tank: recharges on the ground, fast at the ship or a habitat), `Space` jumps (high enough to clear one square), `X` zapper, hold `S` to dig down, walk into a wall to tunnel (drilling needs both feet on the ground; in the air she is eased round corners and into side tunnels instead; walking more than half over an open shaft drops her in). With a block right overhead the jump and jetpack do nothing, unless she is far enough past its corner to slip round it. `E` use (at a building: open the base), `B` build, `C` base, `I` info about the place you have landed (climate, air, gravity, weather, life, the controls, and a rescue call if you get stuck). Standing at the ship shows how full its cargo bay is; standing at a building shows the base's store (and air, at a habitat) |
 | Battle | `Space` or `P` pause, click an enemy room to aim, click crew then a room to move them, `+`/`-` to route power |
 | Panels | arrow keys move between buttons, `Enter` or `Space` presses one, `Esc` closes. Everything is clickable too |
 | Market | goods are listed by kind (minerals, supplies, fuel, other). Pick SELL or BUY, set how many of each with `+` and `-` (hold to keep counting; ALL takes everything you have), then press the one button that does the whole deal |
@@ -89,7 +89,7 @@ Each species is peaceful, territorial or hostile; hostile ones have yellow eyes.
 
 Playable now: seeded 40-system galaxy; star systems with orbiting planets, an asteroid belt,
 a station, wrecks and pirates; momentum flight; asteroid mining; station market with
-per-station prices, shipyard with 10 upgradeable parts, crew for hire; tactical battles with
+per-station prices, shipyard with 12 upgradeable parts (everything starts out poor: a slow drill, a weak short-range zapper, a jetpack good for a two-second burst, a suit for mild weather with half a minute of oxygen, a small fuel tank and a 30-slot cargo bay), crew for hire; tactical battles with
 power routing, shields, room targeting, crew stations and repairs; six landable planet types
 with their own air, gravity, weather, ore mix, wildlife and ruins; a world map per planet
 where you steer the lander to a landing site (forest, island, mountain peak, ice cap, dunes,
