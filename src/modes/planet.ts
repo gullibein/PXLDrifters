@@ -259,10 +259,10 @@ export function planetMode(def: PlanetDef): Mode {
       }
 
       // ---- movement
-      // keys: A/D walk, W or Up fires the jetpack for as long as it is held, Space jumps (one square high), S drills
+      // keys: A/D walk, W or Up fires the jetpack for as long as it is held, X jumps (one square high), S drills, Space shoots
       let L = down('ArrowLeft', 'KeyA'), R = down('ArrowRight', 'KeyD'), D = down('ArrowDown', 'KeyS'), J = down('ArrowUp', 'KeyW');
-      const jumpKey = down('Space');
-      if (pressed('Space')) jumpBuf = 0.12;
+      const jumpKey = down('KeyX');
+      if (pressed('KeyX')) jumpBuf = 0.12;
       if (gest.n >= 1) {
         // touch: swipe and keep the finger down - sideways walks (and tunnels), up flies,
         // down drills. The swipe is measured from where the finger started; on a long swipe
@@ -394,7 +394,7 @@ export function planetMode(def: PlanetDef): Mode {
         const side = gest.pts[1].x - (pl.x + 3 - camSeen.x);
         if (Math.abs(side) > 10) pl.face = Math.sign(side);
       }
-      if ((down('KeyX') || twoFingers) && pl.zapCd <= 0 && !locked) {
+      if ((down('Space') || twoFingers) && pl.zapCd <= 0 && !locked) {
         const gun = zapper(st); // the first zapper is slow, short-ranged and weak
         pl.zapCd = gun.cd;
         zapsFired++;
@@ -771,7 +771,7 @@ export function planetMode(def: PlanetDef): Mode {
   const placeName = (def.site ? def.site.label + ' ON ' : 'PLANET ') + def.name;
   const controlTips = () => touch.on
     ? ['SWIPE AND HOLD: SIDEWAYS TO WALK, UP TO FLY, DOWN TO DRILL', 'TOUCH WITH A SECOND FINGER TO SHOOT']
-    : ['MOVE: A/D   JETPACK: W   JUMP: SPACE', 'ZAP: X   DIG: HOLD S, OR WALK INTO A WALL'];
+    : ['MOVE: A/D   JETPACK: W   JUMP: X', 'ZAP: SPACE   DIG: HOLD S, OR WALK INTO A WALL'];
   /** the things about this place that will hurt: shown on arrival and at the top of the INFO panel */
   const dangers = (): [string, string][] => {
     const [coldLim, hotLim] = suitRange(st), out: [string, string][] = [];
@@ -870,7 +870,7 @@ export function planetMode(def: PlanetDef): Mode {
       // ---- the controls
       const keys = touch.on
         ? ['SWIPE AND KEEP YOUR FINGER DOWN:', '  SIDEWAYS TO WALK AND TUNNEL', '  UP TO FLY', '  DOWN TO DRILL', 'A SECOND FINGER SHOOTS', 'TAP BUTTONS AND PROMPTS']
-        : ['A / D: WALK. INTO A WALL: TUNNEL', 'W: JETPACK (HOLD)', 'SPACE: JUMP ONE SQUARE', 'S: DRILL DOWN (HOLD)', 'X: ZAPPER', 'E: USE, PICK UP, LAUNCH', 'B: BUILD   C: BASE   I: INFO'];
+        : ['A / D: WALK. INTO A WALL: TUNNEL', 'W: JETPACK (HOLD)', 'X: JUMP ONE SQUARE', 'S: DRILL DOWN (HOLD)', 'SPACE: ZAPPER', 'E: USE, PICK UP, LAUNCH', 'B: BUILD   C: BASE   I: INFO'];
       for (const k of keys) para(k, PAL.w);
     }
   }

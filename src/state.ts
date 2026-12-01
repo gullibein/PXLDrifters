@@ -19,8 +19,8 @@ export interface GameState {
   sysSave: Record<number, SysSave>; planets: Record<string, PlanetSave>;
   stats: { mined: number; sold: number; landings: number; dug: number; kills: number; jumps: number; hires: number };
   obj: number; objDone: number[]; blueprints: number; landed: string | null;
-  /** the planet (by index in its system) or station the ship is orbiting: a = angle round it, r = distance, dir = which way round */
-  orbit: { kind: 'planet' | 'station'; i: number; a: number; r: number; dir: number } | null;
+  /** the planet (by index in its system) or station the ship is orbiting: a = angle round it, r = distance, dir = which way round, w = how fast it is going round */
+  orbit: { kind: 'planet' | 'station'; i: number; a: number; r: number; dir: number; w?: number } | null;
   /** life forms the astronaut has been close enough to log: `planet id:name` */
   lifeLog: string[];
 }

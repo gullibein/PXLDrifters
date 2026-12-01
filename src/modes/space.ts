@@ -48,21 +48,24 @@ export function resetSpace() {
 type OrbitRef = { kind: 'planet' | 'station'; i: number };
 /** How fast the ship goes round, in pixels a second along the orbit. */
 const ORBIT_V = 30;
+/** A body's gravity reaches this far beyond its orbit; a ship inside that is slower than CAPTURE_SPEED (and not thrusting) is drawn into orbit. */
+const GRAVITY_REACH = 50, CAPTURE_SPEED = 55;
+/** how fast a body itself is moving round its star */
+const bodyVel = (b: { orbitR: number; phase: number; speed: number }, time: number) => { const a = b.phase + b.speed * time; return { x: -Math.sin(a) * b.orbitR * b.speed, y: Math.cos(a) * b.orbitR * b.speed }; };
 const orbitBodyOf = (o: OrbitRef) => (o.kind === 'station' ? game.sys.station : game.sys.planets[o.i]) ?? null;
 const orbitRadius = (o: OrbitRef) => (o.kind === 'station' ? 36 : game.sys.planets[o.i].radius + 16);
-let orbitBlock: OrbitRef | null = null; // the body just left: it does not catch the ship again until it has flown clear
 let orbitPut: { x: number; y: number } | null = null; // where the orbit last put the ship (if it is elsewhere, something moved it)
 let camK = 0, camRef: OrbitRef | null = null; // the view slides from the ship to the body it orbits, and back
-let wantLeave = false, twoWas = false;
+let tooFast = false; // inside a gravity field but moving too fast to be caught (the HUD says so)
 let flownT = 0; // seconds of free flight this session (the how-to-fly tips show for the first few)
 /** Put the ship straight into orbit (after a launch, an undocking, a tow...). */
 export function orbitBody(kind: 'planet' | 'station', i: number) {
   const st = game.st, ref = { kind, i }, body = orbitBodyOf(ref);
   if (!body) { st.orbit = null; return; }
   const c = planetPos(body, st.time), r = orbitRadius(ref);
-  st.orbit = { kind, i, a: -Math.PI / 2, r, dir: 1 };
+  st.orbit = { kind, i, a: -Math.PI / 2, r, dir: 1, w: ORBIT_V / r };
   st.ship.x = c.x; st.ship.y = c.y - r; st.ship.vx = st.ship.vy = 0;
-  orbitPut = null; orbitBlock = null;
+  orbitPut = null;
 }
 
 function puff(x: number, y: number, n: number, c: string, sp = 40) {
@@ -111,25 +114,31 @@ export const spaceMode: Mode = {
     if ((autosave += dt) > 20) { autosave = 0; save(); }
 
     // ---- orbit: the ship goes round the body it has been caught by, until it thrusts away
-    const twoNow = gest.n >= 2, leaveKey = pressed('ArrowUp', 'KeyW') || (twoNow && !twoWas) || wantLeave;
-    twoWas = twoNow; wantLeave = false;
+    const thrusting = down('ArrowUp', 'KeyW') || gest.n >= 2;
     let orb = st.orbit;
     const orbBody = orb && orbitBodyOf(orb);
     if (orb && (!orbBody || (orbitPut && Math.hypot(sh.x - orbitPut.x, sh.y - orbitPut.y) > 3))) orb = st.orbit = null; // gone, or the ship was moved
     if (orb && orbBody) {
-      const c = planetPos(orbBody, st.time), R = orbitRadius(orb);
-      orb.r += (R - orb.r) * Math.min(1, 4 * dt);
-      orb.a += orb.dir * (ORBIT_V / R) * dt;
+      // gravity eases it in: the distance settles onto the orbit and the turning speed settles to the orbit's own
+      const c = planetPos(orbBody, st.time), R = orbitRadius(orb), wT = (orb.dir * ORBIT_V) / R, r0 = orb.r;
+      orb.w ??= wT;
+      orb.r += (R - orb.r) * Math.min(1, 0.9 * dt);
+      orb.w += (wT - orb.w) * Math.min(1, 1.5 * dt);
+      orb.a += orb.w * dt;
+      const px = sh.x, py = sh.y;
       sh.x = c.x + Math.cos(orb.a) * orb.r; sh.y = c.y + Math.sin(orb.a) * orb.r;
-      sh.angle = orb.a + (orb.dir * Math.PI) / 2; // nose along the orbit
+      // nose along the way it is actually going (a spiral at first, then the circle), turning to it smoothly
+      const along = Math.atan2(Math.sin(orb.a) * (orb.r - r0) + Math.cos(orb.a) * orb.r * orb.w * dt, Math.cos(orb.a) * (orb.r - r0) - Math.sin(orb.a) * orb.r * orb.w * dt);
+      const want = orbitPut ? Math.atan2(sh.y - py, sh.x - px) : along;
+      sh.angle += Math.atan2(Math.sin(want - sh.angle), Math.cos(want - sh.angle)) * Math.min(1, 5 * dt);
       sh.vx = sh.vy = 0;
       orbitPut = { x: sh.x, y: sh.y };
       camRef = { kind: orb.kind, i: orb.i };
-      if (leaveKey) {
-        // off along the way it was already going
-        sh.vx = Math.cos(sh.angle) * ORBIT_V * 2; sh.vy = Math.sin(sh.angle) * ORBIT_V * 2;
-        orbitBlock = camRef; orb = st.orbit = null; orbitPut = null;
-        sfx('ui');
+      if (thrusting) {
+        // thrust breaks orbit: off along the way it was already going, at the speed it was going
+        const v = Math.abs(orb.r * orb.w), bv = bodyVel(orbBody, st.time);
+        sh.vx = Math.cos(sh.angle) * v + bv.x; sh.vy = Math.sin(sh.angle) * v + bv.y;
+        orb = st.orbit = null; orbitPut = null;
       }
     } else orbitPut = null;
     camK += ((st.orbit ? 1 : 0) - camK) * Math.min(1, 5 * dt);
@@ -266,18 +275,27 @@ export const spaceMode: Mode = {
 
     // ---- what can we interact with?
     prompt = null;
+    tooFast = false;
     if (!st.orbit) {
-      // flying into a planet or a station: caught into orbit round it
+      // inside the gravity of a planet or a station: pulled gently toward it and, if slow enough, drawn into orbit
       const refs: OrbitRef[] = [...(sys.station ? [{ kind: 'station' as const, i: 0 }] : []), ...sys.planets.map((_, i) => ({ kind: 'planet' as const, i }))];
       for (const ref of refs) {
-        const c = planetPos(orbitBodyOf(ref)!, st.time), dx = sh.x - c.x, dy = sh.y - c.y, d = Math.hypot(dx, dy), reach = orbitRadius(ref) + 8;
-        if (orbitBlock && orbitBlock.kind === ref.kind && orbitBlock.i === ref.i) { if (d > reach + 14) orbitBlock = null; continue; }
-        if (d < reach) {
-          st.orbit = { ...ref, a: Math.atan2(dy, dx), r: d, dir: dx * sh.vy - dy * sh.vx < 0 ? -1 : 1 }; // keep going round the way it came in
+        const body = orbitBodyOf(ref)!, c = planetPos(body, st.time), dx = sh.x - c.x, dy = sh.y - c.y, d = Math.hypot(dx, dy), reach = orbitRadius(ref) + GRAVITY_REACH;
+        if (d >= reach) continue;
+        const bv = bodyVel(body, st.time), rvx = sh.vx - bv.x, rvy = sh.vy - bv.y, speed = Math.hypot(rvx, rvy);
+        if (speed < CAPTURE_SPEED && !thrusting) {
+          // caught: it carries on round the way it was already going, and eases onto the orbit from here
+          const w0 = d > 1 ? (dx * rvy - dy * rvx) / (d * d) : 0;
+          st.orbit = { ...ref, a: Math.atan2(dy, dx), r: d, dir: w0 < 0 ? -1 : 1, w: w0 };
           orbitPut = null;
           sfx('pick');
-          break;
+        } else {
+          // too fast (or under thrust): gravity only bends the path
+          const pull = 18 * (1 - d / reach) * dt;
+          if (d > 1) { sh.vx -= (dx / d) * pull; sh.vy -= (dy / d) * pull; }
+          tooFast = !thrusting;
         }
+        break;
       }
     } else if (st.orbit.kind === 'station') {
       prompt = { label: 'DOCK AT ' + sys.station!.name, act: () => { sfx('ui'); push(stationMode()); } };
@@ -415,16 +433,13 @@ export const spaceMode: Mode = {
     if (Math.floor(st.time * 3) % 2) rect(Math.max(mx - mr, Math.min(mx + mr, mx + sh.x * sc)), Math.max(my - mr, Math.min(my + mr, my + sh.y * sc)), 1, 1, PAL.w);
 
     // in orbit: what you can do here, and the way out - both under the ring
-    const py = orbNow ? Math.min(Math.round(H / 2 + orbR + 9), H - 32) : H / 2 + 22;
+    const py = orbNow ? Math.min(Math.round(H / 2 + orbR + 9), H - 18) : H / 2 + 22;
     if (orbNow && banner <= 0) text('ORBITING ' + (orbNow.kind === 'station' ? sys.station!.name : sys.planets[orbNow.i].name), W / 2, Math.max(bannerY, Math.round(H / 2 - orbR - 16)), PAL.w, 1, true);
     if (prompt) {
       const label = (touch.on ? '' : 'E: ') + prompt.label, w = Math.min(W - 8, textW(label) + 10);
       if (button(W / 2 - w / 2, py, w, 13, label)) prompt.act();
     }
-    if (orbNow) {
-      const label = touch.on ? 'LEAVE ORBIT' : 'W: LEAVE ORBIT', w = textW(label) + 10;
-      if (button(W / 2 - w / 2, py + 15, w, 13, label)) wantLeave = true;
-    }
+    if (tooFast && Math.floor(st.time * 3) % 2) text('TOO FAST TO ORBIT - SLOW DOWN', W / 2, bannerY + (banner > 0 ? 32 : 0), PAL.y, 1, true);
     if (banner > 0) {
       text(sys.def.name + ' SYSTEM', W / 2, bannerY, PAL.w, 1, true);
       text(sys.star.name, W / 2, bannerY + 10, PAL.s, 1, true);
@@ -432,7 +447,7 @@ export const spaceMode: Mode = {
     }
     if (flownT < 25 && st.time < 900 && !orbNow) {
       // how to fly, above the minimap and the brake button
-      const tips = touch.on ? ['SWIPE SIDEWAYS TO TURN', 'HOLD TWO FINGERS TO THRUST', 'THE LASER FIRES AT ROCKS AHEAD', 'FLY INTO A PLANET OR STATION TO ORBIT IT'] : ['TURN: A/D   THRUST: W', 'BRAKE: S   LASER: SPACE', 'M: STAR MAP   C: SHIP + CREW', 'FLY INTO A PLANET OR STATION TO ORBIT IT'];
+      const tips = touch.on ? ['SWIPE SIDEWAYS TO TURN', 'HOLD TWO FINGERS TO THRUST', 'THE LASER FIRES AT ROCKS AHEAD', 'FLY SLOWLY UP TO A PLANET OR STATION TO ORBIT IT. THRUST TO LEAVE'] : ['TURN: A/D   THRUST: W', 'BRAKE: S   LASER: SPACE', 'M: STAR MAP   C: SHIP + CREW', 'FLY SLOWLY UP TO A PLANET OR STATION TO ORBIT IT. THRUST TO LEAVE'];
       const help = tips.flatMap((l) => wrap(l, W - 8)), low = W < 380 || touch.on ? 58 : 4;
       help.forEach((l, i) => text(l, W < 380 || touch.on ? W / 2 : (W - 52) / 2, H - low - (help.length - i) * 10, PAL.s, 1, true));
     }
