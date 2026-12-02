@@ -21,6 +21,8 @@ export interface GameState {
   obj: number; objDone: number[]; blueprints: number; landed: string | null;
   /** the planet (by index in its system) or station the ship is orbiting: a = angle round it, r = distance, dir = which way round, w = how fast it is going round, R and v = the size and speed of the circle it settles on */
   orbit: { kind: 'planet' | 'station'; i: number; a: number; r: number; dir: number; w?: number; R?: number; v?: number } | null;
+  /** a one-off practice fight from the title screen: never saved */
+  arena?: boolean;
   /** the weapons mounted in the ship's bays, and the shield augments fitted */
   weapons: WeaponId[]; augments: AugId[];
   /** life forms the astronaut has been close enough to log: `planet id:name` */

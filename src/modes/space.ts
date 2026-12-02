@@ -33,11 +33,17 @@ let sel = 0, wcd = [0, 0, 0, 0], heat = 0, hot = false, idle = 9, shE = 1, shLoc
 const PIRATE_HP = [8, 12, 17, 23, 30];
 const PIRATE_GUNS: WeaponId[][] = [['cannon'], ['cannon', 'missile'], ['laser', 'flame'], ['laser', 'homing', 'ion'], ['emp', 'torpedo', 'laser']];
 const pirateLevel = (p: Pirate) => Math.max(0, Math.min(4, p.def.level));
-const mkPirate = (def: PirateDef, hostile = false): Pirate => {
-  const lv = Math.max(0, Math.min(4, def.level));
-  return { def, x: def.x, y: def.y, vx: 0, vy: 0, angle: 0, calm: 0, hp: PIRATE_HP[lv], hailed: hostile, hostile, guns: PIRATE_GUNS[lv], cds: PIRATE_GUNS[lv].map(() => 1 + Math.random() * 2), shield: 0, shieldCd: 3, burn: 0, emp: 0, ion: 0, flash: 0, strafe: Math.random() < 0.5 ? 1 : -1 };
+const mkPirate = (def: PirateDef, hostile = false, guns?: WeaponId[]): Pirate => {
+  const lv = Math.max(0, Math.min(4, def.level)), g = guns ?? PIRATE_GUNS[lv];
+  return { def, x: def.x, y: def.y, vx: 0, vy: 0, angle: 0, calm: 0, hp: PIRATE_HP[lv], hailed: hostile, hostile, guns: g, cds: g.map(() => 1 + Math.random() * 2), shield: 0, shieldCd: 3, burn: 0, emp: 0, ion: 0, flash: 0, strafe: Math.random() < 0.5 ? 1 : -1 };
 };
 game.dbg.fightState = () => ({ sel, heat, hot, shE, shOn, shLock, pBurn, pEmp, pIon, shots: shots.length, pirates: pirates.map((p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, hp: p.hp, hostile: p.hostile, lv: p.def.level, burn: p.burn, emp: p.emp, ion: p.ion, shield: p.shield })) });
+/** A practice fight: clear the area and set one enemy ship, with the weapons given, on the player. */
+export function arenaFoe(guns: WeaponId[], level: number) {
+  const sh = game.st.ship, a = Math.random() * 6.28;
+  asts = []; pickups = []; shots = [];
+  pirates = [mkPirate({ i: -1, x: sh.x + Math.cos(a) * 90, y: sh.y + Math.sin(a) * 60, level }, true, guns)];
+}
 /** A pirate that turns up shooting (a trap sprung, a bluff called). */
 export function ambush(level: number) {
   const sh = game.st.ship, a = Math.random() * 6.28;
@@ -140,6 +146,7 @@ function killPirate(p: Pirate) {
   st.credits += cr;
   for (let i = 0; i < 2 + lv; i++) { const an = Math.random() * 6.28; pickups.push({ x: p.x, y: p.y, vx: Math.cos(an) * 30, vy: Math.sin(an) * 30, res: i === 0 && lv >= 2 ? 'uranium' : i === 1 && lv >= 1 ? 'titanium' : 'scrap', t: 40 }); }
   for (const c of shipCrew(st)) if (giveXp(c, 20 + lv * 10)) toast(c.name + ' LEVELLED UP!', PAL.l);
+  if (st.arena) { game.arenaEnd?.(true); return; }
   toast(`PIRATE DESTROYED! +${cr} CREDITS`, PAL.y);
   st.stats.kills++;
   progress();
@@ -445,15 +452,21 @@ export const spaceMode: Mode = {
       const dx = sh.x - p.x, dy = sh.y - p.y, d = Math.hypot(dx, dy), lv = pirateLevel(p);
       if (p.hostile && d > 700) { p.hostile = false; p.calm = 20; } // lost you
       const aware = (p.hostile || p.calm <= 0) && d < (p.hostile ? 560 : 340);
+      // In a fight they stay where you can see them: inside the part of space on your screen, circling at a
+      // distance that fits it. One that is out of sight hurries back in - and never shoots from out there.
+      const hx = view.w / 2 - 14, hy = view.h / 2 - 26, ringR = Math.max(40, Math.min(110, Math.min(hx, hy) * 0.85));
+      const unseen = Math.abs(dx) > hx || Math.abs(dy) > hy;
       if (aware && p.emp <= 0) {
-        const aim = Math.atan2(dy, dx), thr = 85 * (p.ion > 0 ? 0.4 : 1) * dt;
+        const aim = Math.atan2(dy, dx), thr = (p.hostile && unseen ? 260 : 85) * (p.ion > 0 ? 0.4 : 1) * dt;
         p.angle += Math.max(-3 * dt, Math.min(3 * dt, Math.atan2(Math.sin(aim - p.angle), Math.cos(aim - p.angle))));
-        if (!p.hostile || d > 150) { p.vx += Math.cos(aim) * thr; p.vy += Math.sin(aim) * thr; }
-        else if (d < 80) { p.vx -= Math.cos(aim) * thr; p.vy -= Math.sin(aim) * thr; }
+        if (!p.hostile || unseen || d > ringR + 15) { p.vx += Math.cos(aim) * thr; p.vy += Math.sin(aim) * thr; }
+        else if (d < ringR - 20) { p.vx -= Math.cos(aim) * thr; p.vy -= Math.sin(aim) * thr; }
         else { if (Math.random() < 0.2 * dt) p.strafe = -p.strafe; p.vx += -Math.sin(aim) * p.strafe * thr; p.vy += Math.cos(aim) * p.strafe * thr; }
       } else { p.vx *= 1 - dt; p.vy *= 1 - dt; }
-      // (in a fight they circle a good deal slower than they chase, the weakest slowest of all - or nobody could hit them)
-      const ps = Math.hypot(p.vx, p.vy), pmax = (p.hostile && d < 200 ? 55 + lv * 14 : 120 + lv * 12) * (p.ion > 0 ? 0.5 : 1);
+      // (in sight they circle a good deal slower than they chase, the weakest slowest of all - or nobody could hit them)
+      const mySpeed = Math.hypot(sh.vx, sh.vy);
+      if (p.hostile && aware && p.emp <= 0) { p.vx += (sh.vx - p.vx) * Math.min(1, 0.8 * dt); p.vy += (sh.vy - p.vy) * Math.min(1, 0.8 * dt); } // it keeps pace with you
+      const ps = Math.hypot(p.vx, p.vy), pmax = (p.hostile && !unseen ? 55 + lv * 14 + mySpeed * 0.9 : p.hostile ? 170 + mySpeed : 120 + lv * 12) * (p.ion > 0 ? 0.5 : 1);
       if (ps > pmax) { p.vx *= pmax / ps; p.vy *= pmax / ps; }
       p.x += p.vx * dt; p.y += p.vy * dt;
       if (aware && !p.hailed && !p.hostile && d < 150 && !orbiting) {
@@ -462,7 +475,7 @@ export const spaceMode: Mode = {
         push(dialog(pirateEvent(lv, () => { p.calm = 90; }, (first) => { p.hostile = true; p.cds = p.cds.map(() => (first ? 0.2 : 1.5)); })));
         return;
       }
-      if (p.hostile && p.emp <= 0 && d < 340) {
+      if (p.hostile && p.emp <= 0 && !unseen) {
         const off = Math.abs(Math.atan2(Math.sin(Math.atan2(dy, dx) - p.angle), Math.cos(Math.atan2(dy, dx) - p.angle)));
         p.guns.forEach((id, k) => {
           const w = WEAPONS[id], reach = w.kind === 'mine' ? 70 : w.kind === 'rail' ? 240 : w.kind === 'arc' ? 140 : Math.max(120, w.speed * w.life * 1.1);
@@ -480,7 +493,8 @@ export const spaceMode: Mode = {
     prompt = null;
     tooFast = false;
     let easing = 0; // how strongly the ship is being eased into an orbit right now (0 = not at all)
-    if (!st.orbit) {
+    if (st.arena) easeTo = null; // (a practice fight is left alone by gravity)
+    else if (!st.orbit) {
       // Inside the gravity of a planet or a station. Gravity always pulls: only a little on a fast ship, more on a
       // slow one. A ship slow enough (and not under thrust) is also steered, gently, into a circle round the body -
       // its real velocity is bent toward the circle's, so nothing jumps. How big a circle depends on how fast it
@@ -675,7 +689,7 @@ export const spaceMode: Mode = {
     text(`~${Math.floor(st.credits)}`, narrow ? 87 : 210, narrow ? 13 : 3, PAL.y);
     if (button(W - 56, 1, 24, 10, 'MAP')) push(galaxyMap());
     if (button(W - 30, 1, 28, 10, 'SHIP')) push(shipScreen());
-    const goal = wrap('> ' + OBJECTIVES[st.obj], W - 6);
+    const goal = st.arena ? [] : wrap('> ' + OBJECTIVES[st.obj], W - 6);
     goal.forEach((l, i) => text(l, 3, top + 3 + i * 9, PAL.y, 0, true));
     const bannerY = top + 6 + goal.length * 9;
 

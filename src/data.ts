@@ -40,7 +40,7 @@ export const PARTS: Record<PartId, { name: string; desc: string; cost: number[];
   tank: { name: 'FUEL TANK', desc: 'MORE FUEL: FLY AND JUMP FURTHER', cost: [150, 380, 850], need: [null, { iron: 8 }, { titanium: 5 }] },
   gyro: { name: 'GYRO', desc: 'TURNING', cost: [120, 300, 700], need: [null, null, { titanium: 4 }] },
   shield: { name: 'SHIELDS', desc: 'SHIELD HOLDS LONGER, RECHARGES FASTER', cost: [300, 700, 1500], need: [null, { crystal: 2 }, { crystal: 5 }] },
-  weapon: { name: 'WEAPON BAYS', desc: 'ROOM TO CARRY ONE MORE WEAPON', cost: [280, 650, 1500], need: [null, { titanium: 3 }, { uranium: 3 }] },
+  weapon: { name: 'GUN BAYS', desc: 'ROOM TO CARRY ONE MORE WEAPON', cost: [280, 650, 1500], need: [null, { titanium: 3 }, { uranium: 3 }] },
   reactor: { name: 'REACTOR', desc: 'WEAPONS RELOAD AND COOL FASTER', cost: [260, 620, 1300], need: [null, { uranium: 2 }, { uranium: 5 }] },
   hull: { name: 'HULL', desc: 'HULL STRENGTH', cost: [200, 450, 1000], need: [null, { titanium: 5 }, { titanium: 10 }] },
   cargo: { name: 'CARGO BAY', desc: 'SHIP CARGO SPACE', cost: [180, 400, 900], need: [null, null, { titanium: 4 }] },
@@ -51,6 +51,9 @@ export const PARTS: Record<PartId, { name: string; desc: string; cost: number[];
   jetpack: { name: 'JETPACK', desc: 'LONGER JETPACK BURSTS', cost: [160, 420, 950], need: [null, { copper: 6 }, { titanium: 4 }] },
 };
 export const PART_IDS = Object.keys(PARTS) as PartId[];
+/** The parts that belong to the astronaut's spacesuit rather than to the ship itself. */
+export const SUIT_PARTS: PartId[] = ['drill', 'zapper', 'suit', 'jetpack'];
+export const SHIP_PARTS: PartId[] = PART_IDS.filter((p) => !SUIT_PARTS.includes(p));
 
 // ---------------------------------------------------------------- ship weapons and shield augments
 /** What a weapon's damage is made of. A plain shield stops kinetic shots; an augment makes it stop another kind. */

@@ -3,13 +3,14 @@ import { view, rect, text, wrap, bigText, button, draw, ui, PAL } from '../core/
 import { setTouchBtns } from '../core/input';
 import { sfx } from '../core/audio';
 import { hash2 } from '../core/rng';
-import { Mode, setRoot, startGame, save } from '../game';
+import { game, Mode, setRoot, startGame, save, push, toast } from '../game';
 import { loadGame, newGame, wipeSave } from '../state';
-import { placeName } from '../data';
+import { placeName, WEAPONS, WEAPON_IDS, WeaponId } from '../data';
+import { dialog } from './screens';
 import { RNG } from '../core/rng';
 import { shipFacing, planetSprite, astronaut } from '../art';
 import { genPlanet } from '../gen';
-import { spaceMode, resetSpace } from './space';
+import { spaceMode, resetSpace, arenaFoe } from './space';
 
 let t = 0, confirmNew = false;
 let saved: ReturnType<typeof loadGame> = null;
@@ -21,6 +22,54 @@ function begin(st: ReturnType<typeof newGame>) {
   resetSpace();
   setRoot(spaceMode);
   save();
+}
+
+// ---------------------------------------------------------------- RANDOM BATTLE (a temporary practice fight)
+/** what a weapon is worth in a fight (its price; the free cannon counts for a little) */
+const worth = (ids: WeaponId[]) => ids.reduce((n, id) => n + Math.max(80, WEAPONS[id].price), 0);
+const pick = (n: number, from: WeaponId[]): WeaponId[] => [...from].sort(() => Math.random() - 0.5).slice(0, n);
+/**
+ * Two random sets of weapons of about the same worth (within a fifth), sharing as few kinds of damage as
+ * possible - so the two ships are a fair match without being the same ship.
+ */
+function matchUp(): { mine: WeaponId[]; theirs: WeaponId[] } {
+  const n = 2 + Math.floor(Math.random() * 2), mine = pick(n, WEAPON_IDS), target = worth(mine);
+  const rest = WEAPON_IDS.filter((id) => !mine.includes(id));
+  let best: WeaponId[] = pick(n, rest), bestScore = 1e9;
+  for (let i = 0; i < 300; i++) {
+    const t = pick(n, rest), gap = Math.abs(worth(t) - target) / target;
+    const shared = t.filter((id) => mine.some((m) => WEAPONS[m].type === WEAPONS[id].type)).length;
+    const score = (gap > 0.2 ? 10 + gap : gap) + shared * 0.3;
+    if (score < bestScore) { bestScore = score; best = t; }
+  }
+  return { mine, theirs: best };
+}
+function randomBattle() {
+  const { mine, theirs } = matchUp(), st = newGame('ARENA-' + Math.floor(Math.random() * 1e6));
+  const level = Math.max(1, Math.min(4, Math.round(worth(mine) / 650))); // how tough a pair of ships these weapons make
+  st.arena = true;
+  st.weapons = mine;
+  st.ship.parts.weapon = Math.min(4, mine.length); // a bay for each weapon
+  st.ship.parts.shield = Math.min(4, level);
+  st.ship.parts.hull = Math.min(4, level);
+  st.ship.hull = 14 + 6 * st.ship.parts.hull;
+  startGame(st);
+  resetSpace();
+  st.orbit = null;
+  // out in the empty space between the orbits, well clear of anything with gravity
+  st.ship.x = game.sys.radius * 0.5; st.ship.y = 40; st.ship.angle = 0;
+  setRoot(spaceMode);
+  arenaFoe(theirs, level);
+  toast('YOU: ' + mine.map((w) => WEAPONS[w].name).join(', '), PAL.l);
+  toast('ENEMY: ' + theirs.map((w) => WEAPONS[w].name).join(', '), PAL.o);
+  game.arenaEnd = (won) => {
+    game.arenaEnd = null;
+    push(dialog({
+      title: won ? 'VICTORY!' : 'SHOT DOWN',
+      text: (won ? 'The enemy ship is space dust.' : 'Your ship is space dust.') + '\nYOU HAD: ' + mine.map((w) => WEAPONS[w].name).join(', ') + '\nTHEY HAD: ' + theirs.map((w) => WEAPONS[w].name).join(', '),
+      choices: [{ label: 'ANOTHER BATTLE', go: () => { randomBattle(); return null; } }, { label: 'BACK TO THE MENU', cancel: true, go: () => { setRoot(titleMode); return null; } }],
+    }));
+  };
 }
 
 export const titleMode: Mode = {
@@ -50,10 +99,11 @@ export const titleMode: Mode = {
       bigText(title[i], x, y, [PAL.y, PAL.o, PAL.P, PAL.a, PAL.l][i % 5], big);
     }
     wrap('A TINY CREW IN A VERY BIG GALAXY', W - 8).forEach((l, i) => text(l, W / 2, 84 + i * 9, PAL.s, 1));
-    let y = 104;
+    const tight = H < 200, step = tight ? 17 : 19; // (three buttons have to clear the footer on a short screen)
+    let y = tight ? 100 : 104;
     if (saved) {
       if (button(W / 2 - 60, y, 120, 15, 'CONTINUE', { def: true })) { sfx('good'); begin(saved); }
-      y += 19;
+      y += step;
     }
     if (button(W / 2 - 60, y, 120, 15, confirmNew ? 'REALLY? ERASES SAVE' : 'NEW GAME', { color: confirmNew ? PAL.o : PAL.w })) {
       if (saved && !confirmNew) confirmNew = true;
@@ -65,6 +115,9 @@ export const titleMode: Mode = {
         begin(newGame(seed));
       }
     }
+    y += step;
+    // (temporary: a quick fight against a random, evenly matched ship; it does not touch your save)
+    if (button(W / 2 - 60, y, 120, 15, 'RANDOM BATTLE', { color: PAL.a })) { sfx('good'); confirmNew = false; randomBattle(); }
     const foot = wrap('EVERY NEW GAME IS A NEW PROCEDURAL GALAXY', W - 8).concat('KEYBOARD + MOUSE, OR TOUCH');
     foot.forEach((l, i) => text(l, W / 2, H - 3 - (foot.length - i) * 10, PAL.d, 1));
   },

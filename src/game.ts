@@ -21,6 +21,8 @@ export const game = {
   toasts: [] as { msg: string; t: number; color: string }[],
   storageOk: true,
   dbg: {} as Record<string, unknown>, // hooks for automated play-tests only
+  /** set by the title screen: called when a practice fight ends */
+  arenaEnd: null as null | ((won: boolean) => void),
 };
 
 export function push(m: Mode) {
@@ -93,10 +95,11 @@ export function enterSystem(id: number) {
   game.sys = genSystem(game.galaxy[id]);
 }
 export function save() {
-  if (game.st) game.storageOk = saveGame(game.st);
+  if (game.st && !game.st.arena) game.storageOk = saveGame(game.st); // (a practice fight never touches the save)
 }
 export function progress() {
   if (checkObjective(game.st)) {
+    if (game.st.arena) return;
     toast('OBJECTIVE DONE! +50 CREDITS', PAL.y);
     if (game.st.obj >= 0 && OBJECTIVES[game.st.obj]) toast('NEXT: ' + OBJECTIVES[game.st.obj], PAL.w);
     sfx('good');

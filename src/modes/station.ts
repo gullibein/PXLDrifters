@@ -4,7 +4,7 @@ import { pressed, down, setTouchBtns, mouse } from '../core/input';
 import { sfx } from '../core/audio';
 import { game, Mode, removeMode, toast, progress, save } from '../game';
 import { stationPrices, stationRecruits } from '../gen';
-import { PARTS, PART_IDS, RES, RES_IDS, RES_GROUPS, ResId, MAX_PART, SPECIES, WEAPONS, WEAPON_IDS, AUGMENTS, AUG_IDS } from '../data';
+import { PARTS, SHIP_PARTS, SUIT_PARTS, PartId, RES, RES_IDS, RES_GROUPS, ResId, MAX_PART, SPECIES, WEAPONS, WEAPON_IDS, AUGMENTS, AUG_IDS } from '../data';
 import { addCargo, bagText, cargoCap, cargoUsed, hasBag, maxFuel, maxHull, sysSave, takeBag, upgradeCost, weaponBays } from '../state';
 import { crewCard, cardCols } from './screens';
 
@@ -65,25 +65,6 @@ export function stationMode(): Mode {
         const count = RES_IDS.reduce((n, r) => n + qty[r]!, 0);
         const total = RES_IDS.reduce((n, r) => n + qty[r]! * (buying ? buyAt(r) : sellAt(r)), 0);
         const room = cargoCap(st) - cargoUsed(st);
-        // SELL / BUY switch on the left, the button that does the deal on the right
-        (['SELL', 'BUY'] as const).forEach((m, i) => {
-          if (button(x + 6 + i * 36, ry, 34, 12, m, { on: buying === (i === 1) }) && buying !== (i === 1)) { buying = i === 1; clearQty(); sfx('ui'); }
-        });
-        const dw = slim ? inner - 76 : 150, verb = buying ? 'BUY' : 'SELL';
-        const dealLabel = count ? (slim ? `${verb} ${count}: ~${total}` : `${verb} ${count} FOR ~${total}`) : `PICK + TO ${verb}`;
-        if (button(x + w - 6 - dw, ry, dw, 12, dealLabel, { off: !count || (buying && (total > st.credits || count > room)), def: count > 0 })) {
-          for (const r of RES_IDS) {
-            const n = qty[r]!;
-            if (!n) continue;
-            if (buying) addCargo(st, r, n);
-            else { st.cargo[r] = (st.cargo[r] ?? 0) - n; st.stats.sold += n; }
-          }
-          st.credits += buying ? -total : total;
-          clearQty();
-          sfx('good');
-          progress();
-        }
-        ry += slim ? 16 : 14;
         // One row per good: name, TOTAL (how many you have), PRICE (for one), then the - n + buttons at the right edge.
         // A narrow view puts each category's name on a line of its own; a wide one has no height to spare, so the
         // category names go in a column down the left instead.
@@ -124,6 +105,26 @@ export function stationMode(): Mode {
           }
           if (slim) ry += 2;
         });
+        // under the list: the SELL / BUY switch on the left, the button that does the deal on the right
+        const by = ry + 2;
+        (['SELL', 'BUY'] as const).forEach((m, i) => {
+          if (button(x + 6 + i * 36, by, 34, 12, m, { on: buying === (i === 1) }) && buying !== (i === 1)) { buying = i === 1; clearQty(); sfx('ui'); }
+        });
+        const dw = slim ? inner - 76 : 150, verb = buying ? 'BUY' : 'SELL';
+        const dealLabel = count ? (slim ? `${verb} ${count}: ~${total}` : `${verb} ${count} FOR ~${total}`) : `PICK + TO ${verb}`;
+        if (button(x + w - 6 - dw, by, dw, 12, dealLabel, { off: !count || (buying && (total > st.credits || count > room)), def: count > 0 })) {
+          for (const r of RES_IDS) {
+            const n = qty[r]!;
+            if (!n) continue;
+            if (buying) addCargo(st, r, n);
+            else { st.cargo[r] = (st.cargo[r] ?? 0) - n; st.stats.sold += n; }
+          }
+          st.credits += buying ? -total : total;
+          clearQty();
+          sfx('good');
+          progress();
+        }
+        ry = by + 14;
         if (!tip) tip = buying && count > room ? (slim ? 'NOT ENOUGH ROOM IN THE CARGO BAY' : 'CARGO BAY IS FULL') : buying && total > st.credits ? 'NOT ENOUGH CREDITS' : slim ? 'PRICE FOR ONE. GREEN = GOOD DEAL, ORANGE = POOR' : '';
         if (slim) { const lines = wrap(tip, inner).slice(0, 2), ty = y + h - 3 - lines.length * 9; if (ry <= ty) lines.forEach((l, i) => text(l, x + 6, ty + i * 9, tipCol)); }
         else text(tip, cx, headY, tipCol);
@@ -136,22 +137,26 @@ export function stationMode(): Mode {
         if (button(x + 10 + half, ry, half, 12, fuelNeed > 0 ? `REFUEL ~${fuelNeed * 5}` : slim ? 'TANK FULL' : 'TANK IS FULL', { off: fuelNeed <= 0 || st.credits < 5 })) {
           const n = Math.min(fuelNeed, Math.floor(st.credits / 5)); st.credits -= n * 5; st.ship.fuel = Math.min(maxFuel(st), st.ship.fuel + n); sfx('good');
         }
-        ry += 14;
+        ry += 13;
         let tip = st.blueprints ? 'BLUEPRINT: YOUR NEXT UPGRADE COSTS NO CREDITS' : '';
         // one line per part: name, level pips, then the price button. Materials it also needs go on a short line
-        // underneath. One column in a narrow view, two side by side otherwise.
-        const cols = slim ? 1 : 2, cw = Math.floor((inner - 4 * (cols - 1)) / cols), perCol = Math.ceil(PART_IDS.length / cols), top = ry;
-        let rowsEnd = ry;
-        PART_IDS.forEach((p, i) => {
-          if (i % perCol === 0) ry = top;
-          const cx = x + 6 + Math.floor(i / perCol) * (cw + 4);
-          const lvl = st.ship.parts[p], up = upgradeCost(st, p);
+        // underneath. The ship's own parts come under SHIP, the astronaut's gear under SPACESUIT. One column in a
+        // narrow view; two otherwise, with the last of the ship's parts heading the second.
+        const cols = slim ? 1 : 2, cw = Math.floor((inner - 4 * (cols - 1)) / cols), top = ry;
+        type Item = PartId | 'SHIP' | 'SPACESUIT' | 'column' | 'gap';
+        const items: Item[] = slim ? ['SHIP', ...SHIP_PARTS, 'SPACESUIT', ...SUIT_PARTS] : ['SHIP', ...SHIP_PARTS.slice(0, 6), 'column', 'gap', ...SHIP_PARTS.slice(6), 'SPACESUIT', ...SUIT_PARTS];
+        let rowsEnd = ry, cx = x + 6;
+        for (const it of items) {
+          if (it === 'column') { cx += cw + 4; ry = top; continue; }
+          if (it === 'gap') { ry += 9; continue; }
+          if (it === 'SHIP' || it === 'SPACESUIT') { text(it, cx, ry, PAL.y); ry += 9; continue; }
+          const p = it, lvl = st.ship.parts[p], up = upgradeCost(st, p);
           text(PARTS[p].name, cx, ry + 1, PAL.w);
           for (let k = 0; k < MAX_PART; k++) rect(cx + 57 + k * 6, ry + 1, 5, 7, k < lvl ? PAL.l : PAL.e);
           let rowH = 11;
           if (up) {
             const cost = st.blueprints ? 0 : up.cost, hasNeed = hasBag(st.cargo, up.need), ok = st.credits >= cost && hasNeed;
-            if (up.need) { text('+ ' + bagText(up.need), cx + 8, ry + 10, hasNeed ? PAL.l : PAL.o); rowH = 18; }
+            if (up.need) { text('+ ' + bagText(up.need), cx + 8, ry + 10, hasNeed ? PAL.l : PAL.o); rowH = slim ? 17 : 18; }
             if (button(cx + 84, ry, cw - 84, 10, st.blueprints ? 'FREE' : `~${cost}`, { off: !ok })) {
               if (st.blueprints) st.blueprints--; else st.credits -= cost;
               takeBag(st.cargo, up.need);
@@ -164,7 +169,7 @@ export function stationMode(): Mode {
           if (hot(cx, ry, cw, rowH)) tip = PARTS[p].desc;
           ry += rowH;
           rowsEnd = Math.max(rowsEnd, ry);
-        });
+        }
         ry = rowsEnd;
         { const lines = wrap(tip, inner).slice(0, slim ? 2 : 1), ty = y + h - 3 - lines.length * 9; if (ry <= ty) lines.forEach((l, i) => text(l, x + 6, ty + i * 9, PAL.s)); }
       } else if (tab === 2) {
