@@ -1,7 +1,7 @@
 # PXLDrifters
 
 A cute retro pixel-art space game: fly a ship with real momentum, mine asteroids, trade at
-stations, fight pausable tactical ship battles, land on procedurally generated planets, dig
+stations, fight pirates ship to ship with a growing arsenal, land on procedurally generated planets, dig
 for minerals in side view, and build and staff a colony.
 
 Play it in the browser: https://gullibein.github.io/PXLDrifters/
@@ -22,11 +22,11 @@ Every push to `main` runs the tests, builds the game and publishes it to GitHub 
 
 | Where  | Keys |
 | ------ | ---- |
-| Space  | `A`/`D` turn, `W` thrust, `S` brake, `Space` mining laser, `M` star map, `C` ship + crew. Thrusting and braking burn fuel; coasting is free. Planets and stations have gravity: come up to one slowly (it says when you are too fast) and without thrusting, and the ship is drawn into orbit round it; from orbit `E` lands, docks or scoops gas, and thrusting breaks away. The station opens as a panel over the view: `Esc`, UNDOCK or a click outside it puts you back in orbit |
+| Space  | `A`/`D` turn, `W` thrust, `S` brake, `Space` fires (rocks break up into ore), `M` star map, `C` ship + crew. Thrusting and braking burn fuel; coasting is free. Planets and stations have gravity: come up to one slowly (it says when you are too fast) and without thrusting, and the ship is drawn into orbit round it; from orbit `E` lands, docks or scoops gas, and thrusting breaks away. The station opens as a panel over the view: `Esc`, UNDOCK or a click outside it puts you back in orbit |
 | Landing | `A`/`D` steer, `W` thrust over the planet's map, `E` land on the spot under the ship, `Q` back to orbit |
 | Planet | `A`/`D` walk, hold `W` or `Up` for the jetpack (a small tank: recharges on the ground, fast at the ship or a habitat), `Space` jumps (high enough to clear one square), `X` fires the zapper (you start without one: the first is sold at a shipyard), hold `S` to dig down, walk into a wall to tunnel (drilling needs both feet on the ground; in the air she is eased round corners and into side tunnels instead; walking more than half over an open shaft drops her in). With a block right overhead the jump and jetpack do nothing, unless she is far enough past its corner to slip round it. `E` use (at a building: open the base), `B` build, `C` base, `I` opens INFO, with tabs for the place you have landed (climate, air, gravity, weather), the mission objectives, what your gear can do, the local creatures and the controls. The creatures tab only lists the life forms you have logged: stand close to one and it is logged. A red RESCUE button under the HUD takes you back to the ship if you get stuck (it costs your backpack and 20 credits). Taking damage tints the screen red for a moment, once a second under steady damage. Standing at the ship shows how full its cargo bay is; standing at a building shows the base's store (and air, at a habitat) |
-| Battle | `Space` or `P` pause, click an enemy room to aim, `+`/`-` to route power. Each ship is shown cut open into six rooms: helm, shields, guns, engines, medbay and reactor core. Click one of your crew (or the room they stand in), then a room, and they walk there through the doors. Crew at a console boost it; hits start fires that burn machinery, hurt anyone in the room and spread next door until crew put them out; crew then mend what is broken; hurt crew heal in the medbay; a damaged core gives less power |
-| Panels | arrow keys move between buttons (straight across to the next one in the same row or column when there is one), `Enter` or `Space` presses one, `Esc` closes. The focus can rest on greyed-out buttons too, so it always moves in straight lines. In a station `Tab` steps through MARKET, SHIPYARD and CANTINA. Everything is clickable too |
+| Fights | Pirates hail you first (pay, bluff or fight). A fight is flown by hand in the same view: `Space` fires the weapon in the bay you have picked (`1`-`4`, or `Q` to step through them) and holding `Shift` (or `F`) raises the shield for as long as its charge lasts. The first shield holds for one second and takes three to recharge; the first cannon overheats after five shots and cools for three seconds. A shield stops cannon shots outright and halves everything else, unless an augment is fitted for that kind of damage |
+| Panels | arrow keys move between buttons (straight across to the next one in the same row or column when there is one), `Enter` or `Space` presses one, `Esc` closes. The focus can rest on greyed-out buttons too, so it always moves in straight lines. In a station `Tab` steps through MARKET, YARD (ship upgrades), ARMS (weapons and shield augments) and CREW. Everything is clickable too |
 | Market | goods are listed by kind (minerals, supplies, fuel, other). Pick SELL or BUY, set how many of each with `+` and `-` (hold to keep counting; ALL takes everything you have), then press the one button that does the whole deal |
 
 On a touch screen:
@@ -90,8 +90,10 @@ Each species is peaceful, territorial or hostile; hostile ones have yellow eyes.
 
 Playable now: seeded 40-system galaxy; star systems with orbiting planets, an asteroid belt,
 a station, wrecks and pirates; momentum flight; asteroid mining; station market with
-per-station prices, shipyard with 12 upgradeable parts (everything starts out poor: a slow drill, no zapper at all (and the first one is weak and short-ranged), a weak jetpack good for a one-second hop, a suit for mild weather with half a minute of oxygen, a small fuel tank and a 30-slot cargo bay), crew for hire; tactical battles with
-power routing, shields, room targeting, crew stations and repairs; six landable planet types
+per-station prices, shipyard with 12 upgradeable parts (everything starts out poor: a slow drill, no zapper at all (and the first one is weak and short-ranged), a weak jetpack good for a one-second hop, a suit for mild weather with half a minute of oxygen, a small fuel tank and a 30-slot cargo bay), crew for hire; real-time fights with a hold-to-raise shield, thirteen kinds of weapon
+(cannon, scatter gun, fire cannon, missiles, mines, laser cannon, ion blaster, homing
+missiles, cluster bombs, EMP cannon, torpedoes, railgun, arc caster) sold further and further
+from home, and shield augments; six landable planet types
 with their own air, gravity, weather, ore mix, wildlife and ruins; a world map per planet
 where you steer the lander to a landing site (forest, island, mountain peak, ice cap, dunes,
 crater...) that changes the soil, rock, ice, water, plants and ore you find there; digging,

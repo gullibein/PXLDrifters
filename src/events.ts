@@ -6,15 +6,14 @@ import { game, push, setRoot, save } from './game';
 import { Skill, SKILLS, SKILL_NAME, ResId, RES, RES_IDS, crewName } from './data';
 import { addCargo, bestSkill, giveXp, maxFuel, maxHull, shipCrew } from './state';
 import { planetPos } from './gen';
-import { combatMode } from './modes/combat';
-import { spaceMode, orbitBody } from './modes/space';
+import { spaceMode, orbitBody, ambush } from './modes/space';
 import { dialog } from './modes/screens';
 
 /** cancel = the walk-away choice: pressing Esc picks it. A node with a single choice is closed by Esc too. */
 export interface Choice { label: string; off?: boolean; cancel?: boolean; go: () => EvNode | null | void }
 export interface EvNode { title: string; text: string; choices: Choice[] }
 
-// Every skill check leaves a one-line note saying what was rolled, so outcomes are never a mystery.
+// Every skill check leaves a one-line note saying which skill was tried and whether it worked.
 let lastCheck = '';
 const note = () => { const n = lastCheck; lastCheck = ''; return n ? '\n' + n : ''; };
 const end = (title: string, text: string, after?: () => void): EvNode => ({ title, text: text + note(), choices: [{ label: 'OK', go: () => { after?.(); return null; } }] });
@@ -25,7 +24,7 @@ function check(skill: Skill, diff: number): boolean {
   const who = shipCrew(st).find((c) => c.skills[skill] === best);
   if (who && giveXp(who, 12)) sfx('good');
   const roll = d6(), ok = roll + best >= diff;
-  lastCheck = `[${SKILL_NAME[skill]} CHECK: ROLLED ${roll} + SKILL ${best}, NEEDED ${diff}. ${ok ? 'PASSED' : 'FAILED'}]`;
+  lastCheck = `${SKILL_NAME[skill]} CHECK ${ok ? 'PASSED' : 'FAILED'}!`; // (the dialog shows this line in green or orange)
   return ok;
 }
 function give(res: ResId, n: number): string {
@@ -93,18 +92,18 @@ export function wreckEvent(seed: number): EvNode {
   };
 }
 
-export function pirateEvent(level: number, done: (won: boolean) => void): EvNode {
+/** A pirate hails you. peace() = they leave you alone for a while; fight(first) = it is on (first: they shoot first). */
+export function pirateEvent(level: number, peace: () => void, fight: (first: boolean) => void): EvNode {
   const st = game.st, toll = 40 + level * 40;
-  const fight = (ambush = false) => { push(combatMode(level, ambush, done)); return null; };
   return {
     title: 'PIRATES!',
     text: `A spiky ship locks on. "Hand over ${toll} credits, tiny captain, and nobody gets poked."`,
     choices: [
-      { label: `PAY ${toll} CREDITS`, off: st.credits < toll, go: () => { st.credits -= toll; done(false); return end('ROBBED', 'They take the credits and zoom off cackling.'); } },
-      { label: 'FIGHT!', go: () => fight() },
+      { label: `PAY ${toll} CREDITS`, off: st.credits < toll, go: () => { st.credits -= toll; peace(); return end('ROBBED', 'They take the credits and zoom off cackling.'); } },
+      { label: 'FIGHT!', go: () => { fight(false); return null; } },
       { label: 'BLUFF: "WE HAVE SPACE PLAGUE" (SCIENCE)', go: () => {
-        if (check('science', 6)) { done(false); return end('IT WORKED', 'They back away very, very quickly.'); }
-        return { title: 'BLUFF FAILED', text: 'They scan your ship and find no plague. Now they are angry, and they get the first shot.' + note(), choices: [{ label: 'FIGHT!', go: () => fight(true) }] };
+        if (check('science', 6)) { peace(); return end('IT WORKED', 'They back away very, very quickly.'); }
+        return { title: 'BLUFF FAILED', text: 'They scan your ship and find no plague. Now they are angry, and they get the first shot.' + note(), choices: [{ label: 'FIGHT!', go: () => { fight(true); return null; } }] };
       } },
     ],
   };
@@ -121,7 +120,7 @@ export function jumpEvent(): EvNode | null {
       choices: [
         { label: 'GIVE THEM 2 FUEL', off: st.ship.fuel < 3, go: () => {
           st.ship.fuel -= 2;
-          if (danger > 0 && Math.random() < 0.25) return { title: 'IT IS A TRAP', text: 'The freighter was bait. Pirates attack, and they get the first shot.', choices: [{ label: 'FIGHT!', go: () => { push(combatMode(danger, true, () => {})); return null; } }] };
+          if (danger > 0 && Math.random() < 0.25) return { title: 'IT IS A TRAP', text: 'The freighter was bait. Pirates attack, and they get the first shot.', choices: [{ label: 'FIGHT!', go: () => { ambush(danger); return null; } }] };
           return end('THANK YOU!', `They insist on paying you back. ${credits(90 + danger * 40)}, ${give('crystal', 1)}.`);
         } },
         { label: 'FLY ON', cancel: true, go: () => null },

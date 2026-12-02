@@ -39,9 +39,9 @@ export const PARTS: Record<PartId, { name: string; desc: string; cost: number[];
   engine: { name: 'ENGINE', desc: 'THRUST, SPEED, JUMP RANGE', cost: [250, 600, 1400], need: [null, { titanium: 4 }, { crystal: 3 }] },
   tank: { name: 'FUEL TANK', desc: 'MORE FUEL: FLY AND JUMP FURTHER', cost: [150, 380, 850], need: [null, { iron: 8 }, { titanium: 5 }] },
   gyro: { name: 'GYRO', desc: 'TURNING', cost: [120, 300, 700], need: [null, null, { titanium: 4 }] },
-  shield: { name: 'SHIELDS', desc: 'SHIELD LAYERS IN COMBAT', cost: [300, 700, 1500], need: [null, { crystal: 2 }, { crystal: 5 }] },
-  weapon: { name: 'WEAPONS', desc: 'MORE AND BIGGER GUNS', cost: [280, 650, 1500], need: [null, { titanium: 3 }, { uranium: 3 }] },
-  reactor: { name: 'REACTOR', desc: 'POWER FOR SHIP SYSTEMS', cost: [260, 620, 1300], need: [null, { uranium: 2 }, { uranium: 5 }] },
+  shield: { name: 'SHIELDS', desc: 'SHIELD HOLDS LONGER, RECHARGES FASTER', cost: [300, 700, 1500], need: [null, { crystal: 2 }, { crystal: 5 }] },
+  weapon: { name: 'WEAPON BAYS', desc: 'ROOM TO CARRY ONE MORE WEAPON', cost: [280, 650, 1500], need: [null, { titanium: 3 }, { uranium: 3 }] },
+  reactor: { name: 'REACTOR', desc: 'WEAPONS RELOAD AND COOL FASTER', cost: [260, 620, 1300], need: [null, { uranium: 2 }, { uranium: 5 }] },
   hull: { name: 'HULL', desc: 'HULL STRENGTH', cost: [200, 450, 1000], need: [null, { titanium: 5 }, { titanium: 10 }] },
   cargo: { name: 'CARGO BAY', desc: 'SHIP CARGO SPACE', cost: [180, 400, 900], need: [null, null, { titanium: 4 }] },
   drill: { name: 'DRILL', desc: 'DIG FASTER, HARDER ROCK', cost: [150, 420, 1000], need: [null, { titanium: 3 }, { crystal: 2 }] },
@@ -52,13 +52,43 @@ export const PARTS: Record<PartId, { name: string; desc: string; cost: number[];
 };
 export const PART_IDS = Object.keys(PARTS) as PartId[];
 
-export interface WeaponDef { name: string; power: number; dmg: number; shots: number; cd: number; pierce: boolean; color: string }
-const PEA: WeaponDef = { name: 'PEA LASER', power: 1, dmg: 1, shots: 1, cd: 5, pierce: false, color: '#a7f070' };
-const TWIN: WeaponDef = { name: 'TWIN LASER', power: 2, dmg: 1, shots: 2, cd: 8, pierce: false, color: '#73eff7' };
-const TORP: WeaponDef = { name: 'TORPEDO', power: 2, dmg: 2, shots: 1, cd: 12, pierce: true, color: '#ef7d57' };
-export function weaponsFor(level: number): WeaponDef[] {
-  return [[PEA], [PEA, PEA], [TWIN, PEA], [TWIN, PEA, TORP]][Math.max(1, Math.min(4, level)) - 1];
+// ---------------------------------------------------------------- ship weapons and shield augments
+/** What a weapon's damage is made of. A plain shield stops kinetic shots; an augment makes it stop another kind. */
+export type DmgType = 'kinetic' | 'laser' | 'fire' | 'emp' | 'ion' | 'blast';
+export type WeaponId = 'cannon' | 'scatter' | 'flame' | 'missile' | 'mine' | 'laser' | 'ion' | 'homing' | 'cluster' | 'emp' | 'torpedo' | 'rail' | 'arc';
+/**
+ * kind = how it flies. tier = how far from home it is first sold (0 = everywhere). cd = seconds between shots.
+ * heat = how much of the barrel's heat limit one shot uses (the cannon overheats after five).
+ */
+export interface Weapon {
+  name: string; desc: string; type: DmgType; kind: 'shot' | 'spread' | 'missile' | 'homing' | 'cluster' | 'mine' | 'torpedo' | 'rail' | 'arc';
+  tier: number; price: number; dmg: number; cd: number; speed: number; life: number; color: string; heat?: number;
 }
+export const WEAPONS: Record<WeaponId, Weapon> = {
+  cannon: { name: 'CANNON', desc: 'WEAK. OVERHEATS AFTER FIVE SHOTS', type: 'kinetic', kind: 'shot', tier: 0, price: 0, dmg: 1, cd: 0.28, speed: 340, life: 0.6, color: '#a7f070', heat: 0.2 },
+  scatter: { name: 'SCATTER GUN', desc: 'FIVE PELLETS IN A FAN. SHORT RANGE', type: 'kinetic', kind: 'spread', tier: 0, price: 220, dmg: 0.8, cd: 1.1, speed: 240, life: 0.35, color: '#f4f4f4' },
+  flame: { name: 'FIRE CANNON', desc: 'SETS SHIPS ON FIRE FOR A WHILE', type: 'fire', kind: 'shot', tier: 0, price: 260, dmg: 0.5, cd: 0.9, speed: 200, life: 0.6, color: '#ef7d57' },
+  missile: { name: 'MISSILES', desc: 'A ROCKET WITH A BIG BANG', type: 'blast', kind: 'missile', tier: 0, price: 300, dmg: 4, cd: 2.4, speed: 150, life: 1.6, color: '#ffcd75' },
+  mine: { name: 'MINES', desc: 'DROPPED BEHIND YOU. WAITS FOR A SHIP', type: 'blast', kind: 'mine', tier: 0, price: 240, dmg: 5, cd: 3, speed: 0, life: 20, color: '#b13e53' },
+  laser: { name: 'LASER CANNON', desc: 'FAST BEAM, GREAT HULL DAMAGE', type: 'laser', kind: 'shot', tier: 1, price: 520, dmg: 3, cd: 0.9, speed: 420, life: 0.5, color: '#ff77a8' },
+  ion: { name: 'ION BLASTER', desc: 'SLOWS ENGINES AND DRAINS SHIELDS', type: 'ion', kind: 'shot', tier: 1, price: 480, dmg: 1, cd: 0.7, speed: 300, life: 0.55, color: '#73eff7' },
+  homing: { name: 'HOMING MISSILE', desc: 'TURNS TO CHASE THE NEAREST SHIP', type: 'blast', kind: 'homing', tier: 1, price: 620, dmg: 3, cd: 3.2, speed: 140, life: 3, color: '#ffcd75' },
+  cluster: { name: 'CLUSTER BOMB', desc: 'BURSTS INTO SIX SMALLER BOMBS', type: 'blast', kind: 'cluster', tier: 1, price: 700, dmg: 1.5, cd: 4, speed: 130, life: 0.5, color: '#ef7d57' },
+  emp: { name: 'EMP CANNON', desc: 'KNOCKS OUT WEAPONS, SHIELD, RADAR', type: 'emp', kind: 'shot', tier: 2, price: 800, dmg: 0, cd: 2.5, speed: 260, life: 0.6, color: '#41a6f6' },
+  torpedo: { name: 'TORPEDO', desc: 'SLOW AND HUGE. GOES THROUGH SHIELDS', type: 'blast', kind: 'torpedo', tier: 2, price: 950, dmg: 8, cd: 6, speed: 110, life: 3.5, color: '#f4f4f4' },
+  rail: { name: 'RAILGUN', desc: 'HITS AT ONCE, A LONG WAY OFF', type: 'kinetic', kind: 'rail', tier: 2, price: 1100, dmg: 5, cd: 3, speed: 0, life: 0.15, color: '#a7f070' },
+  arc: { name: 'ARC CASTER', desc: 'LIGHTNING THAT JUMPS BETWEEN SHIPS', type: 'ion', kind: 'arc', tier: 3, price: 1400, dmg: 2, cd: 1.6, speed: 0, life: 0.15, color: '#73eff7' },
+};
+export const WEAPON_IDS = Object.keys(WEAPONS) as WeaponId[];
+export type AugId = 'plate' | 'sink' | 'mirror' | 'ground';
+/** Shield augments: with one fitted, a raised shield stops that kind of damage outright instead of only halving it. */
+export const AUGMENTS: Record<AugId, { name: string; desc: string; stops: DmgType[]; tier: number; price: number }> = {
+  plate: { name: 'BLAST PLATING', desc: 'SHIELD STOPS MISSILES, MINES, BOMBS', stops: ['blast'], tier: 0, price: 350 },
+  sink: { name: 'HEAT SINK', desc: 'SHIELD STOPS FIRE', stops: ['fire'], tier: 0, price: 300 },
+  mirror: { name: 'LASER MIRROR', desc: 'SHIELD STOPS LASERS', stops: ['laser'], tier: 1, price: 400 },
+  ground: { name: 'EMP GROUNDING', desc: 'SHIELD STOPS EMP AND ION', stops: ['emp', 'ion'], tier: 1, price: 450 },
+};
+export const AUG_IDS = Object.keys(AUGMENTS) as AugId[];
 
 export type StructId = 'habitat' | 'solar' | 'o2gen' | 'extractor' | 'greenhouse' | 'rig' | 'depot';
 /** power > 0 generates, power < 0 consumes. skill = the crew skill that boosts this building. */

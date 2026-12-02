@@ -4,8 +4,8 @@ import { pressed, down, setTouchBtns, mouse } from '../core/input';
 import { sfx } from '../core/audio';
 import { game, Mode, removeMode, toast, progress, save } from '../game';
 import { stationPrices, stationRecruits } from '../gen';
-import { PARTS, PART_IDS, RES, RES_IDS, RES_GROUPS, ResId, MAX_PART, SPECIES } from '../data';
-import { addCargo, bagText, cargoCap, cargoUsed, hasBag, maxFuel, maxHull, sysSave, takeBag, upgradeCost } from '../state';
+import { PARTS, PART_IDS, RES, RES_IDS, RES_GROUPS, ResId, MAX_PART, SPECIES, WEAPONS, WEAPON_IDS, AUGMENTS, AUG_IDS } from '../data';
+import { addCargo, bagText, cargoCap, cargoUsed, hasBag, maxFuel, maxHull, sysSave, takeBag, upgradeCost, weaponBays } from '../state';
 import { crewCard, cardCols } from './screens';
 
 export function stationMode(): Mode {
@@ -30,8 +30,8 @@ export function stationMode(): Mode {
     overlay: true, // the space outside stays in view behind the panel
     update() {
       if (pressed('Escape')) leave();
-      // Tab steps through MARKET, SHIPYARD and CANTINA (Shift+Tab goes back)
-      if (pressed('Tab')) { tab = (tab + (down('ShiftLeft', 'ShiftRight') ? 2 : 1)) % 3; sfx('ui'); }
+      // Tab steps through the four tabs (Shift+Tab goes back)
+      if (pressed('Tab')) { tab = (tab + (down('ShiftLeft', 'ShiftRight') ? 3 : 1)) % 4; sfx('ui'); }
     },
     draw() {
       setTouchBtns([]);
@@ -47,8 +47,9 @@ export function stationMode(): Mode {
       panel(x, y, w, h, slim ? stn.name : stn.name.replace(/ STATION$/, ''));
       ui.nav = true;
       // tabs: on their own row in a narrow view, in the title bar otherwise
-      const TABS = ['MARKET', 'SHIPYARD', 'CANTINA'], tabW = Math.floor((inner - 4) / 3), wideW = [44, 56, 50];
-      let tx = x + w - 50 - (wideW[0] + wideW[1] + wideW[2] + 4);
+      // (market, shipyard, armoury, cantina - short names so that four fit across a phone)
+      const TABS = ['MARKET', 'YARD', 'ARMS', 'CREW'], tabW = Math.floor((inner - 6) / 4), wideW = [44, 32, 32, 32];
+      let tx = x + w - 50 - (wideW[0] + wideW[1] + wideW[2] + wideW[3] + 6);
       TABS.forEach((t, i) => {
         const hit = slim ? button(x + 6 + i * (tabW + 2), y + 16, tabW, 12, t, { on: tab === i }) : button(tx, y + 2, wideW[i], 11, t, { on: tab === i });
         tx += wideW[i] + 2;
@@ -166,6 +167,55 @@ export function stationMode(): Mode {
         });
         ry = rowsEnd;
         { const lines = wrap(tip, inner).slice(0, slim ? 2 : 1), ty = y + h - 3 - lines.length * 9; if (ry <= ty) lines.forEach((l, i) => text(l, x + 6, ty + i * 9, PAL.s)); }
+      } else if (tab === 2) {
+        // ---- the armoury: weapons for the ship's bays, and augments for its shield. What is on sale depends on
+        // how far from home the station is.
+        const tier = game.sys.def.danger, bays = weaponBays(st), wide = !slim;
+        const cw = wide ? Math.floor((inner - 6) / 2) : inner, pitch = 10, col2 = x + 6 + cw + 6;
+        let tip = '', tipCol: string = PAL.s;
+        const row = (cx: number, y0: number, name: string, colr: string, label: string, off: boolean, desc: string, on = false): boolean => {
+          text(name, cx, y0 + 1, colr);
+          const hit = button(cx + cw - 44, y0, 44, 9, label, { off, on });
+          if (hot(cx, y0, cw, pitch - 1)) tip = desc;
+          return hit;
+        };
+        // your bays first: what is mounted, with a button to sell it (you get half back)
+        let by = ry;
+        const bx = wide ? col2 : x + 6;
+        text(`YOUR BAYS ${st.weapons.length}/${bays}`, bx, by, PAL.y); by += 9;
+        st.weapons.forEach((id, i) => {
+          const wp = WEAPONS[id], back = Math.floor(wp.price / 2);
+          if (row(bx, by, wp.name, PAL.w, 'SELL', st.weapons.length <= 1, st.weapons.length <= 1 ? wp.desc : `${wp.desc}. SELLS FOR ~${back}`)) { st.weapons.splice(i, 1); st.credits += back; sfx('pick'); }
+          by += pitch;
+        });
+        for (let i = st.weapons.length; i < bays; i++) { text('- EMPTY BAY -', bx, by + 1, PAL.d); by += pitch; }
+        // weapons on sale
+        let wy = wide ? ry : by + 3;
+        text('WEAPONS', x + 6, wy, PAL.y); wy += 9;
+        const full = st.weapons.length >= bays;
+        for (const id of WEAPON_IDS) {
+          const wp = WEAPONS[id];
+          if (wp.tier > tier || id === 'cannon' && st.weapons.includes('cannon')) continue;
+          const have = st.weapons.includes(id);
+          if (row(x + 6, wy, wp.name, have ? PAL.d : PAL.w, have ? 'FITTED' : `~${wp.price}`, have || full || st.credits < wp.price, wp.desc + (full && !have ? '. NO FREE BAY' : ''))) {
+            st.credits -= wp.price; st.weapons.push(id); sfx('good'); toast(wp.name + ' FITTED!', PAL.l);
+          }
+          wy += pitch;
+        }
+        // shield augments
+        let ay = wide ? by + 4 : wy + 3;
+        text('SHIELD AUGMENTS', bx, ay, PAL.y); ay += 9;
+        for (const id of AUG_IDS) {
+          const au = AUGMENTS[id];
+          if (au.tier > tier) continue;
+          const have = st.augments.includes(id);
+          if (row(bx, ay, au.name, have ? PAL.d : PAL.w, have ? 'FITTED' : `~${au.price}`, have || st.credits < au.price, au.desc)) {
+            st.credits -= au.price; st.augments.push(id); sfx('good'); toast(au.name + ' FITTED!', PAL.l);
+          }
+          ay += pitch;
+        }
+        if (!tip) { tip = full ? 'ALL BAYS FULL: SELL A WEAPON, OR ADD A BAY IN THE YARD' : 'MORE WEAPONS ARE SOLD FURTHER FROM HOME'; tipCol = PAL.d; }
+        { const lines = wrap(tip, wide ? cw : inner).slice(0, 2), ty = y + h - 3 - lines.length * 9, low = wide ? ay : Math.max(wy, ay); if (low <= ty) lines.forEach((l, i) => text(l, wide ? col2 : x + 6, ty + i * 9, tipCol)); }
       } else {
         text('CREW FOR HIRE', x + 6, ry, PAL.s);
         text(`YOUR CREW ${st.crew.length}/8`, x + w - 6, ry, PAL.s, 2);

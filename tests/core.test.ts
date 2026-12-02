@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { genGalaxy, genSystem, genTerrain, genPlanetMap, siteAt, siteDef, siteFromKey, defaultCell, BASE_JUMP, JUMP_PER_ENGINE, T, TW, TH, MW, MH, REGION, SEA_ROW, SURFACE_Y, tempAt, isSolid, stationPrices, PlanetDef, Site } from '../src/gen';
-import { newGame, addCargo, cargoCap, cargoUsed, planetSave, checkObjective, upgradeCost, suitRange, jetBurn, maxFuel, o2Cap, drillSpeed, zapper } from '../src/state';
-import { PartId } from '../src/data';
+import { newGame, addCargo, cargoCap, cargoUsed, planetSave, checkObjective, upgradeCost, suitRange, jetBurn, maxFuel, o2Cap, drillSpeed, zapper, weaponBays, shieldTime, shieldRecharge } from '../src/state';
+import { PartId, WEAPONS, WEAPON_IDS, AUGMENTS, AUG_IDS } from '../src/data';
 import { colonyInfo, colonyStep, colonyCatchUp } from '../src/colony';
 import { RES, RES_IDS } from '../src/data';
 import { ALIENS, ALIEN_KINDS } from '../src/aliens';
@@ -193,6 +193,25 @@ describe('hills, temperature and volcanoes', () => {
     expect(100 / burns[0]).toBeLessThan(3);
     expect(100 / burns[0]).toBeLessThan(1.2); // barely a hop
     expect(100 / burns[3]).toBeGreaterThan(6);
+  });
+  test('weapons: a weak cannon to start with, a handful sold at home, the rest further out', () => {
+    const st = newGame('X');
+    expect(st.weapons).toEqual(['cannon']);
+    expect(st.augments).toEqual([]);
+    expect(weaponBays(st)).toBe(1);
+    expect(shieldTime(st)).toBeCloseTo(1); // the first shield: about a second up...
+    expect(shieldRecharge(st)).toBeCloseTo(3); // ...and about three to recharge
+    expect(Math.round(1 / WEAPONS.cannon.heat!)).toBe(5); // the cannon overheats after five shots
+    const atHome = WEAPON_IDS.filter((w) => WEAPONS[w].tier === 0);
+    expect(atHome.length).toBeGreaterThanOrEqual(3);
+    expect(atHome.length).toBeLessThanOrEqual(6);
+    expect(WEAPON_IDS.length).toBeGreaterThanOrEqual(12);
+    for (const w of ['flame', 'laser', 'emp', 'ion', 'missile', 'homing', 'cluster', 'mine', 'torpedo'] as const) expect(WEAPONS[w]).toBeDefined();
+    // every kind of damage but plain kinetic has an augment that stops it
+    for (const t of ['laser', 'fire', 'emp', 'ion', 'blast'] as const) expect(AUG_IDS.some((a) => AUGMENTS[a].stops.includes(t))).toBe(true);
+    st.ship.parts.shield = 4;
+    expect(shieldTime(st)).toBeGreaterThan(3);
+    expect(shieldRecharge(st)).toBeLessThan(2);
   });
   test('starting equipment is poor and every level of it is better than the last', () => {
     const st = newGame('X');

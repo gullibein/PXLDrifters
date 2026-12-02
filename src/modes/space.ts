@@ -5,8 +5,8 @@ import { sfx } from '../core/audio';
 import { hash2 } from '../core/rng';
 import { game, Mode, push, toast, save, progress } from '../game';
 import { planetPos, PlanetDef, AsteroidDef, PirateDef, siteFromKey } from '../gen';
-import { addCargo, cargoCap, cargoUsed, maxHull, maxFuel, sysSave } from '../state';
-import { ResId, OBJECTIVES } from '../data';
+import { addCargo, cargoCap, cargoUsed, maxHull, maxFuel, sysSave, shipCrew, giveXp, weaponBays, shieldTime, shieldRecharge, reloadRate } from '../state';
+import { ResId, OBJECTIVES, WEAPONS, WeaponId, Weapon, AUGMENTS, Skill } from '../data';
 import { shipFacing, pirateFacing, wreckSprite, stationSprite, planetSprite, starSprite, asteroidSprite, resIcon } from '../art';
 import { galaxyMap, shipScreen, dialog } from './screens';
 import { stationMode } from './station';
@@ -15,20 +15,44 @@ import { descentMode } from './descent';
 import { wreckEvent, pirateEvent, shipLost } from '../events';
 
 interface Ast { def: AsteroidDef; x: number; y: number; hp: number; rot: number }
-interface Pirate { def: PirateDef; x: number; y: number; vx: number; vy: number; angle: number; calm: number }
+/** hailed = it has made its demand; hostile = it is shooting. burn / emp / ion = seconds of each effect left. */
+interface Pirate {
+  def: PirateDef; x: number; y: number; vx: number; vy: number; angle: number; calm: number;
+  hp: number; hailed: boolean; hostile: boolean; guns: WeaponId[]; cds: number[]; shield: number; shieldCd: number;
+  burn: number; emp: number; ion: number; flash: number; strafe: number;
+}
+/** Anything fired: a bullet, a missile, a mine waiting, or the flash of a beam (x2, y2 = where the beam ends). */
+interface Shot { x: number; y: number; vx: number; vy: number; t: number; life: number; w: WeaponId; fromP: boolean; kind: Weapon['kind'] | 'bomblet' | 'beam'; dmg: number; x2?: number; y2?: number }
 interface Pickup { x: number; y: number; vx: number; vy: number; res: ResId; t: number }
-interface Bolt { x: number; y: number; vx: number; vy: number; t: number }
 interface Part { x: number; y: number; vx: number; vy: number; t: number; c: string }
 
-let asts: Ast[] = [], pirates: Pirate[] = [], pickups: Pickup[] = [], bolts: Bolt[] = [], parts: Part[] = [];
+let asts: Ast[] = [], pirates: Pirate[] = [], pickups: Pickup[] = [], shots: Shot[] = [], parts: Part[] = [];
+// the player's side of a fight: the weapon bay in use, each bay's reload, the cannon's heat, the shield's charge,
+// and how long the ship stays on fire / knocked out by EMP / slowed by ion
+let sel = 0, wcd = [0, 0, 0, 0], heat = 0, hot = false, idle = 9, shE = 1, shLock = false, shOn = false, pBurn = 0, pEmp = 0, pIon = 0, hurtT = 0, wrecked = '';
+const PIRATE_HP = [8, 12, 17, 23, 30];
+const PIRATE_GUNS: WeaponId[][] = [['cannon'], ['cannon', 'missile'], ['laser', 'flame'], ['laser', 'homing', 'ion'], ['emp', 'torpedo', 'laser']];
+const pirateLevel = (p: Pirate) => Math.max(0, Math.min(4, p.def.level));
+const mkPirate = (def: PirateDef, hostile = false): Pirate => {
+  const lv = Math.max(0, Math.min(4, def.level));
+  return { def, x: def.x, y: def.y, vx: 0, vy: 0, angle: 0, calm: 0, hp: PIRATE_HP[lv], hailed: hostile, hostile, guns: PIRATE_GUNS[lv], cds: PIRATE_GUNS[lv].map(() => 1 + Math.random() * 2), shield: 0, shieldCd: 3, burn: 0, emp: 0, ion: 0, flash: 0, strafe: Math.random() < 0.5 ? 1 : -1 };
+};
+game.dbg.fightState = () => ({ sel, heat, hot, shE, shOn, shLock, pBurn, pEmp, pIon, shots: shots.length, pirates: pirates.map((p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, hp: p.hp, hostile: p.hostile, lv: p.def.level, burn: p.burn, emp: p.emp, ion: p.ion, shield: p.shield })) });
+/** A pirate that turns up shooting (a trap sprung, a bluff called). */
+export function ambush(level: number) {
+  const sh = game.st.ship, a = Math.random() * 6.28;
+  pirates.push(mkPirate({ i: -1, x: sh.x + Math.cos(a) * 190, y: sh.y + Math.sin(a) * 190, level }, true));
+  toast('PIRATES ATTACK!', PAL.r);
+}
 let loadedSys = -1, fireCd = 0, bumpCd = 0, banner = 0, scoopCd = 0, autosave = 0, edgeWarn = 0;
 let prompt: { label: string; act: () => void } | null = null;
 
 function loadSystem() {
   const sys = game.sys, ss = sysSave(game.st, sys.def.id);
   asts = sys.asteroids.filter((a) => !ss.ast.includes(a.i)).map((a) => ({ def: a, x: Math.cos(a.ang) * a.r, y: Math.sin(a.ang) * a.r, hp: a.size * 2, rot: a.rot }));
-  pirates = sys.pirates.filter((p) => !ss.pirates.includes(p.i)).map((p) => ({ def: p, x: p.x, y: p.y, vx: 0, vy: 0, angle: 0, calm: 0 }));
-  pickups = []; bolts = []; parts = [];
+  pirates = sys.pirates.filter((p) => !ss.pirates.includes(p.i)).map((p) => mkPirate(p));
+  pickups = []; shots = []; parts = [];
+  wcd = [0, 0, 0, 0]; heat = 0; hot = false; shE = 1; shLock = shOn = false; pBurn = pEmp = pIon = 0; wrecked = '';
   loadedSys = sys.def.id;
   banner = 4;
 }
@@ -86,6 +110,159 @@ const SWIPE_TURN = 0.012;
 /** Fuel burned per second of main-engine thrust (braking burns half). Coasting is free. */
 const FUEL_BURN = 0.07;
 let cargoFullShown = false; // the "cargo full" notice shows once each time the bay fills up
+
+// ---------------------------------------------------------------- fighting
+/** the best skill among crew posted to a ship station (helm, shields, weapons, engines) */
+const posted = (job: string, skill: Skill) => shipCrew(game.st).reduce((m, c) => (c.job === job ? Math.max(m, c.skills[skill]) : m), 0);
+const AST_R = [0, 5, 7, 10];
+
+/** An asteroid takes a hit; when it breaks it sheds its ore. */
+function hitAst(a: Ast, dmg: number) {
+  if (dmg <= 0 || a.hp <= 0) return;
+  a.hp -= dmg;
+  if (a.hp > 0) return;
+  sysSave(game.st, game.sys.def.id).ast.push(a.def.i);
+  puff(a.x, a.y, 12, '#9a8c8c', 60);
+  sfx('boom');
+  const n = a.def.size + (Math.random() < 0.4 ? 1 : 0);
+  for (let i = 0; i < n; i++) {
+    const an = Math.random() * 6.28;
+    pickups.push({ x: a.x, y: a.y, vx: Math.cos(an) * 25, vy: Math.sin(an) * 25, res: Math.random() < 0.75 ? a.def.ore : 'iron', t: 40 });
+  }
+}
+
+function killPirate(p: Pirate) {
+  const st = game.st, lv = pirateLevel(p), cr = 50 + lv * 45 + Math.floor(Math.random() * 30);
+  if (p.def.i >= 0) sysSave(st, game.sys.def.id).pirates.push(p.def.i);
+  pirates = pirates.filter((q) => q !== p);
+  puff(p.x, p.y, 26, PAL.o, 90); puff(p.x, p.y, 12, PAL.y, 50);
+  sfx('boom');
+  st.credits += cr;
+  for (let i = 0; i < 2 + lv; i++) { const an = Math.random() * 6.28; pickups.push({ x: p.x, y: p.y, vx: Math.cos(an) * 30, vy: Math.sin(an) * 30, res: i === 0 && lv >= 2 ? 'uranium' : i === 1 && lv >= 1 ? 'titanium' : 'scrap', t: 40 }); }
+  for (const c of shipCrew(st)) if (giveXp(c, 20 + lv * 10)) toast(c.name + ' LEVELLED UP!', PAL.l);
+  toast(`PIRATE DESTROYED! +${cr} CREDITS`, PAL.y);
+  st.stats.kills++;
+  progress();
+}
+
+/** A weapon lands on a pirate, or (who = null) on you. Shields stop some kinds of damage and halve the rest. */
+function strike(who: Pirate | null, id: WeaponId, dmg: number) {
+  const w = WEAPONS[id], st = game.st;
+  let k = 1; // how much gets through
+  if (who) {
+    who.hostile = who.hailed = true; who.calm = 0;
+    if (who.shield > 0 && w.kind !== 'torpedo') { if (w.type === 'kinetic') { puff(who.x, who.y, 5, PAL.a); sfx('zap'); return; } k = 0.5; }
+    who.hp -= dmg * k; who.flash = 0.15;
+    if (w.type === 'fire') who.burn = 4 * k;
+    if (w.type === 'emp') { who.emp = 3 * k; who.shield = 0; }
+    if (w.type === 'ion') { who.ion = 3 * k; who.shield = 0; who.shieldCd += 2; }
+    sfx('hit');
+    if (who.hp <= 0) killPirate(who);
+    return;
+  }
+  if (shOn) {
+    const stops = w.type === 'kinetic' || st.augments.some((a) => AUGMENTS[a].stops.includes(w.type));
+    // (a torpedo goes straight through a plain shield; blast plating takes half of it)
+    if (w.kind === 'torpedo') k = stops ? 0.5 : 1;
+    else if (stops) { puff(st.ship.x, st.ship.y, 6, PAL.a); sfx('zap'); return; }
+    else k = 0.5;
+  }
+  st.ship.hull -= dmg * k; hurtT = 0.3;
+  if (w.type === 'fire') pBurn = 4 * k;
+  if (w.type === 'emp') { pEmp = 2.5 * k; shOn = false; }
+  if (w.type === 'ion') { pIon = 3 * k; shE = 0; shLock = true; shOn = false; }
+  if (dmg * k > 0) sfx('hit');
+  if (st.ship.hull <= 0) wrecked = 'The pirates shot your ship to bits.';
+}
+
+/** An explosion: everything of the other side within reach is hit, and rocks too. */
+function blast(x: number, y: number, r: number, id: WeaponId, dmg: number, fromP: boolean) {
+  puff(x, y, 14, PAL.o, 70); puff(x, y, 6, PAL.y, 40);
+  sfx('boom');
+  for (const a of asts) if (Math.hypot(a.x - x, a.y - y) < r + AST_R[a.def.size]) hitAst(a, dmg);
+  if (fromP) { for (const p of [...pirates]) if (Math.hypot(p.x - x, p.y - y) < r + 9) strike(p, id, dmg); }
+  else if (Math.hypot(game.st.ship.x - x, game.st.ship.y - y) < r + 7) strike(null, id, dmg);
+}
+
+/** Fire a weapon from (x, y) along `ang`. (vx, vy) = how fast whoever fired it is moving. */
+function launch(id: WeaponId, x: number, y: number, ang: number, fromP: boolean, vx: number, vy: number) {
+  const w = WEAPONS[id], sh = game.st.ship;
+  const shot = (a: number, kind: Shot['kind'], speed = w.speed, life = w.life, dmg = w.dmg) => shots.push({ x, y, vx: vx + Math.cos(a) * speed, vy: vy + Math.sin(a) * speed, t: 0, life, w: id, fromP, kind, dmg });
+  if (w.kind === 'spread') for (let k = -2; k <= 2; k++) shot(ang + k * 0.14, 'shot');
+  else if (w.kind === 'mine') shots.push({ x: x - Math.cos(ang) * 16, y: y - Math.sin(ang) * 16, vx: vx * 0.3, vy: vy * 0.3, t: 0, life: w.life, w: id, fromP, kind: 'mine', dmg: w.dmg });
+  else if (w.kind === 'rail') {
+    // straight to the first thing in the way, at once
+    let ex = x, ey = y;
+    for (let d = 0; d < 260; d += 4) {
+      ex = x + Math.cos(ang) * d; ey = y + Math.sin(ang) * d;
+      const rock = asts.find((a) => Math.hypot(a.x - ex, a.y - ey) < AST_R[a.def.size]);
+      if (rock) { hitAst(rock, w.dmg); break; }
+      if (fromP) { const p = pirates.find((q) => Math.hypot(q.x - ex, q.y - ey) < 9); if (p) { strike(p, id, w.dmg); break; } }
+      else if (Math.hypot(sh.x - ex, sh.y - ey) < 7) { strike(null, id, w.dmg); break; }
+    }
+    shots.push({ x, y, vx: 0, vy: 0, t: 0, life: w.life, w: id, fromP, kind: 'beam', dmg: 0, x2: ex, y2: ey });
+  } else if (w.kind === 'arc') {
+    // lightning to the nearest ship, jumping on to up to two more close behind it
+    let fx = x, fy = y, reach = 150;
+    const done = new Set<Pirate>();
+    for (let n = 0; n < (fromP ? 3 : 1); n++) {
+      const t = fromP ? pirates.filter((p) => !done.has(p) && Math.hypot(p.x - fx, p.y - fy) < reach).sort((p, q) => Math.hypot(p.x - fx, p.y - fy) - Math.hypot(q.x - fx, q.y - fy))[0] : null;
+      const tx = fromP ? t?.x : sh.x, ty = fromP ? t?.y : sh.y;
+      if (tx === undefined || ty === undefined || (!fromP && Math.hypot(sh.x - fx, sh.y - fy) > reach)) break;
+      shots.push({ x: fx, y: fy, vx: 0, vy: 0, t: 0, life: w.life, w: id, fromP, kind: 'beam', dmg: 0, x2: tx, y2: ty });
+      if (t) { done.add(t); strike(t, id, w.dmg); } else strike(null, id, w.dmg);
+      fx = tx; fy = ty; reach = 90;
+    }
+    if (fx === x && fy === y) shots.push({ x, y, vx: 0, vy: 0, t: 0, life: w.life, w: id, fromP, kind: 'beam', dmg: 0, x2: x + Math.cos(ang) * 40, y2: y + Math.sin(ang) * 40 }); // nothing in reach: it fizzles
+  } else shot(ang, w.kind);
+}
+
+/** Move everything that has been fired, and see what it hits. */
+function stepShots(dt: number) {
+  const sh = game.st.ship, born: Shot[] = [];
+  for (const s of shots) {
+    s.t += dt;
+    if (s.kind === 'beam') continue;
+    const w = WEAPONS[s.w];
+    const boom = s.kind === 'missile' || s.kind === 'homing' || s.kind === 'torpedo' || s.kind === 'bomblet' || s.kind === 'mine';
+    const end = () => { s.t = s.life + 1; };
+    if (s.kind === 'homing') {
+      // turn toward the nearest target
+      const t = s.fromP ? [...pirates].sort((p, q) => Math.hypot(p.x - s.x, p.y - s.y) - Math.hypot(q.x - s.x, q.y - s.y))[0] : sh;
+      if (t) {
+        const cur = Math.atan2(s.vy, s.vx), want = Math.atan2(t.y - s.y, t.x - s.x), turn = Math.max(-3 * dt, Math.min(3 * dt, Math.atan2(Math.sin(want - cur), Math.cos(want - cur))));
+        const sp = Math.hypot(s.vx, s.vy); s.vx = Math.cos(cur + turn) * sp; s.vy = Math.sin(cur + turn) * sp;
+      }
+    } else if (s.kind === 'missile' || s.kind === 'torpedo') { s.vx *= 1 + 0.7 * dt; s.vy *= 1 + 0.7 * dt; }
+    else if (s.kind === 'mine') { s.vx *= 1 - 2 * dt; s.vy *= 1 - 2 * dt; }
+    else if (s.kind === 'cluster' && s.t >= s.life) {
+      const a0 = Math.atan2(s.vy, s.vx);
+      for (let k = 0; k < 6; k++) { const a = a0 + (k - 2.5) * 0.36; born.push({ x: s.x, y: s.y, vx: Math.cos(a) * 170, vy: Math.sin(a) * 170, t: 0, life: 0.45, w: s.w, fromP: s.fromP, kind: 'bomblet', dmg: s.dmg }); }
+      puff(s.x, s.y, 6, PAL.y);
+      continue;
+    }
+    s.x += s.vx * dt; s.y += s.vy * dt;
+    if (boom && s.kind !== 'mine' && Math.random() < 0.5) parts.push({ x: s.x, y: s.y, vx: 0, vy: 0, t: 0.2, c: PAL.s }); // smoke trail
+    const hit = () => { if (boom) blast(s.x, s.y, s.kind === 'torpedo' ? 26 : s.kind === 'bomblet' ? 14 : 20, s.w, s.dmg, s.fromP); end(); };
+    if (s.kind === 'mine') {
+      // armed after a moment: goes off when a ship of the other side comes close
+      if (s.t > 0.6 && (s.fromP ? pirates.some((p) => Math.hypot(p.x - s.x, p.y - s.y) < 18) : Math.hypot(sh.x - s.x, sh.y - s.y) < 16)) hit();
+      continue;
+    }
+    const rock = asts.find((a) => Math.hypot(a.x - s.x, a.y - s.y) < AST_R[a.def.size]);
+    if (rock) {
+      if (boom) hit();
+      else { hitAst(rock, w.type === 'emp' ? 0 : w.type === 'kinetic' || w.type === 'laser' ? s.dmg : s.dmg * 0.5); puff(s.x, s.y, 4, PAL.s); sfx('hit'); end(); }
+      continue;
+    }
+    if (s.fromP) {
+      const p = pirates.find((q) => Math.hypot(q.x - s.x, q.y - s.y) < 9);
+      if (p) { if (boom) hit(); else { strike(p, s.w, s.dmg); puff(s.x, s.y, 4, w.color); end(); } }
+    } else if (Math.hypot(sh.x - s.x, sh.y - s.y) < 7) { if (boom) hit(); else { strike(null, s.w, s.dmg); puff(s.x, s.y, 4, w.color); end(); } }
+  }
+  shots = shots.filter((s) => s.t < s.life).concat(born);
+  asts = asts.filter((a) => a.hp > 0);
+}
 
 function landOn(p: PlanetDef) {
   sfx('ui');
@@ -155,7 +332,7 @@ export const spaceMode: Mode = {
 
     // ---- flight
     if (!orbiting) {
-      const eng = sh.parts.engine, turn = 2.3 + 0.5 * sh.parts.gyro, acc = 70 + 28 * eng, vmax = 170 + 35 * eng;
+      const eng = sh.parts.engine, turn = (2.3 + 0.5 * sh.parts.gyro) * (1 + 0.05 * posted('helm', 'pilot')), acc = (70 + 28 * eng) * (pIon > 0 ? 0.4 : 1), vmax = 170 + 35 * eng;
       if (down('ArrowLeft', 'KeyA')) sh.angle -= turn * dt;
       sh.angle += gest.dx * view.scale * SWIPE_TURN; // touch: swipe sideways to turn
       if (down('ArrowRight', 'KeyD')) sh.angle += turn * dt;
@@ -190,46 +367,47 @@ export const spaceMode: Mode = {
       }
     }
 
-    // ---- mining laser
-    // on a touch screen the mining laser fires by itself when a rock is lined up
+    // ---- weapons: 1-4 pick a bay, Q steps through them, Space fires the one picked
+    const bays = st.weapons.slice(0, weaponBays(st));
+    for (let i = 0; i < bays.length; i++) if (pressed('Digit' + (i + 1))) sel = i;
+    if (pressed('KeyQ') && bays.length) { sel = (sel + 1) % bays.length; sfx('ui'); }
+    sel = Math.max(0, Math.min(bays.length - 1, sel));
+    const reload = reloadRate(st) * (1 + 0.06 * posted('weapons', 'gunner'));
+    for (let i = 0; i < wcd.length; i++) wcd[i] -= dt * reload;
+    // the cannon's barrel: five shots heat it right up, and then it must cool for three seconds
+    idle += dt;
+    if (hot) { heat -= (dt / 3) * reload; if (heat <= 0) { heat = 0; hot = false; } }
+    else if (idle > 0.6) heat = Math.max(0, heat - 0.5 * dt);
+    // on a touch screen the weapon fires by itself when a rock or a hostile ship is lined up
     let lined = false;
-    if (touch.on && !orbiting)
-      for (const a of asts) {
-        const dx = a.x - sh.x, dy = a.y - sh.y, d = Math.hypot(dx, dy);
-        if (d < 150 && Math.abs(Math.atan2(Math.sin(Math.atan2(dy, dx) - sh.angle), Math.cos(Math.atan2(dy, dx) - sh.angle))) < 0.2 + 8 / d) { lined = true; break; }
-      }
-    if ((down('Space') || lined) && fireCd <= 0 && !orbiting) {
-      fireCd = 0.28;
-      bolts.push({ x: sh.x + Math.cos(sh.angle) * 8, y: sh.y + Math.sin(sh.angle) * 8, vx: sh.vx + Math.cos(sh.angle) * 280, vy: sh.vy + Math.sin(sh.angle) * 280, t: 0.55 });
-      sfx('shoot');
+    if (touch.on && !orbiting) {
+      const inLine = (x: number, y: number, far: number) => { const dx = x - sh.x, dy = y - sh.y, d = Math.hypot(dx, dy), a = Math.atan2(dy, dx); return d < far && Math.abs(Math.atan2(Math.sin(a - sh.angle), Math.cos(a - sh.angle))) < 0.2 + 8 / d; };
+      lined = asts.some((a) => inLine(a.x, a.y, 150)) || pirates.some((p) => p.hostile && inLine(p.x, p.y, 220));
     }
+    pBurn -= dt; pEmp -= dt; pIon -= dt; hurtT -= dt;
+    if (pBurn > 0) { sh.hull -= 0.5 * dt; if (sh.hull <= 0) wrecked = 'The fire got the better of your ship.'; }
+    if ((down('Space') || lined) && !orbiting && pEmp <= 0 && bays.length && wcd[sel] <= 0) {
+      const id = bays[sel], w = WEAPONS[id];
+      if (!(w.heat && hot)) {
+        launch(id, sh.x + Math.cos(sh.angle) * 8, sh.y + Math.sin(sh.angle) * 8, sh.angle, true, sh.vx, sh.vy);
+        wcd[sel] = w.cd; idle = 0;
+        if (w.heat) { heat += w.heat; if (heat >= 0.999) { heat = 1; hot = true; sfx('bad'); } }
+        sfx('shoot');
+      }
+    }
+    // ---- shield: up for as long as the key is held and the charge lasts; it recharges while it is down
+    if (down('ShiftLeft', 'ShiftRight', 'KeyF') && !shLock && shE > 0 && pEmp <= 0) {
+      shOn = true;
+      shE -= dt / shieldTime(st);
+      if (shE <= 0) { shE = 0; shLock = true; shOn = false; } // run flat: it has to charge right up again
+    } else {
+      shOn = false;
+      shE = Math.min(1, shE + (dt / shieldRecharge(st)) * (1 + 0.1 * posted('shields', 'engineer')));
+      if (shE >= 1) shLock = false;
+    }
+    stepShots(dt);
+    if (wrecked) { const why = wrecked; wrecked = ''; shipLost(why); return; }
     const ss = sysSave(st, sys.def.id);
-    for (const b of bolts) {
-      b.x += b.vx * dt; b.y += b.vy * dt; b.t -= dt;
-      for (const a of asts) {
-        const R = [0, 5, 7, 10][a.def.size];
-        if (Math.abs(a.x - b.x) < R && Math.abs(a.y - b.y) < R) {
-          b.t = 0;
-          a.hp -= 1 + (sh.parts.weapon - 1) * 0.5;
-          puff(b.x, b.y, 4, PAL.s);
-          sfx('hit');
-          if (a.hp <= 0) {
-            ss.ast.push(a.def.i);
-            puff(a.x, a.y, 12, '#9a8c8c', 60);
-            sfx('boom');
-            const n = a.def.size + (Math.random() < 0.4 ? 1 : 0);
-            for (let i = 0; i < n; i++) {
-              const an = Math.random() * 6.28;
-              pickups.push({ x: a.x, y: a.y, vx: Math.cos(an) * 25, vy: Math.sin(an) * 25, res: Math.random() < 0.75 ? a.def.ore : 'iron', t: 40 });
-            }
-          }
-          break;
-        }
-      }
-      for (const p of pirates) if (Math.hypot(p.x - b.x, p.y - b.y) < 9) { b.t = 0; p.calm = 0; puff(b.x, b.y, 4, PAL.r); }
-    }
-    bolts = bolts.filter((b) => b.t > 0);
-    asts = asts.filter((a) => a.hp > 0);
 
     // ---- asteroid bumps
     for (const a of asts) {
@@ -259,25 +437,42 @@ export const spaceMode: Mode = {
     for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.t -= dt; }
     parts = parts.filter((p) => p.t > 0);
 
-    // ---- pirates
-    for (const p of pirates) {
-      p.calm -= dt;
-      const dx = sh.x - p.x, dy = sh.y - p.y, d = Math.hypot(dx, dy);
-      if (p.calm <= 0 && d < 340) {
-        p.angle = Math.atan2(dy, dx);
-        p.vx += Math.cos(p.angle) * 85 * dt; p.vy += Math.sin(p.angle) * 85 * dt;
+    // ---- pirates: they close in and make their demand; if it comes to a fight they circle and shoot
+    for (const p of [...pirates]) {
+      p.calm -= dt; p.flash -= dt; p.burn -= dt; p.emp -= dt; p.ion -= dt; p.shield = Math.max(0, p.shield - dt);
+      if (p.burn > 0) { p.hp -= dt; if (Math.random() < 0.4) parts.push({ x: p.x + (Math.random() - 0.5) * 10, y: p.y + (Math.random() - 0.5) * 10, vx: 0, vy: -20, t: 0.3, c: Math.random() < 0.5 ? PAL.o : PAL.y }); if (p.hp <= 0) { killPirate(p); continue; } }
+      if (p.calm <= 0 && p.hailed && !p.hostile) p.hailed = false; // (bought off for a while: they will be back)
+      const dx = sh.x - p.x, dy = sh.y - p.y, d = Math.hypot(dx, dy), lv = pirateLevel(p);
+      if (p.hostile && d > 700) { p.hostile = false; p.calm = 20; } // lost you
+      const aware = (p.hostile || p.calm <= 0) && d < (p.hostile ? 560 : 340);
+      if (aware && p.emp <= 0) {
+        const aim = Math.atan2(dy, dx), thr = 85 * (p.ion > 0 ? 0.4 : 1) * dt;
+        p.angle += Math.max(-3 * dt, Math.min(3 * dt, Math.atan2(Math.sin(aim - p.angle), Math.cos(aim - p.angle))));
+        if (!p.hostile || d > 150) { p.vx += Math.cos(aim) * thr; p.vy += Math.sin(aim) * thr; }
+        else if (d < 80) { p.vx -= Math.cos(aim) * thr; p.vy -= Math.sin(aim) * thr; }
+        else { if (Math.random() < 0.2 * dt) p.strafe = -p.strafe; p.vx += -Math.sin(aim) * p.strafe * thr; p.vy += Math.cos(aim) * p.strafe * thr; }
       } else { p.vx *= 1 - dt; p.vy *= 1 - dt; }
-      const ps = Math.hypot(p.vx, p.vy), pmax = 120 + p.def.level * 12;
+      // (in a fight they circle a good deal slower than they chase, the weakest slowest of all - or nobody could hit them)
+      const ps = Math.hypot(p.vx, p.vy), pmax = (p.hostile && d < 200 ? 55 + lv * 14 : 120 + lv * 12) * (p.ion > 0 ? 0.5 : 1);
       if (ps > pmax) { p.vx *= pmax / ps; p.vy *= pmax / ps; }
       p.x += p.vx * dt; p.y += p.vy * dt;
-      if (p.calm <= 0 && d < 16) {
-        sh.vx = sh.vy = p.vx = p.vy = 0;
-        p.calm = 25;
-        push(dialog(pirateEvent(p.def.level, (won) => {
-          if (won) { ss.pirates.push(p.def.i); pirates = pirates.filter((q) => q !== p); puff(p.x, p.y, 20, PAL.o, 80); }
-          else { st.orbit = null; placeShipNear(sh.x, sh.y, 60); }
-        })));
+      if (aware && !p.hailed && !p.hostile && d < 150 && !orbiting) {
+        // close enough to shout: pay, bluff, or fight it out
+        p.hailed = true; sh.vx *= 0.3; sh.vy *= 0.3; p.vx = p.vy = 0;
+        push(dialog(pirateEvent(lv, () => { p.calm = 90; }, (first) => { p.hostile = true; p.cds = p.cds.map(() => (first ? 0.2 : 1.5)); })));
         return;
+      }
+      if (p.hostile && p.emp <= 0 && d < 340) {
+        const off = Math.abs(Math.atan2(Math.sin(Math.atan2(dy, dx) - p.angle), Math.cos(Math.atan2(dy, dx) - p.angle)));
+        p.guns.forEach((id, k) => {
+          const w = WEAPONS[id], reach = w.kind === 'mine' ? 70 : w.kind === 'rail' ? 240 : w.kind === 'arc' ? 140 : Math.max(120, w.speed * w.life * 1.1);
+          if ((p.cds[k] -= dt) > 0 || d > reach || (off > 0.4 && w.kind !== 'mine' && w.kind !== 'homing')) return;
+          launch(id, p.x + Math.cos(p.angle) * 9, p.y + Math.sin(p.angle) * 9, p.angle + (Math.random() - 0.5) * 0.24, false, p.vx, p.vy);
+          p.cds[k] = w.cd * 2.2 + 0.4 + Math.random(); // (they are slower on the trigger than you)
+          sfx('shoot');
+        });
+        // the better-equipped ones raise a shield of their own now and then
+        if (lv >= 2 && (p.shieldCd -= dt) <= 0) { p.shield = 1.2; p.shieldCd = 5 + Math.random() * 2; }
       }
     }
 
@@ -414,10 +609,28 @@ export const spaceMode: Mode = {
     for (const a of asts) if (on(a.x, a.y, 14)) drawRot(asteroidSprite(a.def.size, a.def.ore, a.def.i % 3), a.x - camX, a.y - camY, a.rot + st.time * 0.1 * ((a.def.i % 5) - 2), 64);
     for (const p of pickups) if (p.t > 4 || Math.floor(p.t * 6) % 2) draw(resIcon(p.res), p.x - camX - 2, p.y - camY - 2);
     for (const p of parts) rect(p.x - camX, p.y - camY, 1, 1, p.c);
-    for (const b of bolts) rect(b.x - camX - 1, b.y - camY - 1, 2, 2, PAL.l);
+    // a ring of dots: a shield that is up
+    const ring = (cx: number, cy: number, r: number, c: string) => { g.fillStyle = c; for (let i = 0; i < 20; i++) { const a = (i / 20) * 6.2832 + st.time * 2; g.fillRect(Math.round(cx + Math.cos(a) * r), Math.round(cy + Math.sin(a) * r), 1, 1); } };
+    for (const q of shots) {
+      const w = WEAPONS[q.w], x = Math.round(q.x - camX), y = Math.round(q.y - camY);
+      if (q.kind === 'beam') {
+        // a straight flash from the gun to whatever it reached
+        const n = Math.max(1, Math.round(Math.hypot(q.x2! - q.x, q.y2! - q.y) / 2));
+        g.fillStyle = q.t < q.life / 2 ? PAL.w : w.color;
+        for (let i = 0; i <= n; i++) g.fillRect(Math.round(q.x + ((q.x2! - q.x) * i) / n - camX + (w.kind === 'arc' ? (Math.random() - 0.5) * 3 : 0)), Math.round(q.y + ((q.y2! - q.y) * i) / n - camY + (w.kind === 'arc' ? (Math.random() - 0.5) * 3 : 0)), 1, 1);
+      } else if (q.kind === 'mine') { rect(x - 2, y - 1, 5, 3, PAL.d); rect(x - 1, y - 2, 3, 5, PAL.d); rect(x, y, 1, 1, q.t > 0.6 && Math.floor(st.time * 4) % 2 ? PAL.r : PAL.k); }
+      else if (q.kind === 'torpedo') { rect(x - 2, y - 2, 5, 5, PAL.s); rect(x - 1, y - 1, 3, 3, w.color); }
+      else if (q.kind === 'missile' || q.kind === 'homing' || q.kind === 'cluster') { rect(x - 1, y - 1, 3, 3, w.color); rect(x, y, 1, 1, PAL.r); }
+      else rect(x - 1, y - 1, 2, 2, w.color);
+    }
     for (const p of pirates) if (on(p.x, p.y, 20)) {
-      { const ps = pirateFacing(p.angle); draw(ps, Math.round(p.x - camX - ps.width / 2), Math.round(p.y - camY - ps.height / 2)); }
-      if (p.calm <= 0 && Math.hypot(sh.x - p.x, sh.y - p.y) < 340 && Math.floor(st.time * 4) % 2) text('!', p.x - camX, p.y - camY - 16, PAL.r, 1);
+      const px = Math.round(p.x - camX), py = Math.round(p.y - camY), full = PIRATE_HP[pirateLevel(p)];
+      { const ps = pirateFacing(p.angle); draw(ps, Math.round(px - ps.width / 2), Math.round(py - ps.height / 2)); }
+      if (p.flash > 0) rect(px - 3, py - 3, 6, 6, PAL.w);
+      if (p.shield > 0) ring(px, py, 13, PAL.P);
+      if (p.emp > 0) for (let i = 0; i < 3; i++) rect(px + (Math.random() - 0.5) * 16, py + (Math.random() - 0.5) * 16, 1, 1, PAL.a);
+      if (p.hp < full) bar(px - 8, py - 15, 16, 2, p.hp / full, PAL.r, PAL.k);
+      else if (!p.hostile && p.calm <= 0 && Math.hypot(sh.x - p.x, sh.y - p.y) < 340 && Math.floor(st.time * 4) % 2) text('!', px, py - 16, PAL.r, 1);
     }
     const orbNow = st.orbit, orbC = orbNow ? planetPos(orbitBodyOf(orbNow)!, st.time) : null, orbR = orbNow ? orbitRadius(orbNow) : 0;
     if (orbNow && orbC) {
@@ -428,6 +641,12 @@ export const spaceMode: Mode = {
     }
     // (placed from the point the view follows, not from the rounded camera: otherwise it trembles by a pixel as it flies)
     { const me = shipFacing(sh.angle); draw(me, Math.round(W / 2 + (sh.x - fx) - me.width / 2), Math.round(H / 2 + (sh.y - fy) - me.height / 2)); }
+    {
+      const mx0 = Math.round(W / 2 + (sh.x - fx)), my0 = Math.round(H / 2 + (sh.y - fy));
+      if (shOn) ring(mx0, my0, 12, PAL.a);
+      if (pBurn > 0) for (let i = 0; i < 4; i++) rect(mx0 + (Math.random() - 0.5) * 12, my0 + (Math.random() - 0.5) * 12, 1, 2, Math.random() < 0.5 ? PAL.o : PAL.y);
+      if (pEmp > 0) for (let i = 0; i < 4; i++) rect(mx0 + (Math.random() - 0.5) * 16, my0 + (Math.random() - 0.5) * 16, 1, 1, PAL.a);
+    }
 
     // ---- edge markers for things off screen
     const mark = (x: number, y: number, c: string, label: string) => {
@@ -468,6 +687,7 @@ export const spaceMode: Mode = {
     for (const p of sys.planets) { const pp = planetPos(p, st.time); rect(mx + pp.x * sc, my + pp.y * sc, p.landable ? 1 : 2, p.landable ? 1 : 2, p.landable ? PAL.c : PAL.o); }
     if (sys.station) { const sp = planetPos(sys.station, st.time); rect(mx + sp.x * sc - 1, my + sp.y * sc - 1, 2, 2, PAL.y); }
     for (const p of pirates) rect(mx + p.x * sc, my + p.y * sc, 1, 1, PAL.r);
+    if (pEmp > 0) { rect(mx - mr, my - mr, mr * 2 + 1, mr * 2 + 1, PAL.k); for (let i = 0; i < 30; i++) rect(mx - mr + Math.random() * mr * 2, my - mr + Math.random() * mr * 2, 1, 1, PAL.d); text('EMP', mx, my - 3, PAL.a, 1); }
     if (Math.floor(st.time * 3) % 2) rect(Math.max(mx - mr, Math.min(mx + mr, mx + sh.x * sc)), Math.max(my - mr, Math.min(my + mr, my + sh.y * sc)), 1, 1, PAL.w);
 
     // in orbit: what you can do here, and the way out - both under the ring
@@ -484,14 +704,33 @@ export const spaceMode: Mode = {
       text(sys.star.name, W / 2, bannerY + 10, PAL.s, 1, true);
       text(sys.def.danger ? 'DANGER ' + '!'.repeat(sys.def.danger) : 'SAFE SPACE', W / 2, bannerY + 20, sys.def.danger ? PAL.o : PAL.l, 1, true);
     }
-    if (flownT < 25 && st.time < 900 && !orbNow) {
-      // how to fly, above the minimap and the brake button
-      const tips = touch.on ? ['SWIPE SIDEWAYS TO TURN', 'HOLD TWO FINGERS TO THRUST', 'THE LASER FIRES AT ROCKS AHEAD', 'FLY SLOWLY UP TO A PLANET OR STATION TO ORBIT IT. THRUST TO LEAVE'] : ['TURN: A/D   THRUST: W', 'BRAKE: S   LASER: SPACE', 'M: STAR MAP   C: SHIP + CREW', 'FLY SLOWLY UP TO A PLANET OR STATION TO ORBIT IT. THRUST TO LEAVE'];
-      const help = tips.flatMap((l) => wrap(l, W - 8)), low = W < 380 || touch.on ? 58 : 4;
-      help.forEach((l, i) => text(l, W < 380 || touch.on ? W / 2 : (W - 52) / 2, H - low - (help.length - i) * 10, PAL.s, 1, true));
+    if (flownT < 25 && st.time < 900 && !orbNow && !pirates.some((p) => p.hostile)) {
+      // how to fly: under the ship, clear of the weapon list, the minimap and the touch buttons (and never during a fight)
+      const tips = touch.on
+        ? ['SWIPE SIDEWAYS TO TURN', 'HOLD TWO FINGERS TO THRUST', 'YOUR GUN FIRES AT WHAT IS AHEAD', 'HOLD SHIELD TO BLOCK SHOTS', 'DRIFT SLOWLY UP TO A PLANET OR STATION TO ORBIT IT']
+        : ['TURN: A/D   THRUST: W   BRAKE: S', 'FIRE: SPACE   SHIELD: HOLD SHIFT', 'M: STAR MAP   C: SHIP + CREW', 'DRIFT SLOWLY UP TO A PLANET OR STATION TO ORBIT IT'];
+      const help = tips.flatMap((l) => wrap(l, W - 8)), low = touch.on ? 58 : 26;
+      const y0 = Math.max(H / 2 + 18, H - low - help.length * 10);
+      help.forEach((l, i) => text(l, W / 2, y0 + i * 10, PAL.s, 1, true));
     }
     // the only button left on a touch screen: everything else is a gesture
-    setTouchBtns([{ x: 4, y: H - 24, w: 40, h: 20, code: 'ArrowDown', label: 'BRAKE' }]);
+    // ---- weapons and shield, bottom left (above the touch buttons)
+    {
+      const bays = st.weapons.slice(0, weaponBays(st)), y0 = H - (touch.on ? 28 : 4) - 9 * (bays.length + 1);
+      text('SHIELD', 3, y0, shOn ? PAL.a : shLock ? PAL.d : PAL.s, 0, true);
+      bar(42, y0 + 1, 30, 5, shE, shLock ? PAL.d : PAL.a, PAL.k);
+      bays.forEach((id, i) => {
+        const w = WEAPONS[id], y = y0 + 9 + i * 9, on = i === sel, hotNow = !!w.heat && hot;
+        text(`${i + 1} ${w.name}`, 3, y, on ? (hotNow ? PAL.r : PAL.y) : PAL.d, 0, true);
+        // the bar: the cannon's heat, any other weapon's reload
+        if (on) { if (w.heat) bar(3 + textW(`${i + 1} ${w.name}`) + 4, y + 1, 24, 5, heat, hot ? PAL.r : PAL.o, PAL.k); else bar(3 + textW(`${i + 1} ${w.name}`) + 4, y + 1, 24, 5, 1 - Math.max(0, wcd[i]) / w.cd, PAL.l, PAL.k); }
+      });
+      if (pEmp > 0 && Math.floor(st.time * 6) % 2) text('SYSTEMS DOWN!', W / 2, H / 2 - 30, PAL.a, 1, true);
+      else if (pBurn > 0 && Math.floor(st.time * 4) % 2) text('ON FIRE!', W / 2, H / 2 - 30, PAL.o, 1, true);
+    }
+    if (hurtT > 0) rect(0, 0, W, H, `rgba(200,30,45,${(0.3 * Math.min(1, hurtT / 0.3)).toFixed(3)})`);
+    // the few buttons a touch screen needs: everything else is a gesture
+    setTouchBtns([{ x: 4, y: H - 24, w: 36, h: 20, code: 'ArrowDown', label: 'BRAKE' }, { x: 42, y: H - 24, w: 40, h: 20, code: 'ShiftLeft', label: 'SHIELD' }, ...(st.weapons.length > 1 ? [{ x: 84, y: H - 24, w: 30, h: 20, code: 'KeyQ', label: 'GUN' }] : [])]);
   },
 };
 

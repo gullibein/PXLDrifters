@@ -83,6 +83,8 @@ function migrate(st: GameState) {
   st.objDone ??= [];
   st.lifeLog ??= [];
   st.orbit ??= null;
+  st.weapons ??= ['cannon'];
+  st.augments ??= [];
   st.v = 2;
 }
 export function enterSystem(id: number) {

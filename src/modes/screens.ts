@@ -26,7 +26,8 @@ export function dialog(start: EvNode): Mode {
       const x = Math.floor((W - w) / 2), y = Math.max(2, Math.floor((H - h) / 2));
       rect(0, 0, W, H, 'rgba(12,13,24,0.6)');
       panel(x, y, w, h, node.title);
-      lines.forEach((l, i) => text(l, x + 8, y + 18 + i * 9, PAL.w));
+      // (the note a skill check leaves is picked out: green when it worked, orange when it did not)
+      lines.forEach((l, i) => text(l, x + 8, y + 18 + i * 9, /CHECK PASSED!$/.test(l) ? PAL.l : /CHECK FAILED!$/.test(l) ? PAL.o : PAL.w));
       let by = y + 22 + lines.length * 9;
       ui.nav = true; // arrows pick a choice, Enter or Space takes it; number keys still work
       const first = node.choices.findIndex((c) => !c.off);

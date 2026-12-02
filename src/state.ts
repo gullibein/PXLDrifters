@@ -1,7 +1,7 @@
 // The persistent save: everything the player has changed. The generated universe is NOT
 // stored here - only deltas (dug tiles, buildings, mined asteroids...) keyed by seed-derived ids.
 import { RNG } from './core/rng';
-import { Bag, PartId, PART_IDS, ResId, RES, RES_IDS, Skill, SKILLS, StructId, PARTS, MAX_PART } from './data';
+import { Bag, PartId, PART_IDS, ResId, RES, RES_IDS, Skill, SKILLS, StructId, PARTS, MAX_PART, WeaponId, AugId } from './data';
 
 export interface Crew {
   id: number; name: string; species: number; hue: number; skills: Record<Skill, number>;
@@ -21,6 +21,8 @@ export interface GameState {
   obj: number; objDone: number[]; blueprints: number; landed: string | null;
   /** the planet (by index in its system) or station the ship is orbiting: a = angle round it, r = distance, dir = which way round, w = how fast it is going round, R and v = the size and speed of the circle it settles on */
   orbit: { kind: 'planet' | 'station'; i: number; a: number; r: number; dir: number; w?: number; R?: number; v?: number } | null;
+  /** the weapons mounted in the ship's bays, and the shield augments fitted */
+  weapons: WeaponId[]; augments: AugId[];
   /** life forms the astronaut has been close enough to log: `planet id:name` */
   lifeLog: string[];
 }
@@ -50,7 +52,7 @@ export function newGame(seed: string): GameState {
     ],
     nextId: 2, sys: 0, visited: [0], sysSave: {}, planets: {},
     stats: { mined: 0, sold: 0, landings: 0, dug: 0, kills: 0, jumps: 0, hires: 0 },
-    obj: 0, objDone: [], blueprints: 0, landed: null, lifeLog: [], orbit: null,
+    obj: 0, objDone: [], blueprints: 0, landed: null, lifeLog: [], orbit: null, weapons: ['cannon'], augments: [],
   };
 }
 
@@ -63,7 +65,13 @@ export const cargoCap = (s: GameState) => [30, 50, 75, 100][lvl(s, 'cargo')];
 export const packCap = (s: GameState) => 8 + 6 * (s.ship.parts.suit - 1);
 /** Seconds of oxygen in the suit. */
 export const o2Cap = (s: GameState) => [35, 70, 110, 160][lvl(s, 'suit')];
-export const reactorCap = (s: GameState) => 2 + 2 * s.ship.parts.reactor;
+/** How many weapons the ship can carry. */
+export const weaponBays = (s: GameState) => lvl(s, 'weapon') + 1;
+/** The shield: seconds it can be held up, and seconds to recharge from empty. The first one is barely a blink. */
+export const shieldTime = (s: GameState) => [1, 1.6, 2.4, 3.4][lvl(s, 'shield')];
+export const shieldRecharge = (s: GameState) => [3, 2.6, 2.2, 1.8][lvl(s, 'shield')];
+/** How much faster weapons reload and cool with a better reactor. */
+export const reloadRate = (s: GameState) => [1, 1.12, 1.25, 1.4][lvl(s, 'reactor')];
 /** Jetpack fuel (out of a 100-unit tank) burned per second of flight: the first jetpack only manages a short burst. */
 export const jetBurn = (s: GameState) => [110, 60, 30, 14][lvl(s, 'jetpack')];
 /** How hard the jetpack pushes (1 = the standard pack) and how fast its tank refills while you stand on the ground. */
