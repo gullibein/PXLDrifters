@@ -300,6 +300,9 @@ export function panel(x: number, y: number, w: number, h: number, title?: string
 export const ui = { enabled: true, nav: false, miss: '', kbNav: false, spaceReserved: false, overButton: false };
 interface Zone { x: number; y: number; w: number; h: number; def: boolean }
 let zones: Zone[] = [], prevZones: Zone[] = [], focus: Zone | null = null, act = false;
+let grab = false; // the next thing drawn that can take the focus, takes it (see focusNext)
+/** Put the keyboard focus on whatever pressable thing is drawn next - e.g. the first button of a tab just opened. */
+export function focusNext() { grab = true; }
 const sameZone = (a: Zone, x: number, y: number, w: number, h: number) => a.x === x && a.y === y && a.w === w && a.h === h;
 
 /** Once per frame, before drawing: move the keyboard focus using the zones drawn last frame. */
@@ -309,6 +312,7 @@ export function uiBegin() {
   ui.miss = '';
   ui.overButton = false;
   act = false;
+  grab = false;
   const spaceReserved = ui.spaceReserved;
   ui.spaceReserved = false;
   if (mouse.moved || mouse.clicked) ui.kbNav = false;
@@ -363,6 +367,7 @@ export function press(x: number, y: number, w: number, h: number, def = false): 
   if (hover(x, y, w, h)) ui.overButton = true; // the pixel cursor lights up over anything pressable
   if (ui.nav) {
     zones.push({ x, y, w, h, def });
+    if (grab) { grab = false; focus = { x, y, w, h, def }; act = false; } // (and the key that got us here does not also press it)
     if (input.kb && focus && sameZone(focus, x, y, w, h)) {
       outline(x - 1, y - 1, w + 2, h + 2, PAL.y);
       if (act) { act = false; return true; }
@@ -379,6 +384,7 @@ export function rest(x: number, y: number, w: number, h: number) {
   x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
   if (!ui.enabled || !ui.nav) return;
   zones.push({ x, y, w, h, def: false });
+  if (grab) { grab = false; focus = { x, y, w, h, def: false }; }
   if (input.kb && focus && sameZone(focus, x, y, w, h)) outline(x - 1, y - 1, w + 2, h + 2, PAL.y);
 }
 
