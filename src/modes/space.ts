@@ -26,9 +26,13 @@ interface Pirate {
    * block of its attack staggers it. pt = seconds left in the phase; gun = which of its weapons this attack uses.
    */
   phase: 'close' | 'windup' | 'burst' | 'pass' | 'recover' | 'stagger'; pt: number; gun: number; fired: number;
+  /** wind = how long this wind-up is in all (for the ring that closes on its gun); mf = seconds of muzzle flash left */
+  wind: number; mf: number;
 }
 /** Anything fired: a bullet, a missile, a mine waiting, or the flash of a beam (x2, y2 = where the beam ends). */
-interface Shot { x: number; y: number; vx: number; vy: number; t: number; life: number; w: WeaponId; fromP: boolean; kind: Weapon['kind'] | 'bomblet' | 'beam'; dmg: number; x2?: number; y2?: number; by?: Pirate }
+interface Shot { x: number; y: number; vx: number; vy: number; t: number; life: number; w: WeaponId; fromP: boolean; kind: Weapon['kind'] | 'bomblet' | 'beam'; dmg: number; x2?: number; y2?: number; by?: Pirate;
+  /** a beam stays on the gun that fired it: (ox, oy) = where its ship was when last seen; rigid = the far end moves along too */
+  ox?: number; oy?: number; rigid?: boolean }
 interface Pickup { x: number; y: number; vx: number; vy: number; res: ResId; t: number }
 interface Part { x: number; y: number; vx: number; vy: number; t: number; c: string }
 
@@ -45,33 +49,67 @@ let boostE = 1, boostT = 0, lastTap = -9;
 // the battle view: in a fight the view moves in close (everything twice the size), and the small rocks that
 // drift everywhere but are too small to see from further off come into view
 let zoom = 1, cut = 0, calmT = 9;
-let pebblesGone = new Set<string>();
-const PEBBLE_CELL = 34;
-/** the small rock (if any) in one cell of space: where it is and how big */
+let pebblesGone = new Set<string>(), rockDmg = new Map<string, number>();
+const PEBBLE_CELL = 46;
+/** the rock (if any) in one cell of space: where it is and how big (its radius in space - twice that on screen) */
 const pebbleIn = (cx: number, cy: number): { x: number; y: number; r: number; key: string } | null => {
   const seed = game.sys.def.seed + 977, key = cx + ',' + cy;
-  if (hash2(seed, cx, cy) > 0.38 || pebblesGone.has(key)) return null;
-  return { x: (cx + 0.15 + hash2(seed + 1, cx, cy) * 0.7) * PEBBLE_CELL, y: (cy + 0.15 + hash2(seed + 2, cx, cy) * 0.7) * PEBBLE_CELL, r: 1.5 + hash2(seed + 3, cx, cy) * 1.5, key };
+  if (hash2(seed, cx, cy) > 0.36 || pebblesGone.has(key)) return null;
+  return { x: (cx + 0.2 + hash2(seed + 1, cx, cy) * 0.6) * PEBBLE_CELL, y: (cy + 0.2 + hash2(seed + 2, cx, cy) * 0.6) * PEBBLE_CELL, r: 3 + hash2(seed + 3, cx, cy) * 3.5, key };
 };
-/** the small rock touching a point, if there is one (only in the battle view: from further off they are dust) */
-const pebbleAt = (x: number, y: number, pad = 0) => {
+type Rock = NonNullable<ReturnType<typeof pebbleIn>>;
+/** the rock touching a point, if there is one (only in the battle view: from further off they are dust) */
+const pebbleAt = (x: number, y: number, pad = 0): Rock | null => {
   if (zoom < 2) return null;
   const cx = Math.floor(x / PEBBLE_CELL), cy = Math.floor(y / PEBBLE_CELL);
   for (let j = cy - 1; j <= cy + 1; j++) for (let i = cx - 1; i <= cx + 1; i++) { const pb = pebbleIn(i, j); if (pb && Math.hypot(pb.x - x, pb.y - y) < pb.r + pad) return pb; }
   return null;
 };
+/** the first rock a shot meets on its way from one point to another, and where */
+const rockOnPath = (x0: number, y0: number, x1: number, y1: number): { pb: Rock; x: number; y: number } | null => {
+  const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 1.5));
+  for (let i = 1; i <= n; i++) { const x = x0 + ((x1 - x0) * i) / n, y = y0 + ((y1 - y0) * i) / n, pb = pebbleAt(x, y); if (pb) return { pb, x, y }; }
+  return null;
+};
+/** A rock takes a hit: the big ones stand a few before they break up. */
+function hitRock(pb: Rock, dmg: number) {
+  const d = (rockDmg.get(pb.key) ?? 0) + Math.max(0.5, dmg);
+  if (d >= pb.r * 2.5) { pebblesGone.add(pb.key); puff(pb.x, pb.y, 12, '#9a8c8c', 50); sfx('boom'); }
+  else { rockDmg.set(pb.key, d); puff(pb.x, pb.y, 4, '#9a8c8c', 30); sfx('hit'); }
+}
+/** Rocks are solid: a ship that runs into one is stopped by it, and bounces off a little. */
+function bumpRock(o: { x: number; y: number; vx: number; vy: number }): boolean {
+  const pb = pebbleAt(o.x, o.y, 4);
+  if (!pb) return false;
+  const d = Math.hypot(o.x - pb.x, o.y - pb.y) || 1, nx = (o.x - pb.x) / d, ny = (o.y - pb.y) / d, vn = o.vx * nx + o.vy * ny;
+  o.x = pb.x + nx * (pb.r + 4); o.y = pb.y + ny * (pb.r + 4);
+  if (vn < 0) { o.vx -= 1.3 * vn * nx; o.vy -= 1.3 * vn * ny; }
+  return true;
+}
+// explosions, and the pause after the last one before a fight is declared over
+let booms: { x: number; y: number; t: number }[] = [];
+let ending: { won: boolean; t: number; why: string } | null = null;
+let mfT = 0; // the flash at your own gun's muzzle
+/** A ship blows up: a flash, a ring, and bursts of sparks one after another. */
+function explode(x: number, y: number) {
+  booms.push({ x, y, t: 0 });
+  puff(x, y, 34, PAL.o, 70); puff(x, y, 16, PAL.y, 45); puff(x, y, 8, PAL.w, 25);
+  sfx('boom');
+}
 const PIRATE_HP = [10, 16, 22, 30, 40];
 const PIRATE_GUNS: WeaponId[][] = [['cannon'], ['cannon', 'missile'], ['laser', 'flame'], ['laser', 'homing', 'ion'], ['emp', 'torpedo', 'laser']];
 const pirateLevel = (p: Pirate) => Math.max(0, Math.min(4, p.def.level));
 const mkPirate = (def: PirateDef, hostile = false, guns?: WeaponId[]): Pirate => {
   const lv = Math.max(0, Math.min(4, def.level)), g = guns ?? PIRATE_GUNS[lv];
-  return { def, x: def.x, y: def.y, vx: 0, vy: 0, angle: 0, calm: 0, hp: PIRATE_HP[lv], hailed: hostile, hostile, guns: g, cds: g.map(() => 1 + Math.random() * 2), shield: 0, shieldCd: 3, burn: 0, emp: 0, ion: 0, flash: 0, strafe: Math.random() < 0.5 ? 1 : -1, phase: 'close', pt: 0, gun: 0, fired: 0 };
+  return { def, x: def.x, y: def.y, vx: 0, vy: 0, angle: 0, calm: 0, hp: PIRATE_HP[lv], hailed: hostile, hostile, guns: g, cds: g.map(() => 1 + Math.random() * 2), shield: 0, shieldCd: 3, burn: 0, emp: 0, ion: 0, flash: 0, strafe: Math.random() < 0.5 ? 1 : -1, phase: 'close', pt: 0, gun: 0, fired: 0, wind: 1, mf: 0 };
 };
-game.dbg.fightState = () => ({ sel, heat, hot, shE, shOn, shLock, pBurn, pEmp, pIon, zoom, boostE, perfects, shots: shots.length, incoming: shots.filter((q) => !q.fromP && q.kind !== 'beam').map((q) => ({ x: q.x, y: q.y, vx: q.vx, vy: q.vy })), pirates: pirates.map((p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, angle: p.angle, phase: p.phase, pt: p.pt, hp: p.hp, hostile: p.hostile, lv: p.def.level, burn: p.burn, emp: p.emp, ion: p.ion, shield: p.shield })) });
+game.dbg.foeHp = (n: number) => { for (const p of pirates) if (p.hostile) p.hp = n; };
+game.dbg.rocks = () => { const sh = game.st.ship, cx = Math.floor(sh.x / PEBBLE_CELL), cy = Math.floor(sh.y / PEBBLE_CELL), out: Rock[] = []; for (let j = cy - 3; j <= cy + 3; j++) for (let i = cx - 3; i <= cx + 3; i++) { const pb = pebbleIn(i, j); if (pb) out.push(pb); } return out; };
+game.dbg.fightState = () => ({ ending: ending ? ending.t : 0, booms: booms.length, beams: shots.filter((q) => q.kind === 'beam').map((q) => ({ x: q.x, y: q.y, x2: q.x2, y2: q.y2 })), sel, heat, hot, shE, shOn, shLock, pBurn, pEmp, pIon, zoom, boostE, perfects, shots: shots.length, incoming: shots.filter((q) => !q.fromP && q.kind !== 'beam').map((q) => ({ x: q.x, y: q.y, vx: q.vx, vy: q.vy })), pirates: pirates.map((p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, angle: p.angle, phase: p.phase, pt: p.pt, mf: p.mf, hp: p.hp, hostile: p.hostile, lv: p.def.level, burn: p.burn, emp: p.emp, ion: p.ion, shield: p.shield })) });
 /** A practice fight: clear the area and set one enemy ship, with the weapons given, on the player. */
 export function arenaFoe(guns: WeaponId[], level: number) {
   const sh = game.st.ship, a = Math.random() * 6.28;
-  asts = []; pickups = []; shots = [];
+  asts = []; pickups = []; shots = []; booms = []; ending = null;
   pirates = [mkPirate({ i: -1, x: sh.x + Math.cos(a) * 90, y: sh.y + Math.sin(a) * 60, level }, true, guns)];
 }
 /** A pirate that turns up shooting (a trap sprung, a bluff called). */
@@ -89,7 +127,7 @@ function loadSystem() {
   pirates = sys.pirates.filter((p) => !ss.pirates.includes(p.i)).map((p) => mkPirate(p));
   pickups = []; shots = []; parts = [];
   wcd = [0, 0, 0, 0]; heat = 0; hot = false; shE = 1; shLock = shOn = false; pBurn = pEmp = pIon = 0; wrecked = '';
-  boostE = 1; boostT = 0; zoom = 1; cut = 0; calmT = 9; pebblesGone = new Set();
+  boostE = 1; boostT = 0; zoom = 1; cut = 0; calmT = 9; pebblesGone = new Set(); rockDmg = new Map(); booms = []; ending = null;
   loadedSys = sys.def.id;
   banner = 4;
 }
@@ -152,6 +190,8 @@ let cargoFullShown = false; // the "cargo full" notice shows once each time the 
 /** the best skill among crew posted to a ship station (helm, shields, weapons, engines) */
 const posted = (job: string, skill: Skill) => shipCrew(game.st).reduce((m, c) => (c.job === job ? Math.max(m, c.skills[skill]) : m), 0);
 const AST_R = [0, 5, 7, 10];
+/** how far in front of a ship's middle its gun is, in pixels on the screen */
+const NOSE = 10;
 
 /** An asteroid takes a hit; when it breaks it sheds its ore. */
 function hitAst(a: Ast, dmg: number) {
@@ -172,12 +212,11 @@ function killPirate(p: Pirate) {
   const st = game.st, lv = pirateLevel(p), cr = 50 + lv * 45 + Math.floor(Math.random() * 30);
   if (p.def.i >= 0) sysSave(st, game.sys.def.id).pirates.push(p.def.i);
   pirates = pirates.filter((q) => q !== p);
-  puff(p.x, p.y, 26, PAL.o, 90); puff(p.x, p.y, 12, PAL.y, 50);
-  sfx('boom');
+  explode(p.x, p.y);
   st.credits += cr;
   for (let i = 0; i < 2 + lv; i++) { const an = Math.random() * 6.28; pickups.push({ x: p.x, y: p.y, vx: Math.cos(an) * 30, vy: Math.sin(an) * 30, res: i === 0 && lv >= 2 ? 'uranium' : i === 1 && lv >= 1 ? 'titanium' : 'scrap', t: 40 }); }
   for (const c of shipCrew(st)) if (giveXp(c, 20 + lv * 10)) toast(c.name + ' LEVELLED UP!', PAL.l);
-  if (st.arena) { game.arenaEnd?.(true); return; }
+  if (st.arena) { if (!ending) ending = { won: true, t: 2.3, why: '' }; return; } // (the result waits until the explosion has been seen)
   toast(`PIRATE DESTROYED! +${cr} CREDITS`, PAL.y);
   st.stats.kills++;
   progress();
@@ -191,6 +230,7 @@ function killPirate(p: Pirate) {
 function strike(who: Pirate | null, id: WeaponId, dmg: number, by?: Pirate) {
   const w = WEAPONS[id], st = game.st, sh = st.ship;
   let k = 1; // how much gets through
+  if (!who && ending) return; // (it is all over already)
   if (who) {
     who.hostile = who.hailed = true; who.calm = 0;
     // from behind = the blow travels the way the pirate is pointing
@@ -234,40 +274,46 @@ function blast(x: number, y: number, r: number, id: WeaponId, dmg: number, fromP
   puff(x, y, 14, PAL.o, 70); puff(x, y, 6, PAL.y, 40);
   sfx('boom');
   for (const a of asts) if (Math.hypot(a.x - x, a.y - y) < r + AST_R[a.def.size]) hitAst(a, dmg);
-  if (fromP) { for (const p of [...pirates]) if (Math.hypot(p.x - x, p.y - y) < r + 9) strike(p, id, dmg); }
-  else if (Math.hypot(game.st.ship.x - x, game.st.ship.y - y) < r + 7) strike(null, id, dmg, by);
+  { const pb = pebbleAt(x, y, r); if (pb) hitRock(pb, dmg); }
+  if (fromP) { for (const p of [...pirates]) if (Math.hypot(p.x - x, p.y - y) < r + 9 / zoom) strike(p, id, dmg); }
+  else if (Math.hypot(game.st.ship.x - x, game.st.ship.y - y) < r + 7 / zoom) strike(null, id, dmg, by);
 }
 
 /** Fire a weapon from (x, y) along `ang`. (vx, vy) = how fast whoever fired it is moving. */
 function launch(id: WeaponId, x: number, y: number, ang: number, fromP: boolean, vx: number, vy: number, by?: Pirate) {
-  const w = WEAPONS[id], sh = game.st.ship;
+  // (k: in the battle view ships are drawn no bigger though they are twice as far apart, so what is measured
+  // against a ship - how near a beam must pass, how far a mine is dropped behind - is halved)
+  const w = WEAPONS[id], sh = game.st.ship, k = 1 / zoom, own = fromP ? sh : by;
   const shot = (a: number, kind: Shot['kind'], speed = w.speed, life = w.life, dmg = w.dmg) => shots.push({ x, y, vx: vx + Math.cos(a) * speed, vy: vy + Math.sin(a) * speed, t: 0, life, w: id, fromP, kind, dmg, by });
-  if (w.kind === 'spread') for (let k = -2; k <= 2; k++) shot(ang + k * 0.14, 'shot');
-  else if (w.kind === 'mine') shots.push({ x: x - Math.cos(ang) * 16, y: y - Math.sin(ang) * 16, vx: vx * 0.3, vy: vy * 0.3, t: 0, life: w.life, w: id, fromP, kind: 'mine', dmg: w.dmg, by });
+  const beam = (x1: number, y1: number, x2: number, y2: number, held: boolean, rigid = false) => shots.push({ x: x1, y: y1, vx: 0, vy: 0, t: 0, life: w.life, w: id, fromP, kind: 'beam', dmg: 0, x2, y2, by, ox: held ? own?.x : undefined, oy: held ? own?.y : undefined, rigid });
+  if (w.kind === 'spread') for (let i = -2; i <= 2; i++) shot(ang + i * 0.14, 'shot');
+  else if (w.kind === 'mine') shots.push({ x: x - Math.cos(ang) * 16 * k, y: y - Math.sin(ang) * 16 * k, vx: vx * 0.3, vy: vy * 0.3, t: 0, life: w.life, w: id, fromP, kind: 'mine', dmg: w.dmg, by });
   else if (w.kind === 'rail') {
     // straight to the first thing in the way, at once
     let ex = x, ey = y;
-    for (let d = 0; d < 260; d += 4) {
+    for (let d = 0; d < 300 * k; d += 1.5) {
       ex = x + Math.cos(ang) * d; ey = y + Math.sin(ang) * d;
+      const pb = pebbleAt(ex, ey);
+      if (pb) { hitRock(pb, w.dmg); break; }
       const rock = asts.find((a) => Math.hypot(a.x - ex, a.y - ey) < AST_R[a.def.size]);
       if (rock) { hitAst(rock, w.dmg); break; }
-      if (fromP) { const p = pirates.find((q) => Math.hypot(q.x - ex, q.y - ey) < 9 / zoom); if (p) { strike(p, id, w.dmg); break; } }
-      else if (Math.hypot(sh.x - ex, sh.y - ey) < 7 / zoom) { strike(null, id, w.dmg, by); break; }
+      if (fromP) { const p = pirates.find((q) => Math.hypot(q.x - ex, q.y - ey) < 9 * k); if (p) { strike(p, id, w.dmg); break; } }
+      else if (Math.hypot(sh.x - ex, sh.y - ey) < 7 * k) { strike(null, id, w.dmg, by); break; }
     }
-    shots.push({ x, y, vx: 0, vy: 0, t: 0, life: w.life, w: id, fromP, kind: 'beam', dmg: 0, x2: ex, y2: ey });
+    beam(x, y, ex, ey, true, true);
   } else if (w.kind === 'arc') {
     // lightning to the nearest ship, jumping on to up to two more close behind it
-    let fx = x, fy = y, reach = 150;
+    let fx = x, fy = y, reach = 150 * k, first = true;
     const done = new Set<Pirate>();
     for (let n = 0; n < (fromP ? 3 : 1); n++) {
       const t = fromP ? pirates.filter((p) => !done.has(p) && Math.hypot(p.x - fx, p.y - fy) < reach).sort((p, q) => Math.hypot(p.x - fx, p.y - fy) - Math.hypot(q.x - fx, q.y - fy))[0] : null;
       const tx = fromP ? t?.x : sh.x, ty = fromP ? t?.y : sh.y;
       if (tx === undefined || ty === undefined || (!fromP && Math.hypot(sh.x - fx, sh.y - fy) > reach)) break;
-      shots.push({ x: fx, y: fy, vx: 0, vy: 0, t: 0, life: w.life, w: id, fromP, kind: 'beam', dmg: 0, x2: tx, y2: ty });
+      beam(fx, fy, tx, ty, first);
       if (t) { done.add(t); strike(t, id, w.dmg); } else strike(null, id, w.dmg, by);
-      fx = tx; fy = ty; reach = 90;
+      fx = tx; fy = ty; reach = 90 * k; first = false;
     }
-    if (fx === x && fy === y) shots.push({ x, y, vx: 0, vy: 0, t: 0, life: w.life, w: id, fromP, kind: 'beam', dmg: 0, x2: x + Math.cos(ang) * 40, y2: y + Math.sin(ang) * 40 }); // nothing in reach: it fizzles
+    if (first) beam(x, y, x + Math.cos(ang) * 40 * k, y + Math.sin(ang) * 40 * k, true, true); // nothing in reach: it fizzles
   } else shot(ang, w.kind);
 }
 
@@ -276,7 +322,16 @@ function stepShots(dt: number) {
   const sh = game.st.ship, born: Shot[] = [];
   for (const s of shots) {
     s.t += dt;
-    if (s.kind === 'beam') continue;
+    if (s.kind === 'beam') {
+      // (a beam is drawn from the gun, wherever the ship has got to since: it never hangs in space behind it)
+      const o = s.fromP ? sh : s.by && pirates.includes(s.by) ? s.by : null;
+      if (o && s.ox !== undefined && s.oy !== undefined) {
+        const dx = o.x - s.ox, dy = o.y - s.oy;
+        s.x += dx; s.y += dy; s.ox = o.x; s.oy = o.y;
+        if (s.rigid) { s.x2! += dx; s.y2! += dy; }
+      }
+      continue;
+    }
     const w = WEAPONS[s.w];
     const boom = s.kind === 'missile' || s.kind === 'homing' || s.kind === 'torpedo' || s.kind === 'bomblet' || s.kind === 'mine';
     const end = () => { s.t = s.life + 1; };
@@ -291,21 +346,22 @@ function stepShots(dt: number) {
     else if (s.kind === 'mine') { s.vx *= 1 - 2 * dt; s.vy *= 1 - 2 * dt; }
     else if (s.kind === 'cluster' && s.t >= s.life) {
       const a0 = Math.atan2(s.vy, s.vx);
-      for (let k = 0; k < 6; k++) { const a = a0 + (k - 2.5) * 0.36; born.push({ x: s.x, y: s.y, vx: Math.cos(a) * 170, vy: Math.sin(a) * 170, t: 0, life: 0.45, w: s.w, fromP: s.fromP, kind: 'bomblet', dmg: s.dmg, by: s.by }); }
+      for (let k = 0; k < 6; k++) { const a = a0 + (k - 2.5) * 0.36; born.push({ x: s.x, y: s.y, vx: (Math.cos(a) * 170) / zoom, vy: (Math.sin(a) * 170) / zoom, t: 0, life: 0.45, w: s.w, fromP: s.fromP, kind: 'bomblet', dmg: s.dmg, by: s.by }); }
       puff(s.x, s.y, 6, PAL.y);
       continue;
     }
+    const x0 = s.x, y0 = s.y;
     s.x += s.vx * dt; s.y += s.vy * dt;
     if (boom && s.kind !== 'mine' && Math.random() < 0.5) parts.push({ x: s.x, y: s.y, vx: 0, vy: 0, t: 0.2, c: PAL.s }); // smoke trail
-    const hit = () => { if (boom) blast(s.x, s.y, s.kind === 'torpedo' ? 26 : s.kind === 'bomblet' ? 14 : 20, s.w, s.dmg, s.fromP, s.by); end(); };
+    const hit = () => { if (boom) blast(s.x, s.y, (s.kind === 'torpedo' ? 26 : s.kind === 'bomblet' ? 14 : 20) / zoom, s.w, s.dmg, s.fromP, s.by); end(); };
     if (s.kind === 'mine') {
       // armed after a moment: goes off when a ship of the other side comes close
-      if (s.t > 0.6 && (s.fromP ? pirates.some((p) => Math.hypot(p.x - s.x, p.y - s.y) < 18) : Math.hypot(sh.x - s.x, sh.y - s.y) < 16)) hit();
+      if (s.t > 0.6 && (s.fromP ? pirates.some((p) => Math.hypot(p.x - s.x, p.y - s.y) < 18 / zoom) : Math.hypot(sh.x - s.x, sh.y - s.y) < 16 / zoom)) hit();
       continue;
     }
-    // a small rock in the way stops a shot (and is knocked to dust): something to duck behind
-    const pb = pebbleAt(s.x, s.y, 1);
-    if (pb) { pebblesGone.add(pb.key); puff(pb.x, pb.y, 5, '#9a8c8c', 40); if (boom) hit(); else { sfx('hit'); end(); } continue; }
+    // a rock in the way stops a shot or a missile dead (and is chipped by it): something to duck behind
+    const on = rockOnPath(x0, y0, s.x, s.y);
+    if (on) { s.x = on.x; s.y = on.y; if (boom) hit(); else { hitRock(on.pb, w.type === 'emp' ? 0.5 : s.dmg); puff(s.x, s.y, 3, w.color); end(); } continue; }
     const rock = asts.find((a) => Math.hypot(a.x - s.x, a.y - s.y) < AST_R[a.def.size]);
     if (rock) {
       if (boom) hit();
@@ -388,7 +444,7 @@ export const spaceMode: Mode = {
     if (!orbiting) flownT += dt;
 
     // ---- flight
-    if (!orbiting) {
+    if (!orbiting && !(ending && !ending.won)) {
       const eng = sh.parts.engine, turn = (2.3 + 0.5 * sh.parts.gyro) * (1 + 0.05 * posted('helm', 'pilot')), acc = (70 + 28 * eng) * (pIon > 0 ? 0.4 : 1), vmax = 170 + 35 * eng;
       if (down('ArrowLeft', 'KeyA')) sh.angle -= turn * dt;
       sh.angle += gest.dx * view.scale * SWIPE_TURN; // touch: swipe sideways to turn
@@ -430,7 +486,7 @@ export const spaceMode: Mode = {
       if (dC < sys.star.r + 30) {
         sh.hull -= 3 * dt;
         toast('TOO CLOSE TO THE STAR!', PAL.r);
-        if (sh.hull <= 0) { shipLost('Your ship melted a little. A lot, actually.'); return; }
+        if (sh.hull <= 0) wrecked = 'Your ship melted a little. A lot, actually.';
       }
     }
 
@@ -452,11 +508,13 @@ export const spaceMode: Mode = {
       lined = asts.some((a) => inLine(a.x, a.y, 150)) || pirates.some((p) => p.hostile && inLine(p.x, p.y, 220));
     }
     pBurn -= dt; pEmp -= dt; pIon -= dt; hurtT -= dt;
-    if (pBurn > 0) { sh.hull -= 0.5 * dt; if (sh.hull <= 0) wrecked = 'The fire got the better of your ship.'; }
-    if ((down('Space') || lined) && !orbiting && pEmp <= 0 && bays.length && wcd[sel] <= 0) {
+    if (pBurn > 0 && !ending) { sh.hull -= 0.5 * dt; if (sh.hull <= 0) wrecked = 'The fire got the better of your ship.'; }
+    mfT -= dt;
+    if ((down('Space') || lined) && !orbiting && !(ending && !ending.won) && pEmp <= 0 && bays.length && wcd[sel] <= 0) {
       const id = bays[sel], w = WEAPONS[id];
       if (!(w.heat && hot)) {
-        launch(id, sh.x + Math.cos(sh.angle) * 8, sh.y + Math.sin(sh.angle) * 8, sh.angle, true, sh.vx, sh.vy);
+        launch(id, sh.x + (Math.cos(sh.angle) * NOSE) / zoom, sh.y + (Math.sin(sh.angle) * NOSE) / zoom, sh.angle, true, sh.vx, sh.vy); // (from the nose, as it is drawn)
+        mfT = 0.07;
         wcd[sel] = w.cd; idle = 0;
         if (w.heat) { heat += w.heat; if (heat >= 0.999) { heat = 1; hot = true; sfx('bad'); } }
         sfx('shoot');
@@ -479,10 +537,19 @@ export const spaceMode: Mode = {
     perfectT -= dt;
     boostE = Math.min(1, boostE + dt / [4, 3.3, 2.6, 2][Math.max(1, Math.min(4, sh.parts.engine)) - 1]);
     boostT -= dt;
-    // knocking a small rock aside does the ship no harm
-    { const pb = pebbleAt(sh.x, sh.y, 3); if (pb) { pebblesGone.add(pb.key); puff(pb.x, pb.y, 4, '#9a8c8c', 30); } }
+    bumpRock(sh);
+    // explosions run their course: two more bursts after the first
+    for (const b of booms) { const t0 = b.t; b.t += dt; for (const at of [0.16, 0.34]) if (t0 < at && b.t >= at) { puff(b.x + (Math.random() - 0.5) * 6, b.y + (Math.random() - 0.5) * 6, 18, Math.random() < 0.5 ? PAL.o : PAL.y, 60); sfx('boom'); } }
+    booms = booms.filter((b) => b.t < 0.9);
     stepShots(dt);
-    if (wrecked) { const why = wrecked; wrecked = ''; shipLost(why); return; }
+    // Your ship is destroyed: it blows up, and only after that (and a moment more) does the game say so.
+    if (wrecked && !ending) { explode(sh.x, sh.y); sh.vx = sh.vy = 0; sh.hull = Math.min(0, sh.hull); shOn = false; ending = { won: false, t: 2.3, why: wrecked }; }
+    wrecked = '';
+    if (ending && (ending.t -= dt) <= 0) {
+      const e = ending; ending = null;
+      if (e.won) game.arenaEnd?.(true); else shipLost(e.why);
+      return;
+    }
     const ss = sysSave(st, sys.def.id);
 
     // ---- asteroid bumps
@@ -492,7 +559,7 @@ export const spaceMode: Mode = {
         sh.x = a.x + (dx / d) * R; sh.y = a.y + (dy / d) * R;
         const hard = Math.hypot(sh.vx, sh.vy) > 110;
         sh.vx *= -0.3; sh.vy *= -0.3;
-        if (hard && bumpCd <= 0) { sh.hull -= 1; bumpCd = 1; sfx('hit'); toast('OUCH! HULL -1', PAL.r); if (sh.hull <= 0) { shipLost('You parked inside an asteroid.'); return; } }
+        if (hard && bumpCd <= 0) { sh.hull -= 1; bumpCd = 1; sfx('hit'); toast('OUCH! HULL -1', PAL.r); if (sh.hull <= 0) wrecked = 'You parked inside an asteroid.'; }
       }
     }
 
@@ -526,68 +593,83 @@ export const spaceMode: Mode = {
       const aim = Math.atan2(dy, dx), turnTo = (a: number, rate: number) => { p.angle += Math.max(-rate * dt, Math.min(rate * dt, Math.atan2(Math.sin(a - p.angle), Math.cos(a - p.angle)))); };
       const off = Math.abs(Math.atan2(Math.sin(aim - p.angle), Math.cos(aim - p.angle)));
       const seen = Math.abs(dx) < hx - 6 && Math.abs(dy) < hy - 6;
-      const pace = (k: number) => { p.vx += (sh.vx - p.vx) * Math.min(1, k * dt); p.vy += (sh.vy - p.vy) * Math.min(1, k * dt); }; // drift along with you
       const w = WEAPONS[p.guns[p.gun % p.guns.length]];
-      if (!aware || p.emp > 0) { p.vx *= 1 - dt; p.vy *= 1 - dt; if (p.emp > 0 && p.phase !== 'stagger') p.phase = 'close'; }
+      // It flies by the same rules as your ship: it can only push along its nose, it turns at a set rate, it keeps
+      // its momentum, it has brakes and a top speed. Outrun it, or boost away, and it has to catch you up.
+      const acc = (80 + 12 * lv) * slow, pmax = 172 + 14 * lv, rate = 2.5 + 0.2 * lv;
+      let braking = false;
+      const burn = (k = 1) => {
+        p.vx += Math.cos(p.angle) * acc * k * dt; p.vy += Math.sin(p.angle) * acc * k * dt;
+        if (Math.random() < 0.6 * k) parts.push({ x: p.x - (Math.cos(p.angle) * 8) / zoom, y: p.y - (Math.sin(p.angle) * 8) / zoom, vx: p.vx - Math.cos(p.angle) * 50 + (Math.random() - 0.5) * 20, vy: p.vy - Math.sin(p.angle) * 50 + (Math.random() - 0.5) * 20, t: 0.3, c: Math.random() < 0.5 ? PAL.r : PAL.o });
+      };
+      /** Steer for the velocity it wants: nose round to the push that needs, engine on once it points that way, brakes if it is simply going too fast. */
+      const fly = (wvx: number, wvy: number, turn = rate) => {
+        const ax = wvx - p.vx, ay = wvy - p.vy, need = Math.hypot(ax, ay), ps = Math.hypot(p.vx, p.vy);
+        if (need < 5) return;
+        if (ps > Math.hypot(wvx, wvy) + 25 && ax * p.vx + ay * p.vy < -0.7 * need * ps) braking = true;
+        const a = Math.atan2(ay, ax);
+        turnTo(a, turn);
+        if (Math.abs(Math.atan2(Math.sin(a - p.angle), Math.cos(a - p.angle))) < 0.5) burn(Math.min(1, need / 25));
+      };
+      p.mf -= dt;
+      if (!aware || p.emp > 0 || (ending && !ending.won)) { p.vx *= 1 - dt; p.vy *= 1 - dt; if (p.emp > 0 && p.phase !== 'stagger') p.phase = 'close'; }
       else if (!p.hostile) {
         // not fighting (yet): it just comes at you
-        turnTo(aim, 3);
-        p.vx += Math.cos(aim) * 85 * dt; p.vy += Math.sin(aim) * 85 * dt;
-        const ps = Math.hypot(p.vx, p.vy), pmax = 120 + lv * 12;
-        if (ps > pmax) { p.vx *= pmax / ps; p.vy *= pmax / ps; }
+        turnTo(aim, rate);
+        if (off < 0.5) burn();
       } else if (p.phase === 'stagger') {
-        // knocked off balance by a perfect block: it drifts, helpless, until it gathers itself
-        pace(1.5);
+        // knocked off balance by a perfect block: it tumbles on, helpless, until it gathers itself
         p.angle += 5 * dt;
-        if ((p.pt -= dt) <= 0) p.phase = 'close';
+        if ((p.pt -= dt) <= 0) { p.phase = 'close'; p.pt = 0; }
       } else if (p.phase === 'close') {
-        // getting into position: nose on you, at a distance that fits the screen
-        const want = Math.min(hx, hy) * 0.7, thr = (seen ? 110 : 300) * slow * dt;
-        turnTo(aim, 3.2);
-        pace(1.2);
-        if (d > want + 8 || !seen) { p.vx += Math.cos(aim) * thr; p.vy += Math.sin(aim) * thr; }
-        else if (d < want - 14) { p.vx -= Math.cos(aim) * thr; p.vy -= Math.sin(aim) * thr; }
-        else if (off < 0.3) { p.phase = 'windup'; p.pt = Math.max(0.45, 0.85 - lv * 0.08); p.gun = (p.gun + 1) % p.guns.length; }
+        // getting into position: it matches your speed, at a distance that fits the screen (pt = how long it has been at it)
+        const want = Math.min(hx, hy) * 0.75, err = d - want, rel = Math.hypot(p.vx - sh.vx, p.vy - sh.vy);
+        const sp = err > 0 ? Math.min(150, Math.sqrt(1.2 * acc * err)) : Math.max(-60, err * 2);
+        fly(sh.vx + Math.cos(aim) * sp, sh.vy + Math.sin(aim) * sp);
+        p.pt = Math.max(0, p.pt) + dt;
+        if (seen && d < want + 28 && ((rel < 55 && d > want - 14) || p.pt > 2.5)) { p.phase = 'windup'; p.pt = p.wind = Math.max(0.5, 0.9 - lv * 0.08); p.gun = (p.gun + 1) % p.guns.length; }
       } else if (p.phase === 'windup') {
-        // the tell: it steadies, glows, and shows where it will fire. The aim follows you until just before it does.
-        pace(3);
-        if (p.pt > 0.2) turnTo(aim, 2.6);
+        // the tell: engine off, it swings its nose onto you, and a ring closes on its gun. The aim follows you until
+        // just before it fires - and the count only runs while it has you in its sights.
+        if (p.pt > 0.2) turnTo(aim, 3.2);
         p.shield = 1; // its front is covered while it attacks: shoot it then and a cannon just wastes its heat
-        if ((p.pt -= dt) <= 0) { p.phase = 'burst'; p.pt = 0; p.fired = 0; }
+        if (!seen) { p.phase = 'close'; p.pt = 0; } // (it will not fire at what it cannot see)
+        else if ((p.pt <= 0.2 || off < 0.5) && (p.pt -= dt) <= 0) { p.phase = 'burst'; p.pt = 0; p.fired = 0; }
       } else if (p.phase === 'burst') {
-        // the attack, along the line it locked: a burst from a gun, or one of anything bigger - and it is off on its pass
+        // the attack, along the line it locked: a burst from a gun, or one of anything bigger - engine full on for its run past you
         const shotsN = w.kind === 'shot' ? (w.dmg >= 3 ? 1 : 2) + (lv >= 2 ? 1 : 0) + (lv >= 4 ? 1 : 0) : 1; // (bigger bursts from tougher ships)
-        p.vx += Math.cos(p.angle) * 240 * slow * dt; p.vy += Math.sin(p.angle) * 240 * slow * dt;
+        burn();
         if ((p.pt -= dt) <= 0) {
-          launch(p.guns[p.gun % p.guns.length], p.x + Math.cos(p.angle) * 9, p.y + Math.sin(p.angle) * 9, p.angle + (Math.random() - 0.5) * 0.06, false, p.vx, p.vy, p);
+          launch(p.guns[p.gun % p.guns.length], p.x + (Math.cos(p.angle) * NOSE) / zoom, p.y + (Math.sin(p.angle) * NOSE) / zoom, p.angle + (Math.random() - 0.5) * 0.06, false, p.vx, p.vy, p);
           sfx('shoot');
-          p.pt = 0.17;
+          p.pt = 0.17; p.mf = 0.09;
           p.shield = 1;
-          if (++p.fired >= shotsN) { p.phase = 'pass'; p.pt = 0.9; p.shield = 0; }
+          if (++p.fired >= shotsN) { p.phase = 'pass'; p.pt = 0.7; p.shield = 0; }
         }
       } else if (p.phase === 'pass') {
-        // straight on past you, no turning: this is when its tail is there to be shot at
-        const v = (95 + lv * 12) * slow;
-        p.vx += (sh.vx * 0.6 + Math.cos(p.angle) * v - p.vx) * Math.min(1, 3 * dt); p.vy += (sh.vy * 0.6 + Math.sin(p.angle) * v - p.vy) * Math.min(1, 3 * dt);
-        if ((p.pt -= dt) <= 0 || !seen) { p.phase = 'recover'; p.pt = 1.1 - lv * 0.1; }
+        // on past you with the engine on, veering just enough not to ram you: this is when its tail is there to be shot at
+        if (off < 0.5 && d < 44 / zoom + 14) turnTo(aim + p.strafe * 0.9, 1.6);
+        burn(0.6);
+        if ((p.pt -= dt) <= 0) { p.phase = 'recover'; p.pt = 1.1 - lv * 0.1; }
       } else {
-        // coming about, slowly
-        pace(1.6);
-        turnTo(aim, 1.5);
-        if ((p.pt -= dt) <= 0) p.phase = 'close';
+        // coming about, slowly: it has to kill the speed of its run before it can come back
+        fly(sh.vx, sh.vy, 1.7);
+        if ((p.pt -= dt) <= 0) { p.phase = 'close'; p.pt = 0; }
       }
       if (p.phase !== 'windup' && p.phase !== 'burst') p.shield = 0;
+      { const damp = Math.max(0, 1 - (braking ? 2.2 : 0.05) * dt), ps = Math.hypot(p.vx, p.vy) * damp; p.vx *= damp; p.vy *= damp; if (ps > pmax) { p.vx *= pmax / ps; p.vy *= pmax / ps; } }
       p.x += p.vx * dt; p.y += p.vy * dt;
-      if (p.hostile && aware && d < 420) {
-        // It may slip to the edge of the screen, but a few pixels of it always stay in view.
-        const ex = hx + 4 / zoom, ey = hy + 2 / zoom;
-        if (p.x < sh.x - ex) { p.x = sh.x - ex; p.vx = Math.max(p.vx, sh.vx); } else if (p.x > sh.x + ex) { p.x = sh.x + ex; p.vx = Math.min(p.vx, sh.vx); }
-        if (p.y < sh.y - ey) { p.y = sh.y - ey; p.vy = Math.max(p.vy, sh.vy); } else if (p.y > sh.y + ey) { p.y = sh.y + ey; p.vy = Math.min(p.vy, sh.vy); }
+      bumpRock(p);
+      // two ships cannot be in the same place: they knock each other apart
+      if (d > 0 && d < 16 / zoom && !orbiting && !(ending && !ending.won)) {
+        const nx = dx / d, ny = dy / d, push = (16 / zoom - d) / 2, vn = (sh.vx - p.vx) * nx + (sh.vy - p.vy) * ny;
+        p.x -= nx * push; p.y -= ny * push; sh.x += nx * push; sh.y += ny * push;
+        if (vn < 0) { sh.vx -= nx * vn * 0.8; sh.vy -= ny * vn * 0.8; p.vx += nx * vn * 0.8; p.vy += ny * vn * 0.8; if (vn < -40 && bumpCd <= 0) { bumpCd = 0.5; sfx('hit'); } }
       }
       if (aware && !p.hailed && !p.hostile && d < 150 && !orbiting) {
         // close enough to shout: pay, bluff, or fight it out
         p.hailed = true; sh.vx *= 0.3; sh.vy *= 0.3; p.vx = p.vy = 0;
-        push(dialog(pirateEvent(lv, () => { p.calm = 90; }, (first) => { p.hostile = true; p.phase = first ? 'windup' : 'close'; p.pt = 0.6; })));
+        push(dialog(pirateEvent(lv, () => { p.calm = 90; }, (first) => { p.hostile = true; p.phase = first ? 'windup' : 'close'; p.pt = p.wind = 0.6; })));
         return;
       }
     }
@@ -596,7 +678,11 @@ export const spaceMode: Mode = {
       const fighting = pirates.some((p) => p.hostile && Math.hypot(p.x - sh.x, p.y - sh.y) < 420);
       calmT = fighting ? 0 : calmT + dt;
       const want = fighting || (zoom === 2 && calmT < 1.5) ? 2 : 1;
-      if (want !== zoom) { zoom = want; cut = 0.3; if (zoom === 1) pebblesGone = new Set(); }
+      if (want !== zoom) {
+        zoom = want; cut = 0.3; pebblesGone = new Set(); rockDmg = new Map();
+        // (no ship starts a fight stuck in a rock)
+        if (zoom === 2) for (const o of [sh, ...pirates]) for (let pb = pebbleAt(o.x, o.y, 9); pb; pb = pebbleAt(o.x, o.y, 9)) pebblesGone.add(pb.key);
+      }
       cut -= dt;
     }
 
@@ -739,14 +825,24 @@ export const spaceMode: Mode = {
     for (const w of sys.wrecks) if (!ss.wrecks.includes(w.i) && on(w.x, w.y, 20)) put(rotated(wreckSprite(), (w.seed % 628) / 100), w.x, w.y);
     for (const a of asts) if (on(a.x, a.y, 14)) put(rotated(asteroidSprite(a.def.size, a.def.ore, a.def.i % 3), a.rot + st.time * 0.1 * ((a.def.i % 5) - 2), 64), a.x, a.y);
     if (Z === 2) {
-      // the small rocks that only show from this close: a few grey pixels each
+      // the rocks that only show from this close: solid lumps, lit from the upper left, cracked once they have been hit
       const c0 = Math.floor((fx - W / 4) / PEBBLE_CELL) - 1, c1 = Math.floor((fx + W / 4) / PEBBLE_CELL) + 1, r0 = Math.floor((fy - H / 4) / PEBBLE_CELL) - 1, r1 = Math.floor((fy + H / 4) / PEBBLE_CELL) + 1;
       for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
         const pb = pebbleIn(cx, cy);
         if (!pb) continue;
-        const x = X(pb.x), y = Y(pb.y), r = Math.round(pb.r * 2);
-        rect(x - r, y - r + 1, r * 2, r * 2 - 2, '#6f6a72'); rect(x - r + 1, y - r, r * 2 - 2, r * 2, '#6f6a72');
-        rect(x - r + 1, y - r + 1, Math.max(1, r - 1), 1, '#9a8c8c'); rect(x, y + r - 2, r - 1, 1, PAL.e);
+        const x = X(pb.x), y = Y(pb.y), R = Math.round(pb.r * 2), lump = hash2(7, cx, cy) * 6.28, hurt = (rockDmg.get(pb.key) ?? 0) / (pb.r * 2.5);
+        const half = (dy: number) => Math.round(Math.sqrt(Math.max(0, R * R - dy * dy)) * (0.86 + 0.14 * Math.sin(dy * 0.9 + lump)));
+        for (let dy = -R; dy <= R; dy++) { const hw = half(dy); if (hw > 0) rect(x - hw - 1, y + dy, hw * 2 + 2, 1, PAL.k); }
+        for (let dy = -R + 1; dy < R; dy++) {
+          const hw = half(dy);
+          if (hw <= 0) continue;
+          rect(x - hw, y + dy, hw * 2, 1, '#6f6a72');
+          if (dy < -R * 0.25) rect(x - hw + 1, y + dy, Math.max(1, Math.round(hw * 0.9)), 1, '#9a8c8c');
+          if (dy > R * 0.3) rect(x - Math.round(hw * 0.3), y + dy, hw + Math.round(hw * 0.3) - 1, 1, PAL.e);
+        }
+        rect(x + Math.round(Math.cos(lump) * R * 0.4), y + Math.round(Math.sin(lump) * R * 0.4), 2, 1, PAL.e); // a pit or two
+        if (R > 8) rect(x - Math.round(Math.sin(lump) * R * 0.45), y + Math.round(Math.cos(lump) * R * 0.3), 1, 2, PAL.e);
+        if (hurt > 0) for (let i = -R + 2; i < (hurt > 0.5 ? R - 2 : 0); i++) rect(x + i, y + Math.round(Math.sin(i * 1.1 + lump) * 1.5), 1, 1, PAL.k); // a crack, longer as it weakens
       }
     }
     for (const p of pickups) if (p.t > 4 || Math.floor(p.t * 6) % 2) icon(resIcon(p.res), p.x, p.y);
@@ -760,31 +856,54 @@ export const spaceMode: Mode = {
         g.fillRect(Math.round(cx + Math.cos(a) * r), Math.round(cy + Math.sin(a) * r), 1, 1);
       }
     };
+    // a pixel disc (for the flash of an explosion, and the fatter shots)
+    const disc = (cx: number, cy: number, r: number, c: string) => { for (let dy = -r; dy <= r; dy++) { const hw = Math.round(Math.sqrt(r * r - dy * dy)); rect(cx - hw, cy + dy, hw * 2 + 1, 1, c); } };
     for (const q of shots) {
       const w = WEAPONS[q.w], x = X(q.x), y = Y(q.y);
       if (q.kind === 'beam') {
-        // a straight flash from the gun to whatever it reached
-        const n = Math.max(1, Math.round((Math.hypot(q.x2! - q.x, q.y2! - q.y) * Z) / 2));
-        g.fillStyle = q.t < q.life / 2 ? PAL.w : w.color;
-        for (let i = 0; i <= n; i++) g.fillRect(X(q.x + ((q.x2! - q.x) * i) / n) + (w.kind === 'arc' ? Math.round((Math.random() - 0.5) * 3) : 0), Y(q.y + ((q.y2! - q.y) * i) / n) + (w.kind === 'arc' ? Math.round((Math.random() - 0.5) * 3) : 0), 1, 1);
+        // a straight flash from the gun to whatever it reached: white at first, then the weapon's colour
+        const len = Math.hypot(q.x2! - q.x, q.y2! - q.y) * Z, n = Math.max(1, Math.round(len)), arc = w.kind === 'arc', fresh = q.t < q.life / 2;
+        const nx = len ? (-(q.y2! - q.y) * Z) / len : 0, ny = len ? ((q.x2! - q.x) * Z) / len : 0;
+        for (let i = 0; i <= n; i++) {
+          const bx = X(q.x + ((q.x2! - q.x) * i) / n) + (arc ? Math.round((Math.random() - 0.5) * 3) : 0), by = Y(q.y + ((q.y2! - q.y) * i) / n) + (arc ? Math.round((Math.random() - 0.5) * 3) : 0);
+          if (!arc && fresh) { g.fillStyle = w.color; g.fillRect(Math.round(bx + nx), Math.round(by + ny), 1, 1); g.fillRect(Math.round(bx - nx), Math.round(by - ny), 1, 1); }
+          g.fillStyle = fresh ? PAL.w : w.color; g.fillRect(bx, by, 1, 1);
+        }
       } else if (q.kind === 'mine') { rect(x - 2, y - 1, 5, 3, PAL.d); rect(x - 1, y - 2, 3, 5, PAL.d); rect(x, y, 1, 1, q.t > 0.6 && Math.floor(st.time * 4) % 2 ? PAL.r : PAL.k); }
-      else if (q.kind === 'torpedo') { rect(x - 2, y - 2, 5, 5, PAL.s); rect(x - 1, y - 1, 3, 3, w.color); }
-      else if (q.kind === 'missile' || q.kind === 'homing' || q.kind === 'cluster') { rect(x - 1, y - 1, 3, 3, w.color); rect(x, y, 1, 1, PAL.r); }
-      else rect(x - 1, y - 1, 2, 2, w.color);
+      else if (q.kind === 'torpedo') { rect(x - 2, y - 2, 5, 5, PAL.s); rect(x - 1, y - 1, 3, 3, w.color); rect(x, y, 1, 1, q.fromP ? PAL.w : PAL.r); }
+      else if (q.kind === 'missile' || q.kind === 'homing' || q.kind === 'cluster') { rect(x - 2, y - 1, 5, 3, w.color); rect(x - 1, y - 2, 3, 5, w.color); rect(x - 1, y - 1, 3, 3, q.fromP ? PAL.w : PAL.r); }
+      else {
+        // Each kind of shot has its own look. Yours have a white heart, theirs a red one.
+        const core = q.fromP ? PAL.w : PAL.r, sp = Math.hypot(q.vx, q.vy) || 1, ux = q.vx / sp, uy = q.vy / sp, tick = Math.floor(st.time * 14) % 2;
+        // a fast bolt: a bright head with a streak behind it
+        const bolt = (len: number) => { g.fillStyle = w.color; for (let i = 1; i <= len; i++) g.fillRect(Math.round(x - ux * i), Math.round(y - uy * i), i < len / 2 ? 2 : 1, i < len / 2 ? 2 : 1); rect(x - 1, y - 1, 3, 3, w.color); rect(x, y, 1, 1, core); };
+        if (w.type === 'fire') { disc(x, y, 3, tick ? PAL.o : PAL.r); disc(x, y, 2, tick ? PAL.y : PAL.o); rect(x, y, 1, 1, core); } // a slow, fat ball of fire
+        else if (w.type === 'emp') { ring(x, y, 5, w.color); disc(x, y, 2, tick ? PAL.a : w.color); rect(x, y, 1, 1, core); } // a big crackling ball
+        else if (w.type === 'ion') { disc(x, y, 2, w.color); rect(x - 3 + tick * 6, y, 1, 1, PAL.w); rect(x, y - 3 + tick * 6, 1, 1, PAL.w); rect(x, y, 1, 1, core); } // a sparking blob
+        else if (w.type === 'laser') bolt(9); // a long, very fast dart
+        else if (w.kind === 'spread') { rect(x - 1, y - 1, 3, 3, w.color); rect(x, y, 1, 1, core); bolt(2); } // pellets
+        else bolt(5);
+      }
     }
     for (const p of pirates) if (on(p.x, p.y, 20)) {
       const px = X(p.x), py = Y(p.y), full = PIRATE_HP[pirateLevel(p)], wp = WEAPONS[p.guns[p.gun % p.guns.length]];
-      if (p.hostile && (p.phase === 'windup' || p.phase === 'burst')) {
-        // the tell: a dotted line along its aim in the colour of the weapon it is about to fire - blinking while
-        // it still follows you, solid once it has locked
-        const locked = p.phase === 'burst' || p.pt <= 0.2;
+      const gx = Math.round(px + Math.cos(p.angle) * NOSE), gy = Math.round(py + Math.sin(p.angle) * NOSE); // its gun
+      if (p.hostile && p.phase === 'windup') {
+        // AIMING: a dotted line along its aim in the colour of the weapon it is about to fire - blinking while it
+        // still follows you, steady once it has locked. (The line goes the moment it fires.)
+        const locked = p.pt <= 0.2;
         if (locked || Math.floor(st.time * 10) % 2) {
-          g.fillStyle = wp.color;
-          for (let k = 12; k < 170 * Z; k += locked ? 3 : 6) g.fillRect(Math.round(px + Math.cos(p.angle) * k), Math.round(py + Math.sin(p.angle) * k), 1, 1);
+          g.fillStyle = locked ? PAL.w : wp.color;
+          for (let k = 14; k < 170 * Z; k += locked ? 3 : 6) { if (pebbleAt(p.x + (Math.cos(p.angle) * k) / Z, p.y + (Math.sin(p.angle) * k) / Z)) break; g.fillRect(Math.round(px + Math.cos(p.angle) * k), Math.round(py + Math.sin(p.angle) * k), 1, 1); } // (a rock in the way cuts it short: you are covered)
         }
       }
       icon(pirateFacing(p.angle), p.x, p.y);
-      if (p.hostile && p.phase === 'windup') { const k = 9; rect(Math.round(px + Math.cos(p.angle) * k) - 1, Math.round(py + Math.sin(p.angle) * k) - 1, 2, 2, Math.floor(st.time * 12) % 2 ? PAL.w : wp.color); } // its gun, glowing
+      if (p.hostile && p.phase === 'windup') {
+        // ...and a ring closing on its gun counts down to the shot
+        ring(gx, gy, Math.round(2 + 11 * Math.max(0, p.pt / p.wind)), p.pt <= 0.2 ? PAL.w : wp.color);
+        rect(gx - 1, gy - 1, 2, 2, Math.floor(st.time * 12) % 2 ? PAL.w : wp.color);
+      }
+      if (p.mf > 0) { rect(gx - 3, gy - 1, 7, 3, PAL.y); rect(gx - 1, gy - 3, 3, 7, PAL.y); rect(gx - 1, gy - 1, 3, 3, PAL.w); } // FIRING: a flash at the muzzle for every shot
       if (p.flash > 0) rect(px - 3, py - 3, 6, 6, p.flash > 0.15 ? PAL.y : PAL.w);
       if (p.shield > 0) ring(px, py, 14, PAL.P, p.angle); // a shield over its front only
       if (p.phase === 'stagger' && p.hostile) for (let i = 0; i < 3; i++) { const a = st.time * 6 + i * 2.1; rect(Math.round(px + Math.cos(a) * 9), Math.round(py - 8 + Math.sin(a) * 2), 1, 1, PAL.y); } // seeing stars
@@ -799,24 +918,41 @@ export const spaceMode: Mode = {
       const n = Math.floor(orbR * 0.9);
       for (let i = 0; i < n; i++) { const a = (i / n) * 6.2832; g.fillRect(X(orbC.x + Math.cos(a) * orbR), Y(orbC.y + Math.sin(a) * orbR), 1, 1); }
     }
+    const gone = !!ending && !ending.won; // (your ship has blown up)
     // (placed from the point the view follows, not from the rounded camera: otherwise it trembles by a pixel as it flies)
-    icon(shipFacing(sh.angle), sh.x, sh.y);
-    {
+    if (!gone) icon(shipFacing(sh.angle), sh.x, sh.y);
+    if (!gone) {
       const mx0 = X(sh.x), my0 = Y(sh.y);
       if (shOn) ring(mx0, my0, 13, shUpT <= PERFECT && perfectOK ? PAL.w : PAL.a);
       if (perfectT > 0) { ring(mx0, my0, Math.round(13 + (0.7 - perfectT) * 30), PAL.w); text('PERFECT!', mx0, my0 - 22, PAL.w, 1, true); }
       if (pBurn > 0) for (let i = 0; i < 4; i++) rect(mx0 + (Math.random() - 0.5) * 12, my0 + (Math.random() - 0.5) * 12, 1, 2, Math.random() < 0.5 ? PAL.o : PAL.y);
       if (pEmp > 0) for (let i = 0; i < 4; i++) rect(mx0 + (Math.random() - 0.5) * 16, my0 + (Math.random() - 0.5) * 16, 1, 1, PAL.a);
+      if (mfT > 0) { const ux = Math.round(mx0 + Math.cos(sh.angle) * NOSE), uy = Math.round(my0 + Math.sin(sh.angle) * NOSE); rect(ux - 2, uy, 5, 1, PAL.w); rect(ux, uy - 2, 1, 5, PAL.w); }
+    }
+    // a ship blowing up: a white flash that swells and reddens, and a ring of sparks racing outward
+    for (const b of booms) {
+      const x = X(b.x), y = Y(b.y);
+      if (b.t < 0.3) disc(x, y, Math.round(5 + b.t * 34), b.t < 0.08 ? PAL.w : b.t < 0.18 ? PAL.y : PAL.o);
+      if (b.t > 0.1 && b.t < 0.3) disc(x, y, Math.round(2 + b.t * 22), b.t < 0.2 ? PAL.w : PAL.y);
+      if (b.t > 0.12) ring(x, y, Math.round(8 + b.t * 40), b.t < 0.5 ? PAL.y : b.t < 0.7 ? PAL.o : PAL.r);
     }
 
     // ---- edge markers for things off screen
+    const labels: { x: number; y: number; w: number }[] = [];
     const mark = (x: number, y: number, c: string, label: string) => {
       const dx = (x - fx) * Z, dy = (y - fy) * Z;
       if (Math.abs(dx) < W / 2 - 4 && Math.abs(dy) < H / 2 - 4) return;
       const k = Math.min((W / 2 - 8) / Math.abs(dx || 1), (H / 2 - 22) / Math.abs(dy || 1));
       const mx = W / 2 + dx * k, my = H / 2 + dy * k;
       rect(mx - 2, my - 2, 4, 4, PAL.k); rect(mx - 1, my - 1, 2, 2, c);
-      if (label) text(label, Math.max(2, Math.min(W - textW(label) - 2, mx - textW(label) / 2)), my + (dy > 0 ? -10 : 4), c);
+      if (label && banner <= 0) {
+        // (two labels never sit on top of each other: the later one moves a line further in)
+        const lw = textW(label), lx = Math.round(Math.max(2, Math.min(W - lw - 2, mx - lw / 2)));
+        let ly = Math.round(my + (dy > 0 ? -10 : 4));
+        while (labels.some((l) => lx < l.x + l.w + 3 && l.x < lx + lw + 3 && Math.abs(l.y - ly) < 8)) ly += dy > 0 ? -8 : 8;
+        labels.push({ x: lx, y: ly, w: lw });
+        text(label, lx, ly, c);
+      }
     };
     for (const p of sys.planets) { const pp = planetPos(p, st.time); mark(pp.x, pp.y, p.landable ? PAL.c : PAL.o, ''); }
     if (sys.station) { const sp = planetPos(sys.station, st.time); mark(sp.x, sp.y, PAL.y, 'STATION'); }
@@ -868,12 +1004,12 @@ export const spaceMode: Mode = {
       text(sys.star.name, W / 2, bannerY + 10, PAL.s, 1, true);
       text(sys.def.danger ? 'DANGER ' + '!'.repeat(sys.def.danger) : 'SAFE SPACE', W / 2, bannerY + 20, sys.def.danger ? PAL.o : PAL.l, 1, true);
     }
-    if (flownT < 25 && st.time < 900 && !orbNow && !pirates.some((p) => p.hostile)) {
+    if (flownT < 25 && st.time < 900 && !orbNow && !st.arena && !pirates.some((p) => p.hostile)) {
       // how to fly: under the ship, clear of the weapon list, the minimap and the touch buttons (and never during a fight)
       const tips = touch.on
         ? ['SWIPE SIDEWAYS TO TURN', 'HOLD TWO FINGERS TO THRUST', 'YOUR GUN FIRES AT WHAT IS AHEAD', 'SHIELD BLOCKS SHOTS. BOOST GETS YOU CLEAR', 'DRIFT SLOWLY UP TO A PLANET OR STATION TO ORBIT IT']
         : ['TURN: A/D   THRUST: W   BRAKE: S', 'FIRE: SPACE  SHIELD: SHIFT  BOOST: W W', 'M: STAR MAP   C: SHIP + CREW', 'DRIFT SLOWLY UP TO A PLANET OR STATION TO ORBIT IT'];
-      const help = tips.flatMap((l) => wrap(l, W - 8)), low = touch.on ? 58 : 26;
+      const help = tips.flatMap((l) => wrap(l, W - 8)), low = (touch.on ? 28 : 4) + 9 * (Math.min(st.weapons.length, weaponBays(st)) + 1) + 12;
       const y0 = Math.max(H / 2 + 18, H - low - help.length * 10);
       help.forEach((l, i) => text(l, W / 2, y0 + i * 10, PAL.s, 1, true));
     }
