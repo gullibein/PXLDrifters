@@ -145,6 +145,30 @@ export function rotated(img: HTMLCanvasElement, ang: number, steps = 32): HTMLCa
   return out;
 }
 
+const bigCache = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
+/**
+ * A sprite at twice the size, for the close-up battle view - redrawn as pixel art, not just doubled: corners
+ * and diagonals are filled in so edges stay one pixel fine (the Scale2x rule). No new colours. Remembered.
+ */
+export function big(img: HTMLCanvasElement): HTMLCanvasElement {
+  let out = bigCache.get(img);
+  if (out) return out;
+  const w = img.width, h = img.height, src = new Uint32Array(img.getContext('2d')!.getImageData(0, 0, w, h).data.buffer);
+  const [c, x] = mk(w * 2, h * 2), dst = x.createImageData(w * 2, h * 2), px = new Uint32Array(dst.data.buffer);
+  const at = (i: number, j: number) => (i < 0 || j < 0 || i >= w || j >= h ? 0 : src[j * w + i]);
+  for (let j = 0; j < h; j++)
+    for (let i = 0; i < w; i++) {
+      const P = at(i, j), A = at(i, j - 1), B = at(i + 1, j), C = at(i - 1, j), D = at(i, j + 1), o = j * 2 * w * 2 + i * 2;
+      px[o] = C === A && C !== D && A !== B ? A : P;
+      px[o + 1] = A === B && A !== C && B !== D ? B : P;
+      px[o + w * 2] = D === C && D !== B && C !== A ? C : P;
+      px[o + w * 2 + 1] = B === D && B !== A && D !== C ? D : P;
+    }
+  x.putImageData(dst, 0, 0);
+  bigCache.set(img, (out = c));
+  return out;
+}
+
 /** Draw a sprite centred on (x, y), turned clockwise by `ang` (see `rotated`). */
 export function drawRot(img: HTMLCanvasElement, x: number, y: number, ang: number, steps = 32) {
   const r = rotated(img, ang, steps);
