@@ -75,7 +75,7 @@ export const WEAPONS: Record<WeaponId, Weapon> = {
   mine: { name: 'MINES', desc: 'DROPPED BEHIND YOU. WAITS FOR A SHIP', type: 'blast', kind: 'mine', tier: 0, price: 240, dmg: 5, cd: 3, speed: 0, life: 20, color: '#b13e53' },
   laser: { name: 'LASER CANNON', desc: 'FAST BEAM, GREAT HULL DAMAGE', type: 'laser', kind: 'shot', tier: 1, price: 520, dmg: 3, cd: 0.9, speed: 460, life: 0.45, color: '#ff77a8' },
   ion: { name: 'ION BLASTER', desc: 'SLOWS ENGINES AND DRAINS SHIELDS', type: 'ion', kind: 'shot', tier: 1, price: 480, dmg: 1, cd: 0.7, speed: 230, life: 0.7, color: '#73eff7' },
-  homing: { name: 'HOMING MISSILE', desc: 'TURNS TO CHASE THE NEAREST SHIP', type: 'blast', kind: 'homing', tier: 1, price: 620, dmg: 3, cd: 3.2, speed: 140, life: 3, color: '#ffcd75' },
+  homing: { name: 'HOMING MISSILE', desc: 'TURNS TO CHASE THE NEAREST SHIP', type: 'blast', kind: 'homing', tier: 1, price: 620, dmg: 3, cd: 3.2, speed: 95, life: 4.2, color: '#ffcd75' },
   cluster: { name: 'CLUSTER BOMB', desc: 'BURSTS INTO SIX SMALLER BOMBS', type: 'blast', kind: 'cluster', tier: 1, price: 700, dmg: 1.5, cd: 4, speed: 130, life: 0.5, color: '#ef7d57' },
   emp: { name: 'EMP CANNON', desc: 'KNOCKS OUT WEAPONS, SHIELD, RADAR', type: 'emp', kind: 'shot', tier: 2, price: 800, dmg: 0, cd: 2.5, speed: 170, life: 0.9, color: '#41a6f6' },
   torpedo: { name: 'TORPEDO', desc: 'SLOW AND HUGE. GOES THROUGH SHIELDS', type: 'blast', kind: 'torpedo', tier: 2, price: 950, dmg: 8, cd: 6, speed: 110, life: 3.5, color: '#f4f4f4' },

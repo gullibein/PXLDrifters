@@ -7,7 +7,7 @@ import { game, Mode, push, toast, save, progress } from '../game';
 import { planetPos, PlanetDef, AsteroidDef, PirateDef, siteFromKey } from '../gen';
 import { addCargo, cargoCap, cargoUsed, maxHull, maxFuel, sysSave, shipCrew, giveXp, weaponBays, shieldTime, shieldRecharge, reloadRate } from '../state';
 import { ResId, OBJECTIVES, WEAPONS, WeaponId, Weapon, AUGMENTS, Skill } from '../data';
-import { shipFacing, pirateFacing, wreckSprite, stationSprite, planetSprite, starSprite, asteroidSprite, resIcon } from '../art';
+import { shipFacing, pirateFacing, rocketFacing, wreckSprite, stationSprite, planetSprite, starSprite, asteroidSprite, resIcon } from '../art';
 import { galaxyMap, shipScreen, dialog } from './screens';
 import { stationMode } from './station';
 import { planetMode } from './planet';
@@ -109,7 +109,7 @@ game.dbg.fightState = () => ({ ending: ending ? ending.t : 0, booms: booms.lengt
 /** A practice fight: clear the area and set one enemy ship, with the weapons given, on the player. */
 export function arenaFoe(guns: WeaponId[], level: number) {
   const sh = game.st.ship, a = Math.random() * 6.28;
-  asts = []; pickups = []; shots = []; booms = []; ending = null;
+  asts = []; pickups = []; shots = []; booms = []; ending = null; lastTap = -9; boostE = 1; boostT = 0;
   pirates = [mkPirate({ i: -1, x: sh.x + Math.cos(a) * 90, y: sh.y + Math.sin(a) * 60, level }, true, guns)];
 }
 /** A pirate that turns up shooting (a trap sprung, a bluff called). */
@@ -339,7 +339,7 @@ function stepShots(dt: number) {
       // turn toward the nearest target
       const t = s.fromP ? [...pirates].sort((p, q) => Math.hypot(p.x - s.x, p.y - s.y) - Math.hypot(q.x - s.x, q.y - s.y))[0] : sh;
       if (t) {
-        const cur = Math.atan2(s.vy, s.vx), want = Math.atan2(t.y - s.y, t.x - s.x), turn = Math.max(-3 * dt, Math.min(3 * dt, Math.atan2(Math.sin(want - cur), Math.cos(want - cur))));
+        const cur = Math.atan2(s.vy, s.vx), want = Math.atan2(t.y - s.y, t.x - s.x), turn = Math.max(-4.2 * dt, Math.min(4.2 * dt, Math.atan2(Math.sin(want - cur), Math.cos(want - cur))));
         const sp = Math.hypot(s.vx, s.vy); s.vx = Math.cos(cur + turn) * sp; s.vy = Math.sin(cur + turn) * sp;
       }
     } else if (s.kind === 'missile' || s.kind === 'torpedo') { s.vx *= 1 + 0.7 * dt; s.vy *= 1 + 0.7 * dt; }
@@ -401,6 +401,7 @@ export const spaceMode: Mode = {
   },
   resume() {
     if (loadedSys !== game.sys.def.id) loadSystem();
+    lastTap = -9; // (a tap from before the panel opened is forgotten)
     save();
   },
   update(dt) {
@@ -452,7 +453,9 @@ export const spaceMode: Mode = {
       const thrust = down('ArrowUp', 'KeyW') || gest.n >= 2, dry = sh.fuel <= 0; // touch: two fingers down = thrust
       // boost: tap thrust twice quickly (or the BOOST button) for a kick along the nose - to get clear, or get behind
       let wantBoost = pressed('KeyB');
-      if (pressed('ArrowUp', 'KeyW')) { if (st.time - lastTap < 0.3) wantBoost = true; lastTap = st.time; }
+      // (timed by the clock on the wall, not the game's: game time stands still under a panel and starts again
+      // from nothing in a practice fight, and then one tap could pass for two)
+      if (pressed('ArrowUp', 'KeyW')) { const now = performance.now() / 1000; if (now - lastTap < 0.3) wantBoost = true; lastTap = wantBoost ? -9 : now; }
       if (wantBoost && boostE >= 1) {
         boostE = 0; boostT = 0.6;
         sh.vx += Math.cos(sh.angle) * 170; sh.vy += Math.sin(sh.angle) * 170;
@@ -871,7 +874,14 @@ export const spaceMode: Mode = {
         }
       } else if (q.kind === 'mine') { rect(x - 2, y - 1, 5, 3, PAL.d); rect(x - 1, y - 2, 3, 5, PAL.d); rect(x, y, 1, 1, q.t > 0.6 && Math.floor(st.time * 4) % 2 ? PAL.r : PAL.k); }
       else if (q.kind === 'torpedo') { rect(x - 2, y - 2, 5, 5, PAL.s); rect(x - 1, y - 1, 3, 3, w.color); rect(x, y, 1, 1, q.fromP ? PAL.w : PAL.r); }
-      else if (q.kind === 'missile' || q.kind === 'homing' || q.kind === 'cluster') { rect(x - 2, y - 1, 5, 3, w.color); rect(x - 1, y - 2, 3, 5, w.color); rect(x - 1, y - 1, 3, 3, q.fromP ? PAL.w : PAL.r); }
+      else if (q.kind === 'homing') {
+        // a little rocket, nose along its course, with a flame flickering at its tail
+        const a = Math.atan2(q.vy, q.vx), img = rocketFacing(a, !q.fromP);
+        draw(img, x - 4, y - 4);
+        rect(Math.round(x - Math.cos(a) * 5), Math.round(y - Math.sin(a) * 5), 1, 1, Math.floor(st.time * 20) % 2 ? PAL.y : PAL.o);
+        if (Math.floor(st.time * 20) % 2) rect(Math.round(x - Math.cos(a) * 6.5), Math.round(y - Math.sin(a) * 6.5), 1, 1, PAL.o);
+      }
+      else if (q.kind === 'missile' || q.kind === 'cluster') { rect(x - 2, y - 1, 5, 3, w.color); rect(x - 1, y - 2, 3, 5, w.color); rect(x - 1, y - 1, 3, 3, q.fromP ? PAL.w : PAL.r); }
       else {
         // Each kind of shot has its own look. Yours have a white heart, theirs a red one.
         const core = q.fromP ? PAL.w : PAL.r, sp = Math.hypot(q.vx, q.vy) || 1, ux = q.vx / sp, uy = q.vy / sp, tick = Math.floor(st.time * 14) % 2;

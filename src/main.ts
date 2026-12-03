@@ -1,7 +1,7 @@
 // Boot + main loop. Modes live on a stack; overlays draw on top of the mode beneath them.
 import { canvas, view, resize, rect, text, outline, textW, wrap, resetPanels, overflow, ui, uiBegin, draw, PAL } from './core/gfx';
 import { initInput, endFrame, touch, touchBtns, keys, mouse, input } from './core/input';
-import { cursorSprite, shipFacing, pirateFacing } from './art';
+import { cursorSprite, shipFacing, pirateFacing, rocketFacing } from './art';
 import { game, setRoot, save } from './game';
 import { titleMode } from './modes/title';
 import { bestiaryMode } from './modes/bestiary';
@@ -67,7 +67,7 @@ requestAnimationFrame(frame);
 
 // Handy for debugging and automated play-tests.
 game.dbg.ambush = ambush; // (play-tests: bring on a pirate of a given level)
-game.dbg.shipFacing = shipFacing; game.dbg.pirateFacing = pirateFacing;
+game.dbg.shipFacing = shipFacing; game.dbg.pirateFacing = pirateFacing; game.dbg.rocketFacing = rocketFacing;
 game.dbg.orbit = orbitBody; // (play-tests: put the ship straight into orbit)
 (window as unknown as Record<string, unknown>).__game = game;
 (window as unknown as Record<string, unknown>).__overflow = overflow;

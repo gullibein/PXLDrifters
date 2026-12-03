@@ -231,6 +231,55 @@ const shipFrames = () => {
 export const shipFacing = (heading: number) => shipFrames()[((Math.round(((heading + Math.PI / 2) / (Math.PI * 2)) * 32) % 32) + 32) % 32];
 export const pirateFacing = (heading: number) => facing('pirate8', pirateSprite(), pirateDiagonal(), heading);
 
+// ---------------------------------------------------------------- the homing missile: a little rocket
+// Drawn by hand pointing up, a little to the right of up, and up-and-right; the other thirteen directions are
+// mirror images and quarter turns of those three, so it is never a smeared rotation.
+const ROCKET = [
+  [
+    '....y....',
+    '...yyy...',
+    '...wws...',
+    '...wws...',
+    '...wws...',
+    '...wws...',
+    '..rwwsr..',
+    '..r.d.r..',
+    '.........',
+  ],
+  [
+    '......y..',
+    '.....yy..',
+    '....wwy..',
+    '....wws..',
+    '...wws...',
+    '...wws...',
+    '.rwws....',
+    '..rdsr...',
+    '.....r...',
+  ],
+  [
+    '.........',
+    '......yy.',
+    '....wwyy.',
+    '...wwws..',
+    '.r.wwss..',
+    '..rwss...',
+    '...ddr...',
+    '....r....',
+    '.........',
+  ],
+];
+/** The rocket heading a given way (16 directions). Theirs is in the pirates' colours. */
+export function rocketFacing(heading: number, theirs: boolean): Cv {
+  const i = ((Math.round(((heading + Math.PI / 2) / (Math.PI * 2)) * 16) % 16) + 16) % 16;
+  return memo('rocket' + i + theirs, () => {
+    const rows = (k: number) => (theirs ? ROCKET[k].map((r) => r.replace(/w/g, 'P').replace(/s/g, 'p').replace(/y/g, 'r').replace(/d/g, 'k')) : ROCKET[k]);
+    let c = i % 4 < 3 ? sprite(rows(i % 4)) : mirrorDiagonal(sprite(rows(1)));
+    for (let k = 0; k < Math.floor(i / 4); k++) c = turn90(c);
+    return c;
+  });
+}
+
 export const wreckSprite = () => memo('wreck', () => sprite([
   '....dd.......',
   '...dsed..d...',
