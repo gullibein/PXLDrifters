@@ -1,14 +1,14 @@
 // The battle screen. A fight is not flown out in open space: when one starts, the two ships meet on a battlefield
 // exactly one screen big. They begin in opposite corners, they are drawn a little smaller than usual and they fly
 // slower, and a few solid rocks give cover. Everything here is measured in pixels on the screen.
-import { g, view, rect, draw, small, text, textW, wrap, button, clicked, bar, PAL, narrow } from '../core/gfx';
+import { g, view, rect, draw, small, ghost, text, textW, wrap, button, clicked, bar, PAL, narrow } from '../core/gfx';
 import { down, pressed, setTouchBtns, touch, gest } from '../core/input';
 import { sfx } from '../core/audio';
 import { hash2 } from '../core/rng';
 import { game, Mode, push, removeMode, toast } from '../game';
-import { maxHull, shipCrew, shieldTime, shieldRecharge, reloadRate, launcherCharge, ammoOf } from '../state';
-import { WEAPONS, WeaponId, Weapon, AUGMENTS, AMMO_IDS, Skill } from '../data';
-import { shipFacing, pirateFacing, rocketFacing } from '../art';
+import { maxHull, shipCrew, shieldTime, shieldRecharge, reloadRate, launcherCharge, ammoOf, gadgetCharge, launcherRecoil } from '../state';
+import { WEAPONS, WeaponId, Weapon, AUGMENTS, AMMO_IDS, Skill, GADGETS, GadgetId } from '../data';
+import { shipFacing, pirateFacing, rocketFacing, rockSprite } from '../art';
 import { shipScreen } from './screens';
 
 export type BattleResult = 'won' | 'lost' | 'fled';
@@ -36,7 +36,7 @@ interface Shot {
   /** a beam stays on the gun that fired it: (ox, oy) = where its ship was when last seen; rigid = the far end moves along too */
   ox?: number; oy?: number; rigid?: boolean;
 }
-interface Rock { x: number; y: number; r: number; dmg: number; lump: number }
+interface Rock { x: number; y: number; r: number; dmg: number; seed: number }
 /** A bit of scrap from a scrap bomb: it stops one shot or sets off one missile - anybody's - and is gone. */
 interface Scrap { x: number; y: number; vx: number; vy: number; t: number; look: number }
 interface Part { x: number; y: number; vx: number; vy: number; t: number; c: string }
@@ -51,6 +51,8 @@ const SCRAP_LIFE = 24, LOCK_TIME = 3;
 // A block is PERFECT when the shield went up no more than this long before the hit (and had been down a while
 // first, so it cannot be had by hammering the key): it stops anything, costs nothing and staggers the attacker.
 const PERFECT = 0.3;
+/** how fast a coasting ship loses its speed (per second), how long a cloak lasts and how long a decoy does */
+const DRAG = 0.6, CLOAK_TIME = 3.5, DECOY_TIME = 4.5;
 
 let setup: BattleSetup = { level: 0, onEnd: () => {} };
 let me: Body = { x: 0, y: 0, vx: 0, vy: 0, angle: 0 }, foe: Foe | null = null;
@@ -59,7 +61,10 @@ let shots: Shot[] = [], parts: Part[] = [], rocks: Rock[] = [], scraps: Scrap[] 
 // the ship stays on fire / knocked out by EMP / slowed by ion
 let sel = 0, cds: Partial<Record<WeaponId, number>> = {}, heat = 0, hot = false, idle = 9, shE = 1, shLock = false, shOn = false, pBurn = 0, pEmp = 0, pIon = 0, hurtT = 0, mfT = 0;
 let shUpT = 9, shDownT = 9, perfectOK = false, perfectT = 0, perfects = 0;
-let boostE = 1, boostT = 0, lastTap = -9;
+// the maneuver device: its charge, and what it has going. (seenX, seenY) = where the enemy last saw you.
+let gadE = 1, boostT = 0, lastTap = -9, cloakT = 0, seenX = 0, seenY = 0, gadgetWas: GadgetId | null = null;
+let decoy: { x: number; y: number; angle: number; t: number } | null = null;
+let rings: { x: number; y: number; t: number; r: number; c: string }[] = [];
 let lockT = 0, fleeT = 0, time = 0, intro = 0, bumpCd = 0, noAmmoT = 0;
 let ending: { res: BattleResult; t: number; why: string } | null = null;
 let armedWas = '', loadedWas: WeaponId = 'missile';
@@ -92,14 +97,14 @@ export function startBattle(s: BattleSetup) {
   rocks = [];
   const want = Math.max(2, Math.min(4, Math.round(((f.x1 - f.x0) * (f.y1 - f.y0)) / 15000)));
   for (let tries = 0; rocks.length < want && tries < 200; tries++) {
-    const r = 5 + Math.random() * 4, x = f.x0 + 18 + Math.random() * (f.x1 - f.x0 - 36), y = f.y0 + 16 + Math.random() * (f.y1 - f.y0 - 32);
+    const r = 5 + Math.floor(Math.random() * 5), x = f.x0 + 18 + Math.random() * (f.x1 - f.x0 - 36), y = f.y0 + 16 + Math.random() * (f.y1 - f.y0 - 32);
     if (Math.hypot(x - me.x, y - me.y) < 50 || Math.hypot(x - foe.x, y - foe.y) < 50 || rocks.some((q) => Math.hypot(q.x - x, q.y - y) < 44)) continue;
-    rocks.push({ x, y, r, dmg: 0, lump: Math.random() * 6.28 });
+    rocks.push({ x, y, r, dmg: 0, seed: Math.floor(Math.random() * 1e6) });
   }
   shots = []; parts = []; scraps = []; booms = []; ending = null;
   sel = 0; cds = {}; heat = 0; hot = false; idle = 9; shE = 1; shLock = shOn = false; pBurn = pEmp = pIon = 0; hurtT = 0; mfT = 0;
   shUpT = shDownT = 9; perfectOK = false; perfectT = 0; perfects = 0;
-  boostE = 1; boostT = 0; lastTap = -9; lockT = 0; fleeT = 0; time = 0; intro = 1.3; bumpCd = 0; noAmmoT = 0;
+  gadE = 1; boostT = 0; lastTap = -9; cloakT = 0; decoy = null; rings = []; seenX = me.x; seenY = me.y; gadgetWas = game.st.gadget; lockT = 0; fleeT = 0; time = 0; intro = 1.3; bumpCd = 0; noAmmoT = 0;
   cds.launcher = launcherCharge(game.st) * 0.5; // (the cannon comes into a fight half charged)
   armedWas = game.st.armed.join(); loadedWas = game.st.loaded;
   push(battleMode);
@@ -239,10 +244,72 @@ function launch(id: WeaponId, x: number, y: number, ang: number, fromP: boolean,
     beam(x, y, ex, ey, true, true);
   } else if (w.kind === 'arc') {
     // lightning to the other ship, if it is in reach
-    const t = fromP ? foe : me;
-    if (t && Math.hypot(t.x - x, t.y - y) < 110) { beam(x, y, t.x, t.y, true); strike(fromP, id, w.dmg); }
+    const t = fromP ? foe : decoy ?? (cloakT > 0 ? null : me);
+    if (t && Math.hypot(t.x - x, t.y - y) < 110) { beam(x, y, t.x, t.y, true); if (fromP || t === me) strike(fromP, id, w.dmg); else popDecoy(); }
     else beam(x, y, x + Math.cos(ang) * 30, y + Math.sin(ang) * 30, true, true); // nothing in reach: it fizzles
   } else shot(ang, w.kind);
+}
+
+function popDecoy() {
+  if (!decoy) return;
+  puff(decoy.x, decoy.y, 8, PAL.a, 30);
+  decoy = null;
+}
+
+/** Set the maneuver device off. */
+function useGadget(id: GadgetId) {
+  const f = field(), cs = Math.cos(me.angle), sn = Math.sin(me.angle);
+  gadE = 0;
+  if (id === 'burner') {
+    // a kick along the nose
+    boostT = 0.6;
+    me.vx += cs * 80; me.vy += sn * 80;
+    for (let i = 0; i < 8; i++) parts.push({ x: me.x - cs * 6, y: me.y - sn * 6, vx: me.vx - cs * (30 + Math.random() * 40) + (Math.random() - 0.5) * 20, vy: me.vy - sn * (30 + Math.random() * 40) + (Math.random() - 0.5) * 20, t: 0.4, c: Math.random() < 0.5 ? PAL.a : PAL.w });
+  } else if (id === 'blink') {
+    // a jump ahead - as far as there is room: not into a rock, not on top of the enemy, not off the battlefield
+    const x0 = me.x, y0 = me.y;
+    let d = 58;
+    for (; d > 0; d -= 2) {
+      const x = x0 + cs * d, y = y0 + sn * d;
+      if (x < f.x0 + 6 || x > f.x1 - 6 || y < f.y0 + 6 || y > f.y1 - 6 || rockAt(x, y, 6) || (foe && Math.hypot(foe.x - x, foe.y - y) < SHIP_GAP)) continue;
+      break;
+    }
+    d = Math.max(0, d);
+    me.x = x0 + cs * d; me.y = y0 + sn * d;
+    puff(x0, y0, 10, PAL.a, 30); puff(me.x, me.y, 10, PAL.w, 30);
+    rings.push({ x: x0, y: y0, t: 0, r: 9, c: PAL.a }, { x: me.x, y: me.y, t: 0, r: 9, c: PAL.w });
+  } else if (id === 'pulse') {
+    // a burst round the ship: an enemy in it loses its weapons and shield for a while, and missiles in it are dead
+    const r = 36;
+    rings.push({ x: me.x, y: me.y, t: 0, r, c: PAL.a }, { x: me.x, y: me.y, t: -0.06, r, c: PAL.w });
+    puff(me.x, me.y, 16, PAL.a, 80);
+    if (foe && Math.hypot(foe.x - me.x, foe.y - me.y) < r + FOE_R) { foe.emp = 2.5; foe.shield = 0; foe.flash = 0.15; }
+    for (const s of shots) if (['missile', 'homing', 'torpedo', 'bomblet', 'mine', 'cluster'].includes(s.kind) && Math.hypot(s.x - me.x, s.y - me.y) < r) { puff(s.x, s.y, 4, PAL.a, 20); s.t = s.life + 1; }
+  } else if (id === 'decoy') {
+    // a false ship, left where you are: the enemy goes for it until it is hit or fades
+    decoy = { x: me.x, y: me.y, angle: me.angle, t: DECOY_TIME };
+    puff(me.x, me.y, 8, PAL.a, 25);
+  } else if (id === 'repel') {
+    // everything close by is thrown outward: the enemy (which loses its aim), shots, mines, scrap
+    const r = 46;
+    rings.push({ x: me.x, y: me.y, t: 0, r, c: PAL.l });
+    if (foe) {
+      const d = Math.hypot(foe.x - me.x, foe.y - me.y) || 1;
+      if (d < r + FOE_R) { foe.vx += ((foe.x - me.x) / d) * 110; foe.vy += ((foe.y - me.y) / d) * 110; if (foe.phase !== 'stagger') { foe.phase = 'recover'; foe.pt = 0.9; } }
+    }
+    for (const s of shots) {
+      const d = Math.hypot(s.x - me.x, s.y - me.y) || 1;
+      if (s.kind === 'beam' || d > r) continue;
+      const sp = Math.max(70, Math.hypot(s.vx, s.vy));
+      s.vx = ((s.x - me.x) / d) * sp; s.vy = ((s.y - me.y) / d) * sp;
+    }
+    for (const q of scraps) { const d = Math.hypot(q.x - me.x, q.y - me.y) || 1; if (d < r) { q.vx += ((q.x - me.x) / d) * 80; q.vy += ((q.y - me.y) / d) * 80; } }
+  } else {
+    // cloaked: the enemy cannot see you, so it cannot aim - until the cloak runs down, or you fire
+    cloakT = CLOAK_TIME;
+    puff(me.x, me.y, 12, PAL.d, 30);
+  }
+  sfx('zap');
 }
 
 /** A scrap bomb goes off: a cloud of scrap round the spot, which drifts to a stop. */
@@ -276,7 +343,7 @@ function stepShots(dt: number) {
     const end = () => { s.t = s.life + 1; };
     if (s.kind === 'homing') {
       // turn toward the target
-      const t = s.fromP ? foe : me;
+      const t = s.fromP ? foe : decoy ?? (cloakT > 0 ? null : me); // (theirs go for a decoy, and lose a cloaked ship)
       if (t) {
         const cur = Math.atan2(s.vy, s.vx), want = Math.atan2(t.y - s.y, t.x - s.x), turn = Math.max(-4.2 * dt, Math.min(4.2 * dt, Math.atan2(Math.sin(want - cur), Math.cos(want - cur))));
         const sp = Math.hypot(s.vx, s.vy); s.vx = Math.cos(cur + turn) * sp; s.vy = Math.sin(cur + turn) * sp;
@@ -315,6 +382,8 @@ function stepShots(dt: number) {
       continue;
     }
     if (s.kind === 'scrap') continue; // (a scrap bomb hits nothing: it bursts where it gets to)
+    // (a shot of theirs that reaches the decoy is wasted on it)
+    if (!s.fromP && decoy && Math.hypot(decoy.x - s.x, decoy.y - s.y) < MY_R) { popDecoy(); if (boom) hit(); else { puff(s.x, s.y, 4, w.color); end(); } continue; }
     if (s.fromP) {
       if (foe && Math.hypot(foe.x - s.x, foe.y - s.y) < FOE_R) { if (boom) hit(); else { strike(true, s.w, s.dmg); puff(s.x, s.y, 4, w.color); end(); } }
     } else if (!ending && Math.hypot(me.x - s.x, me.y - s.y) < MY_R) { if (boom) hit(); else { strike(false, s.w, s.dmg); puff(s.x, s.y, 4, w.color); end(); } }
@@ -333,7 +402,7 @@ function nextAmmo() {
   sfx('ui');
 }
 
-game.dbg.battle = () => ({ me, foe, shots: shots.map((q) => ({ x: q.x, y: q.y, vx: q.vx, vy: q.vy, kind: q.kind, fromP: q.fromP })), rocks, scraps: scraps.length, scrapList: scraps, lockT, fleeT, intro, ending: ending ? ending.res : '', shE, shOn, boostE, perfects, sel, cds, heat, hot, field: field() });
+game.dbg.battle = () => ({ me, foe, shots: shots.map((q) => ({ x: q.x, y: q.y, vx: q.vx, vy: q.vy, kind: q.kind, fromP: q.fromP })), rocks, scraps: scraps.length, scrapList: scraps, lockT, fleeT, intro, ending: ending ? ending.res : '', shE, shOn, gadE, cloakT, decoy, perfects, sel, cds, heat, hot, field: field() });
 game.dbg.foeHp = (n: number) => { if (foe) foe.hp = n; };
 
 export const battleMode: Mode = {
@@ -344,6 +413,7 @@ export const battleMode: Mode = {
     lastTap = -9;
     if (st.armed.join() !== armedWas) { for (const id of st.armed) if (!armedWas.split(',').includes(id)) cds[id] = Math.max(cds[id] ?? 0, 2.5); sel = Math.min(sel, st.armed.length - 1); }
     armedWas = st.armed.join();
+    if (st.gadget !== gadgetWas) { gadgetWas = st.gadget; gadE = 0; } // (a device just fitted has to charge up)
   },
   update(dt) {
     const st = game.st, sh = st.ship;
@@ -364,24 +434,19 @@ export const battleMode: Mode = {
       if (down('ArrowRight', 'KeyD')) me.angle += turn * dt;
       thrust = down('ArrowUp', 'KeyW') || gest.n >= 2; // touch: two fingers down = thrust
       const dry = sh.fuel <= 0;
-      // boost: tap thrust twice quickly (or the BOOST button) for a kick along the nose
-      let wantBoost = pressed('KeyB');
-      if (pressed('ArrowUp', 'KeyW')) { const now = performance.now() / 1000; if (now - lastTap < 0.3) wantBoost = true; lastTap = wantBoost ? -9 : now; }
-      if (wantBoost && boostE >= 1) {
-        boostE = 0; boostT = 0.6;
-        me.vx += Math.cos(me.angle) * 70; me.vy += Math.sin(me.angle) * 70;
-        for (let i = 0; i < 8; i++) parts.push({ x: me.x - Math.cos(me.angle) * 6, y: me.y - Math.sin(me.angle) * 6, vx: me.vx - Math.cos(me.angle) * (30 + Math.random() * 40) + (Math.random() - 0.5) * 20, vy: me.vy - Math.sin(me.angle) * (30 + Math.random() * 40) + (Math.random() - 0.5) * 20, t: 0.4, c: Math.random() < 0.5 ? PAL.a : PAL.w });
-        sfx('zap');
-      }
+      // the maneuver device: tap thrust twice quickly (or its button)
+      let wantGad = pressed('KeyB');
+      if (pressed('ArrowUp', 'KeyW')) { const now = performance.now() / 1000; if (now - lastTap < 0.3) wantGad = true; lastTap = wantGad ? -9 : now; }
+      if (wantGad && st.gadget && gadE >= 1 && pEmp <= 0 && !ending) useGadget(st.gadget);
       if (thrust) {
         const a = acc * (dry ? 0.25 : 1); // (an empty tank still leaves the emergency thrusters)
         me.vx += Math.cos(me.angle) * a * dt; me.vy += Math.sin(me.angle) * a * dt;
         sh.fuel = Math.max(0, sh.fuel - FUEL_BURN * dt);
         if (Math.random() < (dry ? 0.2 : 0.6)) parts.push({ x: me.x - Math.cos(me.angle) * 5, y: me.y - Math.sin(me.angle) * 5, vx: me.vx - Math.cos(me.angle) * 30 + (Math.random() - 0.5) * 12, vy: me.vy - Math.sin(me.angle) * 30 + (Math.random() - 0.5) * 12, t: 0.3, c: Math.random() < 0.5 ? PAL.y : PAL.o });
       }
-      const brake = down('ArrowDown', 'KeyS'), damp = Math.max(0, 1 - (brake ? 2.2 : 0.05) * dt);
+      const brake = down('ArrowDown', 'KeyS'), damp = Math.max(0, 1 - (brake ? 2.2 : DRAG) * dt); // (left alone, the ship slowly comes to a stop)
       me.vx *= damp; me.vy *= damp;
-      const sp = Math.hypot(me.vx, me.vy), top = vmax + 70 * Math.max(0, Math.min(1, boostT / 0.3)); // (a boost may briefly outrun the engine)
+      const sp = Math.hypot(me.vx, me.vy), top = vmax + 80 * Math.max(0, Math.min(1, boostT / 0.3)); // (an afterburner may briefly outrun the engine)
       if (sp > top) { me.vx *= top / sp; me.vy *= top / sp; }
       me.x += me.vx * dt; me.y += me.vy * dt;
       bumpRock(me);
@@ -422,7 +487,9 @@ export const battleMode: Mode = {
         else {
           launch(kind, mx, my, me.angle, true, me.vx, me.vy);
           st.ammo[kind] = ammoOf(st, kind) - 1;
-          cds.launcher = launcherCharge(st); lockT = 0; mfT = 0.07;
+          cds.launcher = launcherCharge(st); lockT = 0; mfT = 0.07; cloakT = 0;
+          // (the cannon kicks: the first one hard enough to push the ship back, a better one less)
+          { const kick = launcherRecoil(st); me.vx -= Math.cos(me.angle) * kick; me.vy -= Math.sin(me.angle) * kick; }
           sfx('shoot');
           if (ammoOf(st, kind) <= 0) {
             // the last one of its kind: the next kind there is goes into the cannon
@@ -434,7 +501,7 @@ export const battleMode: Mode = {
         const w = WEAPONS[id];
         if (!(w.heat && hot)) {
           launch(id, mx, my, me.angle, true, me.vx, me.vy);
-          cds[id] = w.cd; idle = 0; mfT = 0.07;
+          cds[id] = w.cd; idle = 0; mfT = 0.07; cloakT = 0;
           if (w.heat) { heat += w.heat; if (heat >= 0.999) { heat = 1; hot = true; sfx('bad'); } }
           sfx('shoot');
         }
@@ -455,8 +522,13 @@ export const battleMode: Mode = {
     if (shOn && !wasUp) { perfectOK = shDownT >= 0.5; shUpT = 0; }
     if (shOn) { shUpT += dt; shDownT = 0; } else shDownT += dt;
     perfectT -= dt;
-    boostE = Math.min(1, boostE + dt / [4, 3.3, 2.6, 2][Math.max(1, Math.min(4, sh.parts.engine)) - 1]);
-    boostT -= dt;
+    // the maneuver device recharges (a cloak only once it is off again); a decoy fades; the enemy keeps track of you
+    boostT -= dt; cloakT -= dt;
+    if (st.gadget && cloakT <= 0) gadE = Math.min(1, gadE + dt / gadgetCharge(st, st.gadget));
+    if (decoy && (decoy.t -= dt) <= 0) decoy = null;
+    for (const q of rings) q.t += dt;
+    rings = rings.filter((q) => q.t < 0.35);
+    if (cloakT <= 0) { seenX = me.x; seenY = me.y; }
 
     // ---- scrap drifts to a stop, is pushed aside by a ship, and in the end is gone
     for (const q of scraps) {
@@ -476,7 +548,9 @@ export const battleMode: Mode = {
     if (p) {
       p.flash -= dt; p.burn -= dt; p.emp -= dt; p.ion -= dt; p.mf -= dt;
       if (p.burn > 0) { p.hp -= dt; if (Math.random() < 0.4) parts.push({ x: p.x + (Math.random() - 0.5) * 8, y: p.y + (Math.random() - 0.5) * 8, vx: 0, vy: -15, t: 0.3, c: Math.random() < 0.5 ? PAL.o : PAL.y }); }
-      const dx = me.x - p.x, dy = me.y - p.y, d = Math.hypot(dx, dy), lv = p.lv, slow = p.ion > 0 ? 0.5 : 1;
+      // what it is after: you - or your decoy - or, with you cloaked, the last place it saw you
+      const blind = cloakT > 0 && !decoy, tg = decoy ? { x: decoy.x, y: decoy.y, vx: 0, vy: 0 } : blind ? { x: seenX, y: seenY, vx: 0, vy: 0 } : me;
+      const dx = tg.x - p.x, dy = tg.y - p.y, d = Math.hypot(dx, dy), lv = p.lv, slow = p.ion > 0 ? 0.5 : 1;
       const aim = Math.atan2(dy, dx), turnTo = (a: number, rate: number) => { p.angle += Math.max(-rate * dt, Math.min(rate * dt, Math.atan2(Math.sin(a - p.angle), Math.cos(a - p.angle)))); };
       const off = Math.abs(Math.atan2(Math.sin(aim - p.angle), Math.cos(aim - p.angle)));
       const w = WEAPONS[p.guns[p.gun % p.guns.length]];
@@ -505,17 +579,20 @@ export const battleMode: Mode = {
         if ((p.pt -= dt) <= 0) { p.phase = 'close'; p.pt = 0; }
       } else if (p.phase === 'close') {
         // getting into position: it matches your speed, at a good range (pt = how long it has been at it)
-        const want = 60, err = d - want, rel = Math.hypot(p.vx - me.vx, p.vy - me.vy);
+        const want = 60, err = d - want, rel = Math.hypot(p.vx - tg.vx, p.vy - tg.vy);
         const sp = err > 0 ? Math.min(pmax, Math.sqrt(1.2 * acc * err)) : Math.max(-30, err * 2);
-        fly(me.vx + Math.cos(aim) * sp, me.vy + Math.sin(aim) * sp);
+        fly(tg.vx + Math.cos(aim) * sp, tg.vy + Math.sin(aim) * sp);
         p.pt = Math.max(0, p.pt) + dt;
-        if (d < want + 34 && ((rel < 30 && d > want - 22) || p.pt > 2.5)) { p.phase = 'windup'; p.pt = p.wind = Math.max(0.55, 0.95 - lv * 0.08); p.gun = (p.gun + 1) % p.guns.length; }
+        if (!blind && d < want + 34 && ((rel < 30 && d > want - 22) || p.pt > 2.5)) { p.phase = 'windup'; p.pt = p.wind = Math.max(0.55, 0.95 - lv * 0.08); p.gun = (p.gun + 1) % p.guns.length; }
       } else if (p.phase === 'windup') {
         // AIMING: engine off, it swings its nose onto you, and a ring closes on its gun. The aim follows you until
         // just before it fires - and the count only runs while it has you in its sights.
-        if (p.pt > 0.2) turnTo(aim, 3.2);
-        p.shield = 1; // its front is covered while it attacks: shoot it then and a cannon just wastes its heat
-        if ((p.pt <= 0.2 || off < 0.5) && (p.pt -= dt) <= 0) { p.phase = 'burst'; p.pt = 0; p.fired = 0; }
+        if (blind && p.pt > 0.2) { p.phase = 'close'; p.pt = 0; } // (you vanished before it had locked: it has nothing to aim at)
+        else {
+          if (p.pt > 0.2) turnTo(aim, 3.2);
+          p.shield = 1; // its front is covered while it attacks: shoot it then and a cannon just wastes its heat
+          if ((p.pt <= 0.2 || off < 0.5) && (p.pt -= dt) <= 0) { p.phase = 'burst'; p.pt = 0; p.fired = 0; }
+        }
       } else if (p.phase === 'burst') {
         // FIRING, along the line it locked: a burst from a gun, or one of anything bigger - engine on for its run past you
         const shotsN = w.kind === 'shot' ? (w.dmg >= 3 ? 1 : 2) + (lv >= 2 ? 1 : 0) + (lv >= 4 ? 1 : 0) : 1; // (bigger bursts from tougher ships)
@@ -534,18 +611,19 @@ export const battleMode: Mode = {
         if ((p.pt -= dt) <= 0) { p.phase = 'recover'; p.pt = 1.2 - lv * 0.1; }
       } else {
         // coming about, slowly: it has to kill the speed of its run before it can come back
-        fly(me.vx, me.vy, 1.7);
+        fly(tg.vx, tg.vy, 1.7);
         if ((p.pt -= dt) <= 0) { p.phase = 'close'; p.pt = 0; }
       }
       if (foe) {
         if (p.phase !== 'windup' && p.phase !== 'burst') p.shield = 0;
-        { const damp = Math.max(0, 1 - (braking ? 2.2 : 0.05) * dt), ps = Math.hypot(p.vx, p.vy) * damp; p.vx *= damp; p.vy *= damp; if (ps > pmax) { p.vx *= pmax / ps; p.vy *= pmax / ps; } }
+        { const damp = Math.max(0, 1 - (braking ? 2.2 : DRAG) * dt), ps = Math.hypot(p.vx, p.vy) * damp; p.vx *= damp; p.vy *= damp; if (ps > pmax) { p.vx *= pmax / ps; p.vy *= pmax / ps; } }
         p.x += p.vx * dt; p.y += p.vy * dt;
         bumpRock(p);
         wall(p, 0.3);
         // two ships cannot be in the same place: they knock each other apart
-        if (d > 0 && d < SHIP_GAP && !gone) {
-          const nx = dx / d, ny = dy / d, shove = (SHIP_GAP - d) / 2, vn = (me.vx - p.vx) * nx + (me.vy - p.vy) * ny;
+        const rx = me.x - p.x, ry = me.y - p.y, rd = Math.hypot(rx, ry);
+        if (rd > 0 && rd < SHIP_GAP && !gone) {
+          const nx = rx / rd, ny = ry / rd, shove = (SHIP_GAP - rd) / 2, vn = (me.vx - p.vx) * nx + (me.vy - p.vy) * ny;
           p.x -= nx * shove; p.y -= ny * shove; me.x += nx * shove; me.y += ny * shove;
           if (vn < 0) { me.vx -= nx * vn * 0.8; me.vy -= ny * vn * 0.8; p.vx += nx * vn * 0.8; p.vy += ny * vn * 0.8; if (vn < -25 && bumpCd <= 0) { bumpCd = 0.5; sfx('hit'); } }
         }
@@ -582,21 +660,11 @@ export const battleMode: Mode = {
       }
     };
     const icon = (img: HTMLCanvasElement, x: number, y: number) => draw(img, R(x) - Math.floor(img.width / 2), R(y) - Math.floor(img.height / 2));
-    // rocks: solid lumps, lit from the upper left, cracked once they have been hit
-    for (const q of rocks) {
-      const x = R(q.x), y = R(q.y), r = R(q.r), hurt = q.dmg / (q.r * 1.6);
-      const half = (dy: number) => R(Math.sqrt(Math.max(0, r * r - dy * dy)) * (0.86 + 0.14 * Math.sin(dy * 0.9 + q.lump)));
-      for (let dy = -r; dy <= r; dy++) { const hw = half(dy); if (hw > 0) rect(x - hw - 1, y + dy, hw * 2 + 2, 1, PAL.k); }
-      for (let dy = -r + 1; dy < r; dy++) {
-        const hw = half(dy);
-        if (hw <= 0) continue;
-        rect(x - hw, y + dy, hw * 2, 1, '#6f6a72');
-        if (dy < -r * 0.25) rect(x - hw + 1, y + dy, Math.max(1, R(hw * 0.9)), 1, '#9a8c8c');
-        if (dy > r * 0.3) rect(x - R(hw * 0.3), y + dy, hw + R(hw * 0.3) - 1, 1, PAL.e);
-      }
-      rect(x + R(Math.cos(q.lump) * r * 0.4), y + R(Math.sin(q.lump) * r * 0.4), 2, 1, PAL.e); // a pit
-      if (hurt > 0) for (let i = -r + 2; i < (hurt > 0.5 ? r - 2 : 0); i++) rect(x + i, y + R(Math.sin(i * 1.1 + q.lump) * 1.5), 1, 1, PAL.k); // a crack, longer as it weakens
-    }
+    // rocks: boulders, cracked once they have been hit and more so as they weaken
+    for (const q of rocks) { const hurt = q.dmg / (q.r * 1.6); icon(rockSprite(q.r, q.seed, hurt > 0.6 ? 2 : hurt > 0 ? 1 : 0), q.x, q.y); }
+    // the maneuver devices: rings racing outward, and a decoy flickering where it was left
+    for (const q of rings) if (q.t >= 0) ring(R(q.x), R(q.y), Math.max(2, R(q.r * Math.min(1, q.t / 0.25))), q.c);
+    if (decoy && Math.floor(time * (decoy.t < 1 ? 16 : 10)) % 4 !== 0) icon(small(shipFacing(decoy.angle)), decoy.x, decoy.y);
     // scrap: tumbling bits of metal (they blink before they go)
     for (const q of scraps) {
       if (q.t < 3 && Math.floor(q.t * 6) % 2) continue;
@@ -674,7 +742,7 @@ export const battleMode: Mode = {
     }
     if (!gone) {
       const mx = R(me.x), my = R(me.y);
-      icon(small(shipFacing(me.angle)), me.x, me.y);
+      icon(cloakT > 0 ? ghost(small(shipFacing(me.angle))) : small(shipFacing(me.angle)), me.x, me.y);
       if (shOn) ring(mx, my, 9, shUpT <= PERFECT && perfectOK ? PAL.w : PAL.a);
       if (perfectT > 0) { ring(mx, my, R(9 + (0.7 - perfectT) * 24), PAL.w); text('PERFECT!', Math.max(f.x0 + 26, Math.min(f.x1 - 26, mx)), Math.max(f.y0 + 1, my - 18), PAL.w, 1, true); }
       if (pBurn > 0) for (let i = 0; i < 4; i++) rect(mx + (Math.random() - 0.5) * 9, my + (Math.random() - 0.5) * 9, 1, 2, Math.random() < 0.5 ? PAL.o : PAL.y);
@@ -696,7 +764,8 @@ export const battleMode: Mode = {
     text('HULL', 3, 3, PAL.s); bar(29, 3, slim ? 34 : 40, 6, sh.hull / maxHull(st), sh.hull < maxHull(st) * 0.35 ? PAL.r : PAL.g);
     { const sx = slim ? 3 : 75, sy = slim ? 13 : 3;
       text('SHIELD', sx, sy, shOn ? PAL.a : shLock ? PAL.d : PAL.s); bar(sx + 38, sy, 26, 6, shE, shLock ? PAL.d : PAL.a, PAL.k);
-      text('BOOST', sx + 70, sy, boostE >= 1 ? PAL.l : PAL.d); bar(sx + 102, sy, 20, 6, boostE, boostE >= 1 ? PAL.l : PAL.d, PAL.k); }
+      // the maneuver device, if one is fitted: its charge (or, cloaked, how much longer the cloak holds)
+      if (st.gadget) { const on = cloakT > 0, lit = on || gadE >= 1; text(GADGETS[st.gadget].short, sx + 70, sy, on ? PAL.w : lit ? PAL.l : PAL.d); bar(sx + 102, sy, 20, 6, on ? cloakT / CLOAK_TIME : gadE, on ? PAL.w : lit ? PAL.l : PAL.d, PAL.k); } }
     if (button(W - 30, 1, 28, 10, 'SHIP')) push(shipScreen());
     { const bw = slim ? 34 : 40, bx = W - 34 - bw;
       text('ENEMY', bx - 33, 3, PAL.o); bar(bx, 3, bw, 6, p ? p.hp / p.full : 0, PAL.r, PAL.k); }
@@ -730,7 +799,8 @@ export const battleMode: Mode = {
     // ---- words over the battlefield
     const mid = R((f.x0 + f.x1) / 2), cy = R((f.y0 + f.y1) / 2);
     if (intro > 0) {
-      const tips = wrap(touch.on ? 'SWIPE TO TURN. TWO FINGERS THRUST. TAP THE MISSILE NAME TO CHANGE IT' : 'SPACE FIRES. R LOADS ANOTHER KIND OF MISSILE. TAB: SHIP CONTROL', f.x1 - f.x0 - 12);
+      const gd = st.gadget ? GADGETS[st.gadget].name : '';
+      const tips = wrap(touch.on ? 'SWIPE TO TURN. TWO FINGERS THRUST. TAP THE MISSILE NAME TO CHANGE IT' : 'SPACE FIRES. R LOADS ANOTHER KIND OF MISSILE.' + (gd ? ` TAP W TWICE: ${gd}.` : '') + ' TAB: SHIP CONTROL', f.x1 - f.x0 - 12);
       rect(f.x0, cy - 16, f.x1 - f.x0, 21 + tips.length * 9, 'rgba(12,13,24,0.8)'); // (a band behind the words, so that a rock under them does not muddle them)
       text('BATTLE!', mid, cy - 12, Math.floor(time * 8) % 2 ? PAL.y : PAL.w, 1, true);
       tips.forEach((l, i) => text(l, mid, cy + 2 + i * 9, PAL.s, 1, true));
@@ -744,6 +814,6 @@ export const battleMode: Mode = {
     // the fight opens with a quick blink of the view, like a shutter
     if (time < 0.3) { const k = R((H / 2) * Math.cos((time / 0.3) * Math.PI * 0.5)); rect(0, 0, W, k, '#0c0d18'); rect(0, H - k, W, k, '#0c0d18'); }
     // the few buttons a touch screen needs: everything else is a gesture
-    setTouchBtns([{ x: 4, y: H - 23, w: 34, h: 20, code: 'ArrowDown', label: 'BRAKE' }, { x: 40, y: H - 23, w: 40, h: 20, code: 'ShiftLeft', label: 'SHIELD' }, { x: 82, y: H - 23, w: 36, h: 20, code: 'KeyB', label: 'BOOST' }, { x: W - 48, y: H - 23, w: 44, h: 20, code: 'Space', label: 'FIRE' }]);
+    setTouchBtns([{ x: 4, y: H - 23, w: 34, h: 20, code: 'ArrowDown', label: 'BRAKE' }, { x: 40, y: H - 23, w: 40, h: 20, code: 'ShiftLeft', label: 'SHIELD' }, ...(st.gadget ? [{ x: 82, y: H - 23, w: 36, h: 20, code: 'KeyB', label: GADGETS[st.gadget].short }] : []), { x: W - 48, y: H - 23, w: 44, h: 20, code: 'Space', label: 'FIRE' }]);
   },
 };

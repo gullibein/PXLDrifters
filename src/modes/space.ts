@@ -5,7 +5,7 @@ import { sfx } from '../core/audio';
 import { hash2 } from '../core/rng';
 import { game, Mode, push, toast, save, progress } from '../game';
 import { planetPos, PlanetDef, AsteroidDef, PirateDef, siteFromKey } from '../gen';
-import { addCargo, cargoCap, cargoUsed, maxHull, maxFuel, sysSave, shipCrew, giveXp, ammoOf } from '../state';
+import { addCargo, cargoCap, cargoUsed, maxHull, maxFuel, sysSave, shipCrew, giveXp, ammoOf, gadgetCharge } from '../state';
 import { ResId, OBJECTIVES, MAX_AMMO } from '../data';
 import { shipFacing, pirateFacing, wreckSprite, stationSprite, planetSprite, starSprite, asteroidSprite, resIcon } from '../art';
 import { galaxyMap, shipScreen, dialog } from './screens';
@@ -30,7 +30,7 @@ let asts: Ast[] = [], pirates: Pirate[] = [], pickups: Pickup[] = [], bolts: Bol
 // The mining laser: a tool, not a weapon. It is free to fire and cuts rocks, but a ship's hull shrugs it off.
 // Five shots heat its barrel right up, and then it has to cool.
 let heat = 0, hot = false, idle = 9, laserCd = 0, wrecked = '';
-// boost: a kick along the nose on a double tap of thrust; one charge, refilled faster by a better engine
+// the afterburner (a maneuver device, if that is the one fitted): a kick along the nose on a double tap of thrust
 let boostE = 1, boostT = 0, lastTap = -9;
 // the ship blowing up (flown into the star, or a rock), and the pause before the game says so
 let booms: { x: number; y: number; t: number }[] = [];
@@ -242,12 +242,12 @@ export const spaceMode: Mode = {
       sh.angle += gest.dx * view.scale * SWIPE_TURN; // touch: swipe sideways to turn
       if (down('ArrowRight', 'KeyD')) sh.angle += turn * dt;
       const thrust = down('ArrowUp', 'KeyW') || gest.n >= 2, dry = sh.fuel <= 0; // touch: two fingers down = thrust
-      // boost: tap thrust twice quickly (or the BOOST button) for a kick along the nose - to get clear, or get behind
+      // with an afterburner fitted: tap thrust twice quickly (or the BOOST button) for a kick along the nose
       let wantBoost = pressed('KeyB');
       // (timed by the clock on the wall, not the game's: game time stands still under a panel and starts again
       // from nothing in a practice fight, and then one tap could pass for two)
       if (pressed('ArrowUp', 'KeyW')) { const now = performance.now() / 1000; if (now - lastTap < 0.3) wantBoost = true; lastTap = wantBoost ? -9 : now; }
-      if (wantBoost && boostE >= 1) {
+      if (wantBoost && boostE >= 1 && st.gadget === 'burner') {
         boostE = 0; boostT = 0.6;
         sh.vx += Math.cos(sh.angle) * 170; sh.vy += Math.sin(sh.angle) * 170;
         for (let i = 0; i < 10; i++) parts.push({ x: sh.x - Math.cos(sh.angle) * 8, y: sh.y - Math.sin(sh.angle) * 8, vx: sh.vx - Math.cos(sh.angle) * (60 + Math.random() * 80) + (Math.random() - 0.5) * 40, vy: sh.vy - Math.sin(sh.angle) * (60 + Math.random() * 80) + (Math.random() - 0.5) * 40, t: 0.4, c: Math.random() < 0.5 ? PAL.a : PAL.w });
@@ -309,7 +309,7 @@ export const spaceMode: Mode = {
     }
     bolts = bolts.filter((b) => b.t > 0);
     asts = asts.filter((a) => a.hp > 0);
-    boostE = Math.min(1, boostE + dt / [4, 3.3, 2.6, 2][Math.max(1, Math.min(4, sh.parts.engine)) - 1]);
+    boostE = Math.min(1, boostE + dt / gadgetCharge(st, 'burner'));
     boostT -= dt;
     // explosions run their course: two more bursts after the first
     for (const b of booms) { const t0 = b.t; b.t += dt; for (const at of [0.16, 0.34]) if (t0 < at && b.t >= at) { puff(b.x + (Math.random() - 0.5) * 6, b.y + (Math.random() - 0.5) * 6, 18, Math.random() < 0.5 ? PAL.o : PAL.y, 60); sfx('boom'); } }
@@ -614,23 +614,22 @@ export const spaceMode: Mode = {
       text(sys.star.name, W / 2, bannerY + 10, PAL.s, 1, true);
       text(sys.def.danger ? 'DANGER ' + '!'.repeat(sys.def.danger) : 'SAFE SPACE', W / 2, bannerY + 20, sys.def.danger ? PAL.o : PAL.l, 1, true);
     }
-    // ---- boost and the mining laser, bottom left (above the touch buttons)
-    const low = H - (touch.on ? 28 : 4) - 18;
-    text('BOOST', 3, low, boostE >= 1 ? PAL.l : PAL.d, 0, true);
-    bar(42, low + 1, 30, 5, boostE, boostE >= 1 ? PAL.l : PAL.d, PAL.k);
-    text('LASER', 3, low + 9, hot ? PAL.r : PAL.s, 0, true);
-    bar(42, low + 10, 30, 5, heat, hot ? PAL.r : PAL.o, PAL.k);
+    // ---- the mining laser (and the afterburner, if one is fitted), bottom left, above the touch buttons
+    const burner = st.gadget === 'burner', low = H - (touch.on ? 28 : 4) - (burner ? 18 : 9);
+    if (burner) { text('BOOST', 3, low, boostE >= 1 ? PAL.l : PAL.d, 0, true); bar(42, low + 1, 30, 5, boostE, boostE >= 1 ? PAL.l : PAL.d, PAL.k); }
+    text('LASER', 3, low + (burner ? 9 : 0), hot ? PAL.r : PAL.s, 0, true);
+    bar(42, low + (burner ? 10 : 1), 30, 5, heat, hot ? PAL.r : PAL.o, PAL.k);
     if (flownT < 25 && st.time < 900 && !orbNow && !ending && !game.toasts.length) {
       // how to fly: under the ship, clear of the gauges, the minimap and the touch buttons
       const tips = touch.on
         ? ['SWIPE SIDEWAYS TO TURN', 'HOLD TWO FINGERS TO THRUST', 'THE MINING LASER CUTS ROCKS BY ITSELF', 'DRIFT SLOWLY UP TO A PLANET OR STATION TO ORBIT IT']
-        : ['TURN: A/D   THRUST: W   BRAKE: S', 'MINING LASER: SPACE   BOOST: W W', 'M: STAR MAP   TAB: SHIP CONTROL', 'DRIFT SLOWLY UP TO A PLANET OR STATION TO ORBIT IT'];
+        : ['TURN: A/D   THRUST: W   BRAKE: S', 'MINING LASER: SPACE', 'M: STAR MAP   TAB: SHIP CONTROL', 'DRIFT SLOWLY UP TO A PLANET OR STATION TO ORBIT IT'];
       const help = tips.flatMap((l) => wrap(l, W - 8));
       const y0 = Math.max(H / 2 + 18, low - 4 - help.length * 10);
       help.forEach((l, i) => text(l, W / 2, y0 + i * 10, PAL.s, 1, true));
     }
     // the few buttons a touch screen needs: everything else is a gesture
-    setTouchBtns([{ x: 4, y: H - 24, w: 34, h: 20, code: 'ArrowDown', label: 'BRAKE' }, { x: 40, y: H - 24, w: 36, h: 20, code: 'KeyB', label: 'BOOST' }]);
+    setTouchBtns([{ x: 4, y: H - 24, w: 34, h: 20, code: 'ArrowDown', label: 'BRAKE' }, ...(burner ? [{ x: 40, y: H - 24, w: 36, h: 20, code: 'KeyB', label: 'BOOST' }] : [])]);
   },
 };
 

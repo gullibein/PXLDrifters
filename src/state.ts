@@ -1,7 +1,7 @@
 // The persistent save: everything the player has changed. The generated universe is NOT
 // stored here - only deltas (dug tiles, buildings, mined asteroids...) keyed by seed-derived ids.
 import { RNG } from './core/rng';
-import { Bag, PartId, PART_IDS, ResId, RES, RES_IDS, Skill, SKILLS, StructId, PARTS, MAX_PART, WeaponId, AugId, WEAPONS, AMMO_IDS, MAX_WEAPONS } from './data';
+import { Bag, PartId, PART_IDS, ResId, RES, RES_IDS, Skill, SKILLS, StructId, PARTS, MAX_PART, WeaponId, AugId, WEAPONS, AMMO_IDS, MAX_WEAPONS, GadgetId, GADGETS } from './data';
 
 export interface Crew {
   id: number; name: string; species: number; hue: number; skills: Record<Skill, number>;
@@ -27,6 +27,8 @@ export interface GameState {
   weapons: WeaponId[]; augments: AugId[];
   /** the weapons that are armed (no more than the ship has bays), the missiles aboard, and the kind loaded in the cannon */
   armed: WeaponId[]; ammo: Partial<Record<WeaponId, number>>; loaded: WeaponId;
+  /** maneuver devices: the ones aboard, and the one fitted in the slot (null = none) */
+  gadgets: GadgetId[]; gadget: GadgetId | null;
   /** life forms the astronaut has been close enough to log: `planet id:name` */
   lifeLog: string[];
 }
@@ -56,7 +58,7 @@ export function newGame(seed: string): GameState {
     ],
     nextId: 2, sys: 0, visited: [0], sysSave: {}, planets: {},
     stats: { mined: 0, sold: 0, landings: 0, dug: 0, kills: 0, jumps: 0, hires: 0 },
-    obj: 0, objDone: [], blueprints: 0, landed: null, lifeLog: [], orbit: null, weapons: ['launcher'], augments: [], armed: ['launcher'], ammo: { missile: 10 }, loaded: 'missile',
+    obj: 0, objDone: [], blueprints: 0, landed: null, lifeLog: [], orbit: null, weapons: ['launcher'], augments: [], armed: ['launcher'], ammo: { missile: 10 }, loaded: 'missile', gadgets: [], gadget: null,
   };
 }
 
@@ -97,7 +99,14 @@ export function fixLoadout(s: GameState) {
   if (!s.loaded || !WEAPONS[s.loaded]?.ammo) s.loaded = 'missile';
   // (an empty kind is swapped for one there is some of)
   if (ammoOf(s, s.loaded) <= 0) s.loaded = AMMO_IDS.find((id) => ammoOf(s, id) > 0) ?? s.loaded;
+  // maneuver devices: with any aboard, one of them is fitted
+  s.gadgets = (s.gadgets ?? []).filter((id, i, a) => GADGETS[id] && a.indexOf(id) === i);
+  if (!s.gadget || !s.gadgets.includes(s.gadget)) s.gadget = s.gadgets[0] ?? null;
 }
+/** Seconds a maneuver device takes to recharge: a better engine brings it down (to a little over half). */
+export const gadgetCharge = (s: GameState, id: GadgetId) => GADGETS[id].cd * [1, 0.85, 0.7, 0.55][lvl(s, 'engine')];
+/** How hard the missile cannon kicks the ship back when it fires: the first cannon a good deal, the best not at all. */
+export const launcherRecoil = (s: GameState) => [20, 11, 5, 0][lvl(s, 'reactor')];
 /** How much faster guns reload and cool with a better reactor. */
 export const reloadRate = (s: GameState) => [1, 1.12, 1.25, 1.4][lvl(s, 'reactor')];
 /** Jetpack fuel (out of a 100-unit tank) burned per second of flight: the first jetpack only manages a short burst. */

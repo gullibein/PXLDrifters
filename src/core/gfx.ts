@@ -179,6 +179,21 @@ export function small(img: HTMLCanvasElement): HTMLCanvasElement {
   smallCache.set(img, (out = c));
   return out;
 }
+const ghostCache = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
+/**
+ * A cloaked ship: only every other pixel of the sprite, in one dark tone - the shape is just about there to be
+ * seen by whoever knows where to look. Remembered.
+ */
+export function ghost(img: HTMLCanvasElement): HTMLCanvasElement {
+  let out = ghostCache.get(img);
+  if (out) return out;
+  const w = img.width, h = img.height, src = new Uint32Array(img.getContext('2d')!.getImageData(0, 0, w, h).data.buffer);
+  const [c, x] = mk(w, h);
+  x.fillStyle = '#566c86';
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (src[j * w + i] >>> 24 && (i + j) % 2 === 0) x.fillRect(i, j, 1, 1);
+  ghostCache.set(img, (out = c));
+  return out;
+}
 
 const bigCache = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
 /**

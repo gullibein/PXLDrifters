@@ -6,7 +6,7 @@ import { hash2 } from '../core/rng';
 import { game, Mode, setRoot, startGame, save, push, toast } from '../game';
 import { startBattle } from './battle';
 import { loadGame, newGame, wipeSave } from '../state';
-import { placeName, WEAPONS, GUN_IDS, WeaponId } from '../data';
+import { placeName, WEAPONS, GUN_IDS, WeaponId, GADGET_IDS, GADGETS } from '../data';
 import { dialog } from './screens';
 import { RNG } from '../core/rng';
 import { shipFacing, planetSprite, astronaut } from '../art';
@@ -53,6 +53,8 @@ function randomBattle() {
   st.armed = [...st.weapons];
   st.ammo = { missile: 12, homing: 3, scrap: 3 };
   st.loaded = 'missile';
+  st.gadget = GADGET_IDS[Math.floor(Math.random() * GADGET_IDS.length)]; // (and a maneuver device, picked at random)
+  st.gadgets = [st.gadget];
   st.ship.parts.weapon = Math.min(4, st.weapons.length); // a bay for each weapon
   st.ship.parts.shield = Math.min(4, level);
   st.ship.parts.hull = Math.min(4, level);
@@ -65,7 +67,7 @@ function randomBattle() {
     onEnd: (res) => {
       push(dialog({
         title: res === 'won' ? 'VICTORY!' : res === 'fled' ? 'YOU GOT AWAY' : 'SHOT DOWN',
-        text: (res === 'won' ? 'The enemy ship is space dust.' : res === 'fled' ? 'You left the battlefield in one piece.' : 'Your ship is space dust.') + '\nYOU HAD: ' + names(st.weapons) + '\nTHEY HAD: ' + names(theirs),
+        text: (res === 'won' ? 'The enemy ship is space dust.' : res === 'fled' ? 'You left the battlefield in one piece.' : 'Your ship is space dust.') + '\nYOU HAD: ' + names(st.weapons) + ', ' + GADGETS[st.gadget!].name + '\nTHEY HAD: ' + names(theirs),
         choices: [{ label: 'ANOTHER BATTLE', go: () => { randomBattle(); return null; } }, { label: 'BACK TO THE MENU', cancel: true, go: () => { setRoot(titleMode); return null; } }],
       }));
     },

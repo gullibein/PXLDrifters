@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { genGalaxy, genSystem, genTerrain, genPlanetMap, siteAt, siteDef, siteFromKey, defaultCell, BASE_JUMP, JUMP_PER_ENGINE, T, TW, TH, MW, MH, REGION, SEA_ROW, SURFACE_Y, tempAt, isSolid, stationPrices, PlanetDef, Site } from '../src/gen';
-import { newGame, addCargo, cargoCap, cargoUsed, planetSave, checkObjective, upgradeCost, suitRange, jetBurn, maxFuel, o2Cap, drillSpeed, zapper, weaponBays, shieldTime, shieldRecharge, launcherCharge, ammoOf, fixLoadout } from '../src/state';
-import { PartId, WEAPONS, WEAPON_IDS, GUN_IDS, AMMO_IDS, AUGMENTS, AUG_IDS } from '../src/data';
+import { newGame, addCargo, cargoCap, cargoUsed, planetSave, checkObjective, upgradeCost, suitRange, jetBurn, maxFuel, o2Cap, drillSpeed, zapper, weaponBays, shieldTime, shieldRecharge, launcherCharge, ammoOf, fixLoadout, gadgetCharge, launcherRecoil } from '../src/state';
+import { PartId, WEAPONS, WEAPON_IDS, GUN_IDS, AMMO_IDS, AUGMENTS, AUG_IDS, GADGETS, GADGET_IDS } from '../src/data';
 import { colonyInfo, colonyStep, colonyCatchUp } from '../src/colony';
 import { RES, RES_IDS } from '../src/data';
 import { ALIENS, ALIEN_KINDS } from '../src/aliens';
@@ -226,6 +226,38 @@ describe('hills, temperature and volcanoes', () => {
     st.ship.parts.shield = 4;
     expect(shieldTime(st)).toBeGreaterThan(3);
     expect(shieldRecharge(st)).toBeLessThan(2);
+  });
+  test('maneuver devices: none to start with, one slot, the afterburner among them', () => {
+    const st = newGame('X');
+    expect(st.gadgets).toEqual([]);
+    expect(st.gadget).toBeNull();
+    for (const id of ['burner', 'blink', 'pulse', 'cloak'] as const) expect(GADGETS[id]).toBeDefined();
+    expect(GADGET_IDS.length).toBeGreaterThanOrEqual(5);
+    expect(GADGET_IDS.filter((id) => GADGETS[id].tier === 0).length).toBeGreaterThanOrEqual(3); // some at the first station
+    for (const id of GADGET_IDS) { expect(GADGETS[id].short.length).toBeLessThanOrEqual(5); expect(GADGETS[id].cd).toBeGreaterThan(0); }
+    // with any aboard, one is fitted; one that is sold is no longer fitted
+    st.gadgets = ['cloak', 'blink'];
+    fixLoadout(st);
+    expect(st.gadget).toBe('cloak');
+    st.gadgets = ['blink'];
+    fixLoadout(st);
+    expect(st.gadget).toBe('blink');
+    st.gadgets = [];
+    fixLoadout(st);
+    expect(st.gadget).toBeNull();
+    // a better engine recharges a device faster; a better reactor takes the kick out of the cannon
+    const slow = gadgetCharge(st, 'burner');
+    st.ship.parts.engine = 4;
+    expect(gadgetCharge(st, 'burner')).toBeLessThan(slow * 0.7);
+    expect(launcherRecoil(st)).toBeGreaterThan(0);
+    st.ship.parts.reactor = 4;
+    expect(launcherRecoil(st)).toBe(0);
+    // a save from before the devices
+    const old = newGame('Y');
+    for (const k of ['gadgets', 'gadget']) delete (old as unknown as Record<string, unknown>)[k];
+    fixLoadout(old);
+    expect(old.gadgets).toEqual([]);
+    expect(old.gadget).toBeNull();
   });
   test('loadout: old saves get the missile cannon, and no more is armed than there are bays', () => {
     const st = newGame('X');

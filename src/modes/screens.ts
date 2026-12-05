@@ -5,7 +5,7 @@ import { sfx, audio } from '../core/audio';
 import { game, Mode, removeMode, enterSystem, toast, save, push, progress } from '../game';
 import { EvNode, jumpEvent } from '../events';
 import { BASE_JUMP, JUMP_PER_ENGINE, STAR_TYPES, SystemDef } from '../gen';
-import { PARTS, PART_IDS, RES, RES_IDS, SKILLS, SKILL_NAME, SKILL_SHORT, SPECIES, MAX_PART, Skill, WEAPONS, AMMO_IDS } from '../data';
+import { PARTS, PART_IDS, RES, RES_IDS, SKILLS, SKILL_NAME, SKILL_SHORT, SPECIES, MAX_PART, Skill, WEAPONS, AMMO_IDS, GADGETS } from '../data';
 import { SHIP_JOBS, cargoCap, cargoUsed, maxFuel, maxHull, Crew, weaponBays, launcherCharge, shieldTime, ammoOf } from '../state';
 import { portrait, shipFacing } from '../art';
 import { resetSpace } from './space';
@@ -230,7 +230,23 @@ export function shipScreen(): Mode {
         const sx = slim ? x + 6 + bw + 6 : x + 6, sy = slim ? top + 1 : lampY + 12, sw = slim ? inner - bw - 6 : 88;
         stats.forEach(([k, v, c], i) => { text(k, sx, sy + i * 9, PAL.s); text(v, sx + Math.min(sw, 96), sy + i * 9, c, 2); });
         const cx = slim ? x + 6 : x + 6 + 100, cw = slim ? inner : inner - 100;
-        let ry = slim ? lampY + 12 : top, tip = '';
+        let ry = slim ? lampY + 24 : top, tip = '';
+        // the maneuver device in the slot (NEXT fits the next one aboard): under the stats, or on a line of its own
+        {
+          const gd = st.gadget ? GADGETS[st.gadget] : null, more = st.gadgets.length > 1;
+          const next = () => { st.gadget = st.gadgets[(st.gadgets.indexOf(st.gadget!) + 1) % st.gadgets.length]; sfx('ui'); };
+          const gy = slim ? lampY + 12 : sy + stats.length * 9 + 4;
+          text('MANEUVER', x + 6, gy, PAL.y);
+          if (slim) {
+            text(gd ? gd.name : 'NO DEVICE', x + 59, gy, gd ? PAL.w : PAL.d);
+            if (button(x + 6 + inner - 30, gy - 1, 30, 9, 'NEXT', { off: !more })) next();
+            if (hot(x + 6, gy - 1, inner, 10) && gd) tip = gd.desc + '. USE ITS BUTTON IN A FIGHT';
+          } else {
+            text(gd ? gd.name : 'NO DEVICE', x + 6, gy + 9, gd ? PAL.w : PAL.d);
+            if (button(x + 6, gy + 19, 70, 9, 'NEXT DEVICE', { off: !more })) next();
+            if (hot(x + 6, gy, 96, 29)) tip = gd ? gd.desc + '. TAP W TWICE (OR B) IN A FIGHT' : 'A MANEUVER DEVICE DOES SOMETHING SUDDEN IN A FIGHT. STATIONS SELL THEM UNDER ARMS';
+          }
+        }
         const head = (label: string) => { if (ry > top) rect(cx, ry - 2, cw, 1, PAL.d); text(label, cx, ry, PAL.y); ry += 9; };
         head(`WEAPONS ARMED ${st.armed.length}/${bays}`);
         for (const id of st.weapons) {

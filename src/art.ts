@@ -423,6 +423,67 @@ export function asteroidSprite(size: number, ore: ResId, variant: number): Cv {
   });
 }
 
+/**
+ * A boulder on the battlefield: a faceted lump of stone, lit from the upper left. Each face is one flat tone, so it
+ * reads as rock and not as a blob. cracks = how badly it has been hit (0-2): the cracks run out from its middle.
+ */
+export function rockSprite(r: number, seed: number, cracks: number): Cv {
+  return memo(`rock:${r}:${seed}:${cracks}`, () => {
+    const n = 2 * r + 3, [c, x] = mk(n, n), mid = r + 1;
+    // its outline: seven corners at uneven distances
+    const N = 7, pts: [number, number][] = [];
+    for (let i = 0; i < N; i++) { const a = ((i + 0.5 * hash2(seed, i, 1)) / N) * 6.2832, d = r * (0.74 + 0.26 * hash2(seed, i, 2)); pts.push([Math.cos(a) * d, Math.sin(a) * d]); }
+    // the point the faces meet at: off centre, toward the light
+    const px = -r * 0.18 + (hash2(seed, 9, 3) - 0.5) * r * 0.3, py = -r * 0.22 + (hash2(seed, 9, 4) - 0.5) * r * 0.3;
+    const side = (ax: number, ay: number, bx: number, by: number, qx: number, qy: number) => (bx - ax) * (qy - ay) - (by - ay) * (qx - ax);
+    const tone: (string | null)[][] = [];
+    for (let j = 0; j < n; j++) {
+      tone.push([]);
+      for (let i = 0; i < n; i++) {
+        const qx = i - mid, qy = j - mid;
+        let col: string | null = null;
+        for (let k = 0; k < N && !col; k++) {
+          const [ax, ay] = pts[k], [bx, by] = pts[(k + 1) % N];
+          if (side(px, py, ax, ay, qx, qy) < 0 || side(ax, ay, bx, by, qx, qy) < 0 || side(bx, by, px, py, qx, qy) < 0) continue;
+          // which way the face looks: the middle of its outer edge, seen from the meeting point
+          const fx = (ax + bx) / 2 - px, fy = (ay + by) / 2 - py, fl = Math.hypot(fx, fy) || 1, lit = (-fx - fy) / (fl * 1.414);
+          col = lit > 0.45 ? '#c2b4a8' : lit > -0.25 ? '#948589' : lit > -0.75 ? '#665a68' : '#463e52';
+        }
+        tone[j].push(col);
+      }
+    }
+    const at = (i: number, j: number) => (i < 0 || j < 0 || i >= n || j >= n ? null : tone[j][i]);
+    // (a pixel sticking out on its own is trimmed off: corners stay blunt)
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (tone[j][i] && [at(i - 1, j), at(i + 1, j), at(i, j - 1), at(i, j + 1)].filter(Boolean).length < 2) tone[j][i] = null;
+    for (let j = 0; j < n; j++)
+      for (let i = 0; i < n; i++) {
+        const t = tone[j][i];
+        if (!t) continue;
+        // a dark edge underneath and to the right; where the light catches the upper left edge, a bright one
+        const under = !at(i + 1, j) || !at(i, j + 1), over = !at(i - 1, j) || !at(i, j - 1);
+        x.fillStyle = under ? '#262433' : over ? (t === '#c2b4a8' ? '#e2d6c6' : t === '#948589' ? '#b3a59d' : t) : t;
+        x.fillRect(i, j, 1, 1);
+      }
+    // a few specks of darker grit on the lit faces
+    for (let k = 0; k < r - 3; k++) {
+      const i = Math.round(mid + (hash2(seed, k, 5) - 0.5) * r * 1.3), j = Math.round(mid + (hash2(seed, k, 6) - 0.5) * r * 1.3), t = at(i, j);
+      if ((t === '#c2b4a8' || t === '#948589') && at(i + 1, j) && at(i, j + 1) && at(i - 1, j) && at(i, j - 1)) { x.fillStyle = t === '#c2b4a8' ? '#948589' : '#665a68'; x.fillRect(i, j, 1, 1); }
+    }
+    // cracks: jagged dark lines from the middle outward
+    for (let k = 0; k < cracks * 2; k++) {
+      let a = hash2(seed, k, 7) * 6.2832, cx = mid + px, cy = mid + py;
+      x.fillStyle = '#1a1c2c';
+      for (let step = 0; step < r + 2; step++) {
+        if (!at(Math.round(cx), Math.round(cy))) break;
+        x.fillRect(Math.round(cx), Math.round(cy), 1, 1);
+        a += (hash2(seed, k * 31 + step, 8) - 0.5) * 1.4;
+        cx += Math.cos(a); cy += Math.sin(a);
+      }
+    }
+    return c;
+  });
+}
+
 export function resIcon(res: ResId): Cv {
   return memo('res:' + res, () => {
     const col = RES[res].color;

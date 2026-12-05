@@ -105,6 +105,22 @@ export const AUGMENTS: Record<AugId, { name: string; desc: string; stops: DmgTyp
 };
 export const AUG_IDS = Object.keys(AUGMENTS) as AugId[];
 
+/**
+ * Maneuver devices. The ship has one slot for a device that does something sudden in a fight, set off by tapping
+ * thrust twice (or its button). cd = seconds to recharge; short = the name on its gauge and its button.
+ */
+export type GadgetId = 'burner' | 'blink' | 'pulse' | 'decoy' | 'repel' | 'cloak';
+export interface Gadget { name: string; short: string; desc: string; tier: number; price: number; cd: number }
+export const GADGETS: Record<GadgetId, Gadget> = {
+  burner: { name: 'AFTERBURNER', short: 'BOOST', desc: 'A HARD KICK ALONG YOUR NOSE. WORKS OUT IN SPACE TOO', tier: 0, price: 180, cd: 4 },
+  blink: { name: 'BLINK DRIVE', short: 'BLINK', desc: 'JUMPS THE SHIP A SHORT WAY AHEAD, IN AN INSTANT', tier: 0, price: 320, cd: 6 },
+  pulse: { name: 'EMP PULSER', short: 'PULSE', desc: 'A BURST ROUND THE SHIP: KNOCKS OUT AN ENEMY CLOSE BY AND KILLS MISSILES', tier: 0, price: 360, cd: 9 },
+  decoy: { name: 'DECOY', short: 'DECOY', desc: 'LEAVES A FALSE SHIP BEHIND FOR THE ENEMY TO AIM AT', tier: 1, price: 420, cd: 10 },
+  repel: { name: 'REPULSOR', short: 'REPEL', desc: 'THROWS SHIPS, SHOTS AND SCRAP AWAY FROM YOU', tier: 1, price: 480, cd: 7 },
+  cloak: { name: 'CLOAK DEVICE', short: 'CLOAK', desc: 'UNSEEN FOR A FEW SECONDS: THE ENEMY CANNOT AIM AT YOU. FIRING ENDS IT', tier: 2, price: 700, cd: 11 },
+};
+export const GADGET_IDS = Object.keys(GADGETS) as GadgetId[];
+
 export type StructId = 'habitat' | 'solar' | 'o2gen' | 'extractor' | 'greenhouse' | 'rig' | 'depot';
 /** power > 0 generates, power < 0 consumes. skill = the crew skill that boosts this building. */
 export const STRUCTS: Record<StructId, { name: string; desc: string; cost: Bag; power: number; skill?: Skill }> = {
