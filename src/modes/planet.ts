@@ -10,7 +10,7 @@ import { Bag, RES, RES_IDS, ResId, STRUCTS, STRUCT_IDS, StructId, OBJECTIVES, MA
 import { addCargo, bagText, bagTotal, bestSkill, cargoCap, cargoUsed, o2Cap, packCap, planetSave, suitRange, jetBurn, jetLift, jetCharge, drillSpeed, zapper, hasZapper, Struct } from '../state';
 import { colonyCatchUp, colonyInfo, colonyStep, colonists } from '../colony';
 import { astronaut, BIOMES, AIRLESS, hills, landedShip, structSprite, tileSet, chip, treeSprite, creatureSprite } from '../art';
-import { dialog, crewRow } from './screens';
+import { dialog, crewRow, shipScreen } from './screens';
 import { SKILL_SHORT } from '../data';
 import { portrait } from '../art';
 import { relicEvent } from '../events';
@@ -246,7 +246,8 @@ export function planetMode(def: PlanetDef): Mode {
       ps.lastT = st.time;
       if ((saveT += dt) > 20) { saveT = 0; save(); }
       if (pressed('KeyB')) ui = ui === 'build' ? 'none' : 'build';
-      if (pressed('KeyC', 'Tab')) ui = ui === 'colony' ? 'none' : 'colony';
+      if (pressed('KeyC')) ui = ui === 'colony' ? 'none' : 'colony';
+      if (pressed('Tab')) { push(shipScreen()); return; } // (the Ship Control Panel opens anywhere)
       if (pressed('KeyI')) ui = ui === 'info' ? 'none' : 'info';
       if (pressed('Escape')) ui = 'none';
       if (openBase) { openBase = false; ui = 'colony'; }

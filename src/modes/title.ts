@@ -4,13 +4,14 @@ import { setTouchBtns } from '../core/input';
 import { sfx } from '../core/audio';
 import { hash2 } from '../core/rng';
 import { game, Mode, setRoot, startGame, save, push, toast } from '../game';
+import { startBattle } from './battle';
 import { loadGame, newGame, wipeSave } from '../state';
-import { placeName, WEAPONS, WEAPON_IDS, WeaponId } from '../data';
+import { placeName, WEAPONS, GUN_IDS, WeaponId } from '../data';
 import { dialog } from './screens';
 import { RNG } from '../core/rng';
 import { shipFacing, planetSprite, astronaut } from '../art';
 import { genPlanet } from '../gen';
-import { spaceMode, resetSpace, arenaFoe } from './space';
+import { spaceMode, resetSpace } from './space';
 
 let t = 0, confirmNew = false;
 let saved: ReturnType<typeof loadGame> = null;
@@ -25,19 +26,19 @@ function begin(st: ReturnType<typeof newGame>) {
 }
 
 // ---------------------------------------------------------------- RANDOM BATTLE (a temporary practice fight)
-/** what a weapon is worth in a fight (its price; the free cannon counts for a little) */
-const worth = (ids: WeaponId[]) => ids.reduce((n, id) => n + Math.max(80, WEAPONS[id].price), 0);
+/** what a weapon is worth in a fight (its price; a free one counts for a little) */
+const worth = (ids: WeaponId[]) => ids.reduce((n, id) => n + Math.max(80, WEAPONS[id].ammo ? WEAPONS[id].ammo!.price * 2 : WEAPONS[id].price), 0);
 const pick = (n: number, from: WeaponId[]): WeaponId[] => [...from].sort(() => Math.random() - 0.5).slice(0, n);
 /**
- * Two random sets of weapons of about the same worth (within a fifth), sharing as few kinds of damage as
- * possible - so the two ships are a fair match without being the same ship.
+ * You get the missile cannon with a full magazine and a random gun or two; the enemy gets weapons of about the
+ * same worth (within a fifth), sharing as few kinds of damage as possible - a fair match, not the same ship.
  */
 function matchUp(): { mine: WeaponId[]; theirs: WeaponId[] } {
-  const n = 2 + Math.floor(Math.random() * 2), mine = pick(n, WEAPON_IDS), target = worth(mine);
-  const rest = WEAPON_IDS.filter((id) => !mine.includes(id));
-  let best: WeaponId[] = pick(n, rest), bestScore = 1e9;
+  const n = 1 + Math.floor(Math.random() * 2), mine = pick(n, GUN_IDS), target = worth(mine) + 400;
+  const pool: WeaponId[] = [...GUN_IDS.filter((id) => !mine.includes(id)), 'missile', 'homing', 'torpedo', 'cluster'];
+  let best: WeaponId[] = pick(n + 1, pool), bestScore = 1e9;
   for (let i = 0; i < 300; i++) {
-    const t = pick(n, rest), gap = Math.abs(worth(t) - target) / target;
+    const t = pick(n + 1, pool), gap = Math.abs(worth(t) - target) / target;
     const shared = t.filter((id) => mine.some((m) => WEAPONS[m].type === WEAPONS[id].type)).length;
     const score = (gap > 0.2 ? 10 + gap : gap) + shared * 0.3;
     if (score < bestScore) { bestScore = score; best = t; }
@@ -46,30 +47,30 @@ function matchUp(): { mine: WeaponId[]; theirs: WeaponId[] } {
 }
 function randomBattle() {
   const { mine, theirs } = matchUp(), st = newGame('ARENA-' + Math.floor(Math.random() * 1e6));
-  const level = Math.max(1, Math.min(4, Math.round(worth(mine) / 650))); // how tough a pair of ships these weapons make
+  const level = Math.max(1, Math.min(4, Math.round((worth(mine) + 400) / 650))); // how tough a pair of ships these weapons make
   st.arena = true;
-  st.weapons = mine;
-  st.ship.parts.weapon = Math.min(4, mine.length); // a bay for each weapon
+  st.weapons = ['launcher', ...mine];
+  st.armed = [...st.weapons];
+  st.ammo = { missile: 12, homing: 3, scrap: 3 };
+  st.loaded = 'missile';
+  st.ship.parts.weapon = Math.min(4, st.weapons.length); // a bay for each weapon
   st.ship.parts.shield = Math.min(4, level);
   st.ship.parts.hull = Math.min(4, level);
   st.ship.hull = 14 + 6 * st.ship.parts.hull;
   startGame(st);
-  resetSpace();
-  st.orbit = null;
-  // out in the empty space between the orbits, well clear of anything with gravity
-  st.ship.x = game.sys.radius * 0.5; st.ship.y = 40; st.ship.angle = 0;
-  setRoot(spaceMode);
-  arenaFoe(theirs, level);
-  toast('YOU: ' + mine.map((w) => WEAPONS[w].name).join(', '), PAL.l);
-  toast('ENEMY: ' + theirs.map((w) => WEAPONS[w].name).join(', '), PAL.o);
-  game.arenaEnd = (won) => {
-    game.arenaEnd = null;
-    push(dialog({
-      title: won ? 'VICTORY!' : 'SHOT DOWN',
-      text: (won ? 'The enemy ship is space dust.' : 'Your ship is space dust.') + '\nYOU HAD: ' + mine.map((w) => WEAPONS[w].name).join(', ') + '\nTHEY HAD: ' + theirs.map((w) => WEAPONS[w].name).join(', '),
-      choices: [{ label: 'ANOTHER BATTLE', go: () => { randomBattle(); return null; } }, { label: 'BACK TO THE MENU', cancel: true, go: () => { setRoot(titleMode); return null; } }],
-    }));
-  };
+  setRoot(titleMode);
+  const names = (ids: WeaponId[]) => ids.map((w) => WEAPONS[w].name).join(', ');
+  startBattle({
+    level, guns: theirs,
+    onEnd: (res) => {
+      push(dialog({
+        title: res === 'won' ? 'VICTORY!' : res === 'fled' ? 'YOU GOT AWAY' : 'SHOT DOWN',
+        text: (res === 'won' ? 'The enemy ship is space dust.' : res === 'fled' ? 'You left the battlefield in one piece.' : 'Your ship is space dust.') + '\nYOU HAD: ' + names(st.weapons) + '\nTHEY HAD: ' + names(theirs),
+        choices: [{ label: 'ANOTHER BATTLE', go: () => { randomBattle(); return null; } }, { label: 'BACK TO THE MENU', cancel: true, go: () => { setRoot(titleMode); return null; } }],
+      }));
+    },
+  });
+  toast('ENEMY: ' + names(theirs), PAL.o);
 }
 
 export const titleMode: Mode = {

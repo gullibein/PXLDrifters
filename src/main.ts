@@ -1,5 +1,5 @@
 // Boot + main loop. Modes live on a stack; overlays draw on top of the mode beneath them.
-import { canvas, view, resize, rect, text, outline, textW, wrap, resetPanels, overflow, ui, uiBegin, draw, PAL } from './core/gfx';
+import { canvas, view, resize, rect, text, outline, textW, wrap, resetPanels, small, overflow, ui, uiBegin, draw, PAL } from './core/gfx';
 import { initInput, endFrame, touch, touchBtns, keys, mouse, input } from './core/input';
 import { cursorSprite, shipFacing, pirateFacing, rocketFacing } from './art';
 import { game, setRoot, save } from './game';
@@ -37,7 +37,8 @@ function frame(now: number) {
   resetPanels();
 
   // toasts stack upward from the lower middle, clear of the HUD and the player
-  let ty = view.h - 40;
+  let ty = game.toastBase || view.h - 40;
+  game.toastBase = 0;
   for (let i = game.toasts.length - 1; i >= 0; i--) {
     const t = game.toasts[i];
     t.t -= dt;
@@ -67,7 +68,7 @@ requestAnimationFrame(frame);
 
 // Handy for debugging and automated play-tests.
 game.dbg.ambush = ambush; // (play-tests: bring on a pirate of a given level)
-game.dbg.shipFacing = shipFacing; game.dbg.pirateFacing = pirateFacing; game.dbg.rocketFacing = rocketFacing;
+game.dbg.shipFacing = shipFacing; game.dbg.pirateFacing = pirateFacing; game.dbg.rocketFacing = rocketFacing; game.dbg.small = small;
 game.dbg.orbit = orbitBody; // (play-tests: put the ship straight into orbit)
 (window as unknown as Record<string, unknown>).__game = game;
 (window as unknown as Record<string, unknown>).__overflow = overflow;

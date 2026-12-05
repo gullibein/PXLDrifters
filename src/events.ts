@@ -175,7 +175,6 @@ export function relicEvent(consume: () => void): EvNode {
 /** No permadeath: a tow drone drags you home, for a price. */
 export function shipLost(why: string) {
   const st = game.st;
-  if (st.arena) { game.arenaEnd?.(false); return; } // a practice fight: no tow, no bill
   st.ship.hull = Math.ceil(maxHull(st) / 2);
   st.credits = Math.floor(st.credits * 0.8);
   for (const k of RES_IDS) st.cargo[k] = Math.floor((st.cargo[k] ?? 0) / 2);

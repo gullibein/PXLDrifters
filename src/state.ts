@@ -1,7 +1,7 @@
 // The persistent save: everything the player has changed. The generated universe is NOT
 // stored here - only deltas (dug tiles, buildings, mined asteroids...) keyed by seed-derived ids.
 import { RNG } from './core/rng';
-import { Bag, PartId, PART_IDS, ResId, RES, RES_IDS, Skill, SKILLS, StructId, PARTS, MAX_PART, WeaponId, AugId } from './data';
+import { Bag, PartId, PART_IDS, ResId, RES, RES_IDS, Skill, SKILLS, StructId, PARTS, MAX_PART, WeaponId, AugId, WEAPONS, AMMO_IDS, MAX_WEAPONS } from './data';
 
 export interface Crew {
   id: number; name: string; species: number; hue: number; skills: Record<Skill, number>;
@@ -23,8 +23,10 @@ export interface GameState {
   orbit: { kind: 'planet' | 'station'; i: number; a: number; r: number; dir: number; w?: number; R?: number; v?: number } | null;
   /** a one-off practice fight from the title screen: never saved */
   arena?: boolean;
-  /** the weapons mounted in the ship's bays, and the shield augments fitted */
+  /** the weapons the ship owns (the MISSILE CANNON always among them), and the shield augments fitted */
   weapons: WeaponId[]; augments: AugId[];
+  /** the weapons that are armed (no more than the ship has bays), the missiles aboard, and the kind loaded in the cannon */
+  armed: WeaponId[]; ammo: Partial<Record<WeaponId, number>>; loaded: WeaponId;
   /** life forms the astronaut has been close enough to log: `planet id:name` */
   lifeLog: string[];
 }
@@ -54,7 +56,7 @@ export function newGame(seed: string): GameState {
     ],
     nextId: 2, sys: 0, visited: [0], sysSave: {}, planets: {},
     stats: { mined: 0, sold: 0, landings: 0, dug: 0, kills: 0, jumps: 0, hires: 0 },
-    obj: 0, objDone: [], blueprints: 0, landed: null, lifeLog: [], orbit: null, weapons: ['cannon'], augments: [],
+    obj: 0, objDone: [], blueprints: 0, landed: null, lifeLog: [], orbit: null, weapons: ['launcher'], augments: [], armed: ['launcher'], ammo: { missile: 10 }, loaded: 'missile',
   };
 }
 
@@ -67,12 +69,36 @@ export const cargoCap = (s: GameState) => [30, 50, 75, 100][lvl(s, 'cargo')];
 export const packCap = (s: GameState) => 8 + 6 * (s.ship.parts.suit - 1);
 /** Seconds of oxygen in the suit. */
 export const o2Cap = (s: GameState) => [35, 70, 110, 160][lvl(s, 'suit')];
-/** How many weapons the ship can carry. */
+/** How many weapons the ship can have armed at once. */
 export const weaponBays = (s: GameState) => lvl(s, 'weapon') + 1;
 /** The shield: seconds it can be held up, and seconds to recharge from empty. The first one is barely a blink. */
 export const shieldTime = (s: GameState) => [1, 1.6, 2.4, 3.4][lvl(s, 'shield')];
 export const shieldRecharge = (s: GameState) => [3, 2.6, 2.2, 1.8][lvl(s, 'shield')];
-/** How much faster weapons reload and cool with a better reactor. */
+/** Seconds the missile cannon takes to charge for a shot: a long wait until the reactor is upgraded. */
+export const launcherCharge = (s: GameState) => [4, 3.1, 2.3, 1.6][lvl(s, 'reactor')];
+/** How many of a kind of missile are aboard. */
+export const ammoOf = (s: GameState, id: WeaponId) => Math.max(0, Math.floor(s.ammo[id] ?? 0));
+/**
+ * Keep the weapons in order: old saves had missiles as weapons of their own (they become missiles for the cannon),
+ * the cannon is always aboard, no more is armed than there are bays, and something is always armed and loaded.
+ */
+export function fixLoadout(s: GameState) {
+  s.ammo ??= {};
+  const had = s.weapons ?? [];
+  if (!had.includes('launcher')) {
+    // (a save from before the missile cannon: each missile weapon it had becomes a few of those missiles)
+    for (const id of had) if (WEAPONS[id]?.ammo) s.ammo[id] = (s.ammo[id] ?? 0) + (id === 'missile' ? 10 : 3);
+    s.ammo.missile = Math.max(10, s.ammo.missile ?? 0);
+  }
+  s.weapons = ['launcher', ...had.filter((id, i) => WEAPONS[id] && !WEAPONS[id].ammo && id !== 'launcher' && had.indexOf(id) === i)].slice(0, MAX_WEAPONS) as WeaponId[];
+  const bays = weaponBays(s);
+  s.armed = (s.armed ?? s.weapons).filter((id, i, a) => s.weapons.includes(id) && a.indexOf(id) === i).slice(0, bays);
+  if (!s.armed.length) s.armed = [s.weapons[0]];
+  if (!s.loaded || !WEAPONS[s.loaded]?.ammo) s.loaded = 'missile';
+  // (an empty kind is swapped for one there is some of)
+  if (ammoOf(s, s.loaded) <= 0) s.loaded = AMMO_IDS.find((id) => ammoOf(s, id) > 0) ?? s.loaded;
+}
+/** How much faster guns reload and cool with a better reactor. */
 export const reloadRate = (s: GameState) => [1, 1.12, 1.25, 1.4][lvl(s, 'reactor')];
 /** Jetpack fuel (out of a 100-unit tank) burned per second of flight: the first jetpack only manages a short burst. */
 export const jetBurn = (s: GameState) => [110, 60, 30, 14][lvl(s, 'jetpack')];

@@ -1,11 +1,12 @@
 // Space station: market (shared economy), shipyard (upgrades), cantina (crew for hire).
 import { view, rect, text, textW, wrap, panel, button, hot, hover, ui, narrow, focusNext, PAL } from '../core/gfx';
-import { pressed, down, setTouchBtns, mouse } from '../core/input';
+import { pressed, down, setTouchBtns, mouse, touch } from '../core/input';
 import { sfx } from '../core/audio';
+import { hash2 } from '../core/rng';
 import { game, Mode, removeMode, toast, progress, save } from '../game';
 import { stationPrices, stationRecruits } from '../gen';
-import { PARTS, SHIP_PARTS, SUIT_PARTS, PartId, RES, RES_IDS, RES_GROUPS, ResId, MAX_PART, SPECIES, WEAPONS, WEAPON_IDS, AUGMENTS, AUG_IDS } from '../data';
-import { addCargo, bagText, cargoCap, cargoUsed, hasBag, maxFuel, maxHull, sysSave, takeBag, upgradeCost, weaponBays } from '../state';
+import { PARTS, SHIP_PARTS, SUIT_PARTS, PartId, RES, RES_IDS, RES_GROUPS, ResId, MAX_PART, SPECIES, WEAPONS, GUN_IDS, AMMO_IDS, MAX_WEAPONS, MAX_AMMO, AUGMENTS, AUG_IDS } from '../data';
+import { addCargo, bagText, cargoCap, cargoUsed, hasBag, maxFuel, maxHull, sysSave, takeBag, upgradeCost, weaponBays, ammoOf, fixLoadout } from '../state';
 import { crewCard, cardCols } from './screens';
 
 export function stationMode(): Mode {
@@ -181,55 +182,69 @@ export function stationMode(): Mode {
         ry = rowsEnd;
         { const lines = wrap(tip, inner).slice(0, slim ? 2 : 1), ty = y + h - 3 - lines.length * 9; if (ry <= ty) lines.forEach((l, i) => text(l, x + 6, ty + i * 9, PAL.s)); }
       } else if (tab === 2) {
-        // ---- the armoury: weapons for the ship's bays, and augments for its shield. What is on sale depends on
-        // how far from home the station is.
+        // ---- the armoury: guns for the ship's bays, missiles for its cannon, and augments for its shield. What is
+        // on sale depends on how far from home the station is.
         const tier = game.sys.def.danger, bays = weaponBays(st), wide = !slim;
-        const cw = wide ? Math.floor((inner - 6) / 2) : inner, pitch = 10, col2 = x + 6 + cw + 6;
+        // (side by side: the guns take the narrower column, so that a missile's name, count and price fit the other)
+        const lw = wide ? Math.floor((inner - 6) * 0.45) : inner, rw = wide ? inner - 6 - lw : inner, pitch = 10, col2 = x + 6 + lw + 6;
         let tip = '', tipCol: string = PAL.s;
-        const row = (cx: number, y0: number, name: string, colr: string, label: string, off: boolean, desc: string, on = false): boolean => {
+        const row = (cx: number, y0: number, cw: number, name: string, colr: string, label: string, off: boolean, desc: string, on = false): boolean => {
           text(name, cx, y0 + 1, colr);
           const hit = button(cx + cw - 44, y0, 44, 9, label, { off, on });
           if (hot(cx, y0, cw, pitch - 1)) tip = desc;
           return hit;
         };
-        // your bays first: what is mounted, with a button to sell it (you get half back)
-        let by = ry;
-        const bx = wide ? col2 : x + 6;
-        heading(`YOUR BAYS ${st.weapons.length}/${bays}`, bx, by, cw); by += 9;
-        st.weapons.forEach((id, i) => {
-          const wp = WEAPONS[id], back = Math.floor(wp.price / 2);
-          if (row(bx, by, wp.name, PAL.w, 'SELL', st.weapons.length <= 1, st.weapons.length <= 1 ? wp.desc : `${wp.desc}. SELLS FOR ~${back}`)) { st.weapons.splice(i, 1); st.credits += back; sfx('pick'); }
-          by += pitch;
-        });
-        for (let i = st.weapons.length; i < bays; i++) { text('- EMPTY BAY -', bx, by + 1, PAL.d); by += pitch; }
-        // weapons on sale
-        let wy = wide ? ry : by + 3;
-        heading('WEAPONS', x + 6, wy, cw); wy += 9;
+        // guns: one you own can be sold back for half; you can own more than you have bays for, and choose which
+        // are armed on the Ship Control Panel
+        let wy = ry;
+        heading(`WEAPONS ${st.weapons.length}/${MAX_WEAPONS}`, x + 6, wy, lw); wy += 9;
         land();
-        const full = st.weapons.length >= bays;
-        for (const id of WEAPON_IDS) {
-          const wp = WEAPONS[id];
-          if (wp.tier > tier || id === 'cannon' && st.weapons.includes('cannon')) continue;
-          const have = st.weapons.includes(id);
-          if (row(x + 6, wy, wp.name, have ? PAL.d : PAL.w, have ? 'FITTED' : `~${wp.price}`, have || full || st.credits < wp.price, wp.desc + (full && !have ? '. NO FREE BAY' : ''))) {
-            st.credits -= wp.price; st.weapons.push(id); sfx('good'); toast(wp.name + ' FITTED!', PAL.l);
+        const full = st.weapons.length >= MAX_WEAPONS;
+        for (const id of GUN_IDS) {
+          const wp = WEAPONS[id], have = st.weapons.includes(id), back = Math.floor(wp.price / 2);
+          if (wp.tier > tier && !have) continue;
+          if (have) {
+            if (row(x + 6, wy, lw, wp.name, st.armed.includes(id) ? PAL.l : PAL.s, 'SELL', false, `${wp.desc}. SELLS FOR ~${back}`)) {
+              st.weapons = st.weapons.filter((w) => w !== id); st.armed = st.armed.filter((w) => w !== id); st.credits += back; fixLoadout(st); sfx('pick');
+            }
+          } else if (row(x + 6, wy, lw, wp.name, PAL.w, `~${wp.price}`, full || st.credits < wp.price, wp.desc + (full ? '. NO ROOM FOR MORE WEAPONS' : ''))) {
+            st.credits -= wp.price; st.weapons.push(id); sfx('good');
+            if (st.armed.length < bays) { st.armed.push(id); toast(wp.name + ' FITTED AND ARMED!', PAL.l); }
+            else toast(wp.name + ' BOUGHT. ARM IT ON THE SHIP CONTROL PANEL', PAL.y);
           }
           wy += pitch;
         }
+        // missiles for the missile cannon
+        const bx = wide ? col2 : x + 6;
+        let ay = wide ? ry : wy + 3;
+        heading('MISSILES', bx, ay, rw); ay += 9;
+        for (const id of AMMO_IDS) {
+          const wp = WEAPONS[id], am = wp.ammo!, n = ammoOf(st, id);
+          // (scrap bombs are a speciality: the first station has them, and about half of the others)
+          if (wp.tier > tier || id === 'scrap' && !(game.sys.def.id === 0 || hash2(game.sys.def.seed, 77, 5) < 0.5)) continue;
+          text(String(n), bx + 11, ay + 1, n ? PAL.l : PAL.d, 2);
+          text(wp.name, bx + 15, ay + 1, PAL.w);
+          const room = n + am.pack <= MAX_AMMO;
+          if (button(bx + rw - 44, ay, 44, 9, (am.pack > 1 ? am.pack + ' ' : '') + '~' + am.price, { off: !room || st.credits < am.price })) {
+            st.credits -= am.price; st.ammo[id] = n + am.pack; fixLoadout(st); sfx('good');
+          }
+          if (hot(bx, ay, rw, pitch - 1)) tip = `${wp.desc}. ${am.pack > 1 ? am.pack + ' FOR' : 'ONE FOR'} ~${am.price}` + (room ? '' : '. NO ROOM FOR MORE');
+          ay += pitch;
+        }
         // shield augments
-        let ay = wide ? by + 4 : wy + 3;
-        heading('SHIELD AUGMENTS', bx, ay, cw); ay += 9;
+        ay += 3;
+        heading('SHIELD AUGMENTS', bx, ay, rw); ay += 9;
         for (const id of AUG_IDS) {
           const au = AUGMENTS[id];
           if (au.tier > tier) continue;
           const have = st.augments.includes(id);
-          if (row(bx, ay, au.name, have ? PAL.d : PAL.w, have ? 'FITTED' : `~${au.price}`, have || st.credits < au.price, au.desc)) {
+          if (row(bx, ay, rw, au.name, have ? PAL.d : PAL.w, have ? 'FITTED' : `~${au.price}`, have || st.credits < au.price, au.desc)) {
             st.credits -= au.price; st.augments.push(id); sfx('good'); toast(au.name + ' FITTED!', PAL.l);
           }
           ay += pitch;
         }
-        if (!tip) { tip = full ? 'ALL BAYS FULL: SELL A WEAPON, OR ADD A BAY IN THE YARD' : 'MORE WEAPONS ARE SOLD FURTHER FROM HOME'; tipCol = PAL.d; }
-        { const lines = wrap(tip, wide ? cw : inner).slice(0, wide ? 3 : 2), ty = y + h - 3 - lines.length * 9, low = wide ? ay : Math.max(wy, ay); if (low <= ty) lines.forEach((l, i) => text(l, wide ? col2 : x + 6, ty + i * 9, tipCol)); }
+        if (!tip) { tip = `YOU CAN ARM ${bays} WEAPON${bays > 1 ? 'S' : ''} AT A TIME. CHOOSE THEM ON THE SHIP CONTROL PANEL${touch.on ? '' : ' (TAB, OUT IN SPACE)'}`; tipCol = PAL.d; }
+        { const lines = wrap(tip, wide ? rw : inner).slice(0, 3), ty = y + h - 3 - lines.length * 9, low = wide ? ay : Math.max(wy, ay); if (low <= ty) lines.forEach((l, i) => text(l, wide ? col2 : x + 6, ty + i * 9, tipCol)); }
       } else {
         text('CREW FOR HIRE', x + 6, ry, PAL.s);
         text(`YOUR CREW ${st.crew.length}/8`, x + w - 6, ry, PAL.s, 2);

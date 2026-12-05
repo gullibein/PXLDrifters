@@ -145,6 +145,41 @@ export function rotated(img: HTMLCanvasElement, ang: number, steps = 32): HTMLCa
   return out;
 }
 
+const smallCache = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
+/**
+ * A sprite at about three quarters of its size, for the battle screen - still crisp pixel art: every new pixel
+ * takes the colour that most of it covers (no blending, no new colours). Remembered.
+ */
+export function small(img: HTMLCanvasElement): HTMLCanvasElement {
+  let out = smallCache.get(img);
+  if (out) return out;
+  const w = img.width, h = img.height, k = 0.74;
+  let nw = Math.round(w * k), nh = Math.round(h * k);
+  if ((nw - w) % 2) nw++; // (the middle of the sprite stays on the middle pixel)
+  if ((nh - h) % 2) nh++;
+  const src = new Uint32Array(img.getContext('2d')!.getImageData(0, 0, w, h).data.buffer);
+  const [c, x] = mk(nw, nh), dst = x.createImageData(nw, nh), px = new Uint32Array(dst.data.buffer);
+  const S = 6, votes = new Map<number, number>();
+  for (let dy = 0; dy < nh; dy++)
+    for (let dx = 0; dx < nw; dx++) {
+      votes.clear();
+      let solid = 0;
+      for (let sy = 0; sy < S; sy++)
+        for (let sx = 0; sx < S; sx++) {
+          const ix = Math.floor(((dx + (sx + 0.5) / S - nw / 2) / k) + w / 2), iy = Math.floor(((dy + (sy + 0.5) / S - nh / 2) / k) + h / 2);
+          const col = ix >= 0 && ix < w && iy >= 0 && iy < h ? src[iy * w + ix] : 0;
+          if (col >>> 24) { solid++; votes.set(col, (votes.get(col) ?? 0) + 1); }
+        }
+      if (solid * 2.2 < S * S) continue;
+      let best = 0, n = 0;
+      for (const [col, m] of votes) if (m > n) { best = col; n = m; }
+      px[dy * nw + dx] = best;
+    }
+  x.putImageData(dst, 0, 0);
+  smallCache.set(img, (out = c));
+  return out;
+}
+
 const bigCache = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
 /**
  * A sprite at twice the size, for the close-up battle view - redrawn as pixel art, not just doubled: corners

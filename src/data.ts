@@ -40,8 +40,8 @@ export const PARTS: Record<PartId, { name: string; desc: string; cost: number[];
   tank: { name: 'FUEL TANK', desc: 'MORE FUEL: FLY AND JUMP FURTHER', cost: [150, 380, 850], need: [null, { iron: 8 }, { titanium: 5 }] },
   gyro: { name: 'GYRO', desc: 'TURNING', cost: [120, 300, 700], need: [null, null, { titanium: 4 }] },
   shield: { name: 'SHIELDS', desc: 'SHIELD HOLDS LONGER, RECHARGES FASTER', cost: [300, 700, 1500], need: [null, { crystal: 2 }, { crystal: 5 }] },
-  weapon: { name: 'GUN BAYS', desc: 'ROOM TO CARRY ONE MORE WEAPON', cost: [280, 650, 1500], need: [null, { titanium: 3 }, { uranium: 3 }] },
-  reactor: { name: 'REACTOR', desc: 'WEAPONS RELOAD AND COOL FASTER', cost: [260, 620, 1300], need: [null, { uranium: 2 }, { uranium: 5 }] },
+  weapon: { name: 'GUN BAYS', desc: 'ROOM TO ARM ONE MORE WEAPON', cost: [280, 650, 1500], need: [null, { titanium: 3 }, { uranium: 3 }] },
+  reactor: { name: 'REACTOR', desc: 'MISSILE CANNON CHARGES FASTER, GUNS TOO', cost: [260, 620, 1300], need: [null, { uranium: 2 }, { uranium: 5 }] },
   hull: { name: 'HULL', desc: 'HULL STRENGTH', cost: [200, 450, 1000], need: [null, { titanium: 5 }, { titanium: 10 }] },
   cargo: { name: 'CARGO BAY', desc: 'SHIP CARGO SPACE', cost: [180, 400, 900], need: [null, null, { titanium: 4 }] },
   drill: { name: 'DRILL', desc: 'DIG FASTER, HARDER ROCK', cost: [150, 420, 1000], need: [null, { titanium: 3 }, { crystal: 2 }] },
@@ -58,31 +58,43 @@ export const SHIP_PARTS: PartId[] = PART_IDS.filter((p) => !SUIT_PARTS.includes(
 // ---------------------------------------------------------------- ship weapons and shield augments
 /** What a weapon's damage is made of. A plain shield stops kinetic shots; an augment makes it stop another kind. */
 export type DmgType = 'kinetic' | 'laser' | 'fire' | 'emp' | 'ion' | 'blast';
-export type WeaponId = 'cannon' | 'scatter' | 'flame' | 'missile' | 'mine' | 'laser' | 'ion' | 'homing' | 'cluster' | 'emp' | 'torpedo' | 'rail' | 'arc';
+export type WeaponId = 'launcher' | 'cannon' | 'scatter' | 'flame' | 'missile' | 'mine' | 'laser' | 'ion' | 'homing' | 'scrap' | 'cluster' | 'emp' | 'torpedo' | 'rail' | 'arc';
 /**
  * kind = how it flies. tier = how far from home it is first sold (0 = everywhere). cd = seconds between shots.
+ * speed = pixels a second across the battle screen; life = seconds it flies.
  * heat = how much of the barrel's heat limit one shot uses (the cannon overheats after five).
+ * ammo = it is not a weapon of its own but a missile for the MISSILE CANNON, sold `pack` at a time for `price`.
  */
 export interface Weapon {
-  name: string; desc: string; type: DmgType; kind: 'shot' | 'spread' | 'missile' | 'homing' | 'cluster' | 'mine' | 'torpedo' | 'rail' | 'arc';
+  name: string; desc: string; type: DmgType; kind: 'launcher' | 'shot' | 'spread' | 'missile' | 'homing' | 'scrap' | 'cluster' | 'mine' | 'torpedo' | 'rail' | 'arc';
   tier: number; price: number; dmg: number; cd: number; speed: number; life: number; color: string; heat?: number;
+  ammo?: { pack: number; price: number };
 }
 export const WEAPONS: Record<WeaponId, Weapon> = {
-  cannon: { name: 'CANNON', desc: 'WEAK. OVERHEATS AFTER FIVE SHOTS', type: 'kinetic', kind: 'shot', tier: 0, price: 0, dmg: 1, cd: 0.28, speed: 340, life: 0.6, color: '#a7f070', heat: 0.2 },
-  scatter: { name: 'SCATTER GUN', desc: 'FIVE PELLETS IN A FAN. SHORT RANGE', type: 'kinetic', kind: 'spread', tier: 0, price: 220, dmg: 0.8, cd: 1.1, speed: 240, life: 0.35, color: '#f4f4f4' },
-  flame: { name: 'FIRE CANNON', desc: 'SETS SHIPS ON FIRE FOR A WHILE', type: 'fire', kind: 'shot', tier: 0, price: 260, dmg: 0.5, cd: 0.9, speed: 150, life: 0.8, color: '#ef7d57' },
-  missile: { name: 'MISSILES', desc: 'A ROCKET WITH A BIG BANG', type: 'blast', kind: 'missile', tier: 0, price: 300, dmg: 4, cd: 2.4, speed: 150, life: 1.6, color: '#ffcd75' },
+  // the ship's own gun: it fires whichever kind of missile is loaded, and takes its time charging between shots
+  launcher: { name: 'MISSILE CANNON', desc: 'FIRES THE MISSILE THAT IS LOADED', type: 'blast', kind: 'launcher', tier: 0, price: 0, dmg: 0, cd: 0, speed: 0, life: 0, color: '#ffcd75' },
+  missile: { name: 'MISSILE', desc: 'A ROCKET WITH A BIG BANG', type: 'blast', kind: 'missile', tier: 0, price: 0, dmg: 4, cd: 2.4, speed: 70, life: 2.8, color: '#ffcd75', ammo: { pack: 5, price: 200 } },
+  homing: { name: 'HOMING MISSILE', desc: 'HOLD YOUR AIM 3 SECONDS TO LOCK. THEN IT CHASES', type: 'blast', kind: 'homing', tier: 0, price: 0, dmg: 4, cd: 3.2, speed: 72, life: 5, color: '#ffcd75', ammo: { pack: 1, price: 200 } },
+  scrap: { name: 'SCRAP BOMB', desc: 'BURSTS INTO A CLOUD OF SCRAP ROUND YOU THAT STOPS MISSILES - YOURS TOO', type: 'kinetic', kind: 'scrap', tier: 0, price: 0, dmg: 0, cd: 3, speed: 60, life: 0.22, color: '#94b0c2', ammo: { pack: 1, price: 150 } },
+  cluster: { name: 'CLUSTER BOMB', desc: 'BURSTS INTO SIX SMALLER BOMBS', type: 'blast', kind: 'cluster', tier: 1, price: 0, dmg: 1.5, cd: 4, speed: 65, life: 0.9, color: '#ef7d57', ammo: { pack: 1, price: 260 } },
+  torpedo: { name: 'TORPEDO', desc: 'SLOW AND HUGE. GOES THROUGH SHIELDS', type: 'blast', kind: 'torpedo', tier: 2, price: 0, dmg: 8, cd: 6, speed: 48, life: 5, color: '#f4f4f4', ammo: { pack: 1, price: 400 } },
+  // guns: bought once, they never run out
+  cannon: { name: 'CANNON', desc: 'WEAK. OVERHEATS AFTER FIVE SHOTS', type: 'kinetic', kind: 'shot', tier: 0, price: 160, dmg: 1, cd: 0.28, speed: 160, life: 1.1, color: '#a7f070', heat: 0.2 },
+  scatter: { name: 'SCATTER GUN', desc: 'FIVE PELLETS IN A FAN. SHORT RANGE', type: 'kinetic', kind: 'spread', tier: 0, price: 220, dmg: 0.8, cd: 1.1, speed: 120, life: 0.6, color: '#f4f4f4' },
+  flame: { name: 'FIRE CANNON', desc: 'SETS SHIPS ON FIRE FOR A WHILE', type: 'fire', kind: 'shot', tier: 0, price: 260, dmg: 0.5, cd: 0.9, speed: 75, life: 1.6, color: '#ef7d57' },
   mine: { name: 'MINES', desc: 'DROPPED BEHIND YOU. WAITS FOR A SHIP', type: 'blast', kind: 'mine', tier: 0, price: 240, dmg: 5, cd: 3, speed: 0, life: 20, color: '#b13e53' },
-  laser: { name: 'LASER CANNON', desc: 'FAST BEAM, GREAT HULL DAMAGE', type: 'laser', kind: 'shot', tier: 1, price: 520, dmg: 3, cd: 0.9, speed: 460, life: 0.45, color: '#ff77a8' },
-  ion: { name: 'ION BLASTER', desc: 'SLOWS ENGINES AND DRAINS SHIELDS', type: 'ion', kind: 'shot', tier: 1, price: 480, dmg: 1, cd: 0.7, speed: 230, life: 0.7, color: '#73eff7' },
-  homing: { name: 'HOMING MISSILE', desc: 'TURNS TO CHASE THE NEAREST SHIP', type: 'blast', kind: 'homing', tier: 1, price: 620, dmg: 3, cd: 3.2, speed: 95, life: 4.2, color: '#ffcd75' },
-  cluster: { name: 'CLUSTER BOMB', desc: 'BURSTS INTO SIX SMALLER BOMBS', type: 'blast', kind: 'cluster', tier: 1, price: 700, dmg: 1.5, cd: 4, speed: 130, life: 0.5, color: '#ef7d57' },
-  emp: { name: 'EMP CANNON', desc: 'KNOCKS OUT WEAPONS, SHIELD, RADAR', type: 'emp', kind: 'shot', tier: 2, price: 800, dmg: 0, cd: 2.5, speed: 170, life: 0.9, color: '#41a6f6' },
-  torpedo: { name: 'TORPEDO', desc: 'SLOW AND HUGE. GOES THROUGH SHIELDS', type: 'blast', kind: 'torpedo', tier: 2, price: 950, dmg: 8, cd: 6, speed: 110, life: 3.5, color: '#f4f4f4' },
+  laser: { name: 'LASER CANNON', desc: 'FAST BEAM, GREAT HULL DAMAGE', type: 'laser', kind: 'shot', tier: 1, price: 520, dmg: 3, cd: 0.9, speed: 220, life: 0.9, color: '#ff77a8' },
+  ion: { name: 'ION BLASTER', desc: 'SLOWS ENGINES AND DRAINS SHIELDS', type: 'ion', kind: 'shot', tier: 1, price: 480, dmg: 1, cd: 0.7, speed: 110, life: 1.4, color: '#73eff7' },
+  emp: { name: 'EMP CANNON', desc: 'KNOCKS OUT WEAPONS, SHIELD, RADAR', type: 'emp', kind: 'shot', tier: 2, price: 800, dmg: 0, cd: 2.5, speed: 85, life: 1.8, color: '#41a6f6' },
   rail: { name: 'RAILGUN', desc: 'HITS AT ONCE, A LONG WAY OFF', type: 'kinetic', kind: 'rail', tier: 2, price: 1100, dmg: 5, cd: 3, speed: 0, life: 0.15, color: '#a7f070' },
   arc: { name: 'ARC CASTER', desc: 'LIGHTNING THAT JUMPS BETWEEN SHIPS', type: 'ion', kind: 'arc', tier: 3, price: 1400, dmg: 2, cd: 1.6, speed: 0, life: 0.15, color: '#73eff7' },
 };
 export const WEAPON_IDS = Object.keys(WEAPONS) as WeaponId[];
+/** The kinds of missile the MISSILE CANNON can be loaded with, and the guns that can be bought as weapons of their own. */
+export const AMMO_IDS = WEAPON_IDS.filter((id) => !!WEAPONS[id].ammo);
+export const GUN_IDS = WEAPON_IDS.filter((id) => !WEAPONS[id].ammo && id !== 'launcher');
+/** The most weapons a ship can own (armed in its bays, or stowed), and the most of one kind of missile it can carry. */
+export const MAX_WEAPONS = 6, MAX_AMMO = 30;
 export type AugId = 'plate' | 'sink' | 'mirror' | 'ground';
 /** Shield augments: with one fitted, a raised shield stops that kind of damage outright instead of only halving it. */
 export const AUGMENTS: Record<AugId, { name: string; desc: string; stops: DmgType[]; tier: number; price: number }> = {

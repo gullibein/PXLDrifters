@@ -1,13 +1,13 @@
 // Overlay screens shared by all modes: event dialog, star map, ship/crew screen.
-import { g, view, rect, text, wrap, panel, button, buttonWrap, bar, draw, outline, hot, focused, press, ui, narrow, PAL } from '../core/gfx';
+import { g, view, rect, text, wrap, panel, button, buttonWrap, bar, draw, outline, hot, focused, press, ui, narrow, big, PAL } from '../core/gfx';
 import { pressed, input, setTouchBtns } from '../core/input';
 import { sfx, audio } from '../core/audio';
 import { game, Mode, removeMode, enterSystem, toast, save, push, progress } from '../game';
 import { EvNode, jumpEvent } from '../events';
 import { BASE_JUMP, JUMP_PER_ENGINE, STAR_TYPES, SystemDef } from '../gen';
-import { PARTS, PART_IDS, RES, RES_IDS, SKILLS, SKILL_NAME, SKILL_SHORT, SPECIES, MAX_PART, Skill } from '../data';
-import { SHIP_JOBS, cargoCap, cargoUsed, maxFuel, maxHull, Crew } from '../state';
-import { portrait } from '../art';
+import { PARTS, PART_IDS, RES, RES_IDS, SKILLS, SKILL_NAME, SKILL_SHORT, SPECIES, MAX_PART, Skill, WEAPONS, AMMO_IDS } from '../data';
+import { SHIP_JOBS, cargoCap, cargoUsed, maxFuel, maxHull, Crew, weaponBays, launcherCharge, shieldTime, ammoOf } from '../state';
+import { portrait, shipFacing } from '../art';
 import { resetSpace } from './space';
 
 // ---------------------------------------------------------------- event dialog
@@ -198,17 +198,68 @@ export function shipScreen(): Mode {
       const W = view.w, H = view.h, st = game.st, slim = narrow();
       const w = Math.min(316, W - 4), h = slim ? H - 4 : Math.min(176, H - 4), x = Math.floor((W - w) / 2), y = Math.floor((H - h) / 2);
       rect(0, 0, W, H, 'rgba(12,13,24,0.6)');
-      panel(x, y, w, h, 'YOUR SHIP');
+      panel(x, y, w, h, 'SHIP CONTROL');
       ui.nav = true;
       // tabs sit in the title bar normally, on their own row in a narrow view
-      const tabW = slim ? Math.floor((w - 16) / 3) : 0;
-      ['CREW', 'SHIP', 'CARGO'].forEach((name, i) => {
-        const hit = slim ? button(x + 6 + i * (tabW + 2), y + 15, tabW, 12, name, { on: tab === i }) : button(x + 70 + [0, 42, 84][i], y + 2, i === 2 ? 46 : 40, 11, name, { on: tab === i });
+      const tabW = slim ? Math.floor((w - 18) / 4) : 0;
+      // (shorter names where four have to fit across a phone)
+      (slim ? ['WEAPON', 'CREW', 'SYSTEM', 'CARGO'] : ['WEAPONS', 'CREW', 'SYSTEMS', 'CARGO']).forEach((name, i) => {
+        const hit = slim ? button(x + 6 + i * (tabW + 2), y + 15, tabW, 12, name, { on: tab === i }) : button(x + 82 + [0, 48, 82, 130][i], y + 2, [46, 32, 46, 34][i], 11, name, { on: tab === i });
         if (hit) { tab = i; sfx('ui'); }
       });
       if (button(x + w - 44, y + 2, 42, 11, 'CLOSE')) removeMode(self);
       const top = y + (slim ? 32 : 18), inner = w - 12;
       if (tab === 0) {
+        // ---- the ship from above, how it is doing, which weapons are armed and what the missile cannon is loaded with
+        const sh = st.ship, bays = weaponBays(st), bw = slim ? 52 : 60, pitch = 10;
+        const pic = big(shipFacing(-Math.PI / 2));
+        rect(x + 6, top, bw, bw, PAL.k); outline(x + 6, top, bw, bw, PAL.e);
+        draw(pic, x + 6 + Math.floor((bw - pic.width) / 2), top + Math.floor((bw - pic.height) / 2));
+        // the weapon bays, as lamps under the picture: lit for an armed weapon, dark for a bay with nothing in it
+        const lampY = top + bw + 3;
+        text('BAYS', x + 6, lampY, PAL.s);
+        for (let i = 0; i < 4; i++) { const lx = x + 34 + i * 7; if (i < bays) rect(lx, lampY, 5, 7, i < st.armed.length ? PAL.l : PAL.e); else outline(lx, lampY, 5, 7, PAL.e); }
+        const stats: [string, string, string][] = [
+          ['HULL', `${Math.ceil(sh.hull)}/${maxHull(st)}`, sh.hull < maxHull(st) * 0.35 ? PAL.r : PAL.w],
+          ['FUEL', `${Math.floor(sh.fuel)}/${maxFuel(st)}`, sh.fuel < 3 ? PAL.r : PAL.w],
+          ['SHIELD', shieldTime(st).toFixed(1) + 'S', PAL.w],
+          ['CHARGE', launcherCharge(st).toFixed(1) + 'S', PAL.w],
+          ['CREDITS', '~' + Math.floor(st.credits), PAL.y],
+        ];
+        // (beside the picture in a narrow view, under it otherwise)
+        const sx = slim ? x + 6 + bw + 6 : x + 6, sy = slim ? top + 1 : lampY + 12, sw = slim ? inner - bw - 6 : 88;
+        stats.forEach(([k, v, c], i) => { text(k, sx, sy + i * 9, PAL.s); text(v, sx + Math.min(sw, 96), sy + i * 9, c, 2); });
+        const cx = slim ? x + 6 : x + 6 + 100, cw = slim ? inner : inner - 100;
+        let ry = slim ? lampY + 12 : top, tip = '';
+        const head = (label: string) => { if (ry > top) rect(cx, ry - 2, cw, 1, PAL.d); text(label, cx, ry, PAL.y); ry += 9; };
+        head(`WEAPONS ARMED ${st.armed.length}/${bays}`);
+        for (const id of st.weapons) {
+          const wp = WEAPONS[id], at = st.armed.indexOf(id), on = at >= 0, noBay = !on && st.armed.length >= bays, last = on && st.armed.length <= 1;
+          // (an armed weapon shows the number key that picks it in a fight)
+          text(on ? String(at + 1) : '-', cx, ry + 1, on ? PAL.l : PAL.d);
+          text(wp.name, cx + 9, ry + 1, on ? PAL.w : PAL.s);
+          if (button(cx + cw - 44, ry, 44, 9, on ? 'ARMED' : 'ARM', { on, off: noBay || last })) {
+            if (on) st.armed.splice(at, 1); else st.armed.push(id);
+            sfx('ui');
+          }
+          if (hot(cx, ry, cw, pitch - 1)) tip = noBay ? 'NO FREE BAY. DISARM ANOTHER WEAPON FIRST, OR ADD A GUN BAY AT A SHIPYARD' : last ? wp.desc + '. ONE WEAPON MUST STAY ARMED' : wp.desc;
+          ry += pitch;
+        }
+        ry += 3;
+        head('IN THE MISSILE CANNON');
+        for (const id of AMMO_IDS) {
+          const n = ammoOf(st, id), wp = WEAPONS[id], on = st.loaded === id;
+          if (!n && !on) continue; // (kinds you have none of are left out)
+          text(String(n), cx + 11, ry + 1, n ? PAL.l : PAL.r, 2);
+          text(wp.name, cx + 15, ry + 1, on ? PAL.w : PAL.s);
+          if (button(cx + cw - 44, ry, 44, 9, on ? 'LOADED' : 'LOAD', { on, off: !n && !on })) { st.loaded = id; sfx('ui'); }
+          if (hot(cx, ry, cw, pitch - 1)) tip = wp.desc;
+          ry += pitch;
+        }
+        if (!AMMO_IDS.some((id) => ammoOf(st, id) > 0)) tip ||= 'NO MISSILES LEFT! STATIONS SELL THEM UNDER ARMS';
+        tip ||= 'THE MISSILE CANNON TAKES ' + launcherCharge(st).toFixed(1) + ' SECONDS TO CHARGE. A BETTER REACTOR MAKES IT FASTER';
+        { const lines = wrap(tip, cw).slice(0, 3), ty = y + h - 3 - lines.length * 9; if (ry <= ty) lines.forEach((l, i) => text(l, cx, ty + i * 9, PAL.s)); }
+      } else if (tab === 1) {
         const crew = st.crew, cols = cardCols(w), gap = 4, cw = Math.floor((inner - gap * (cols - 1)) / cols);
         const maxOff = Math.max(0, crew.length - cols);
         off = Math.max(0, Math.min(maxOff, off));
@@ -236,7 +287,7 @@ export function shipScreen(): Mode {
             sfx('ui');
           }
         });
-      } else if (tab === 1) {
+      } else if (tab === 2) {
         let ry = top, tip = '';
         const status = [`HULL ${Math.ceil(st.ship.hull)}/${maxHull(st)}`, `FUEL ${Math.floor(st.ship.fuel)}/${maxFuel(st)}`, `~${Math.floor(st.credits)}`];
         if (st.blueprints && !slim) status.push(`BLUEPRINTS ${st.blueprints}`); // (a wide panel has no room for a line of its own)

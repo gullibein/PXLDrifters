@@ -1,6 +1,6 @@
 // Shared runtime: current save, the generated galaxy, the mode stack and toasts.
 import { SystemDef, SystemFull, genGalaxy, genSystem, defaultCell, siteKey } from './gen';
-import { GameState, saveGame, checkObjective, maxFuel } from './state';
+import { GameState, saveGame, checkObjective, maxFuel, fixLoadout } from './state';
 import { sfx } from './core/audio';
 import { PART_IDS, OBJECTIVES } from './data';
 import { PAL } from './core/gfx';
@@ -21,8 +21,8 @@ export const game = {
   toasts: [] as { msg: string; t: number; color: string }[],
   storageOk: true,
   dbg: {} as Record<string, unknown>, // hooks for automated play-tests only
-  /** set by the title screen: called when a practice fight ends */
-  arenaEnd: null as null | ((won: boolean) => void),
+  /** a screen with something of its own along the bottom sets this each frame: the line the toasts stack up from */
+  toastBase: 0,
 };
 
 export function push(m: Mode) {
@@ -62,6 +62,8 @@ export function startGame(st: GameState) {
   for (const p of PART_IDS) st.ship.parts[p] ??= 1; // parts added since this save was made
   st.ship.fuel = Math.min(st.ship.fuel, maxFuel(st)); // (the tank may be smaller than it was)
   migrate(st);
+  st.augments ??= [];
+  fixLoadout(st);
   game.sys = genSystem(game.galaxy[st.sys]);
 }
 /** v1 saves predate planet maps and the bigger star systems: move old bases onto the map. */
@@ -85,7 +87,6 @@ function migrate(st: GameState) {
   st.objDone ??= [];
   st.lifeLog ??= [];
   st.orbit ??= null;
-  st.weapons ??= ['cannon'];
   st.augments ??= [];
   st.v = 2;
 }

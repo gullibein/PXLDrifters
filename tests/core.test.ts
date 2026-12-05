@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { genGalaxy, genSystem, genTerrain, genPlanetMap, siteAt, siteDef, siteFromKey, defaultCell, BASE_JUMP, JUMP_PER_ENGINE, T, TW, TH, MW, MH, REGION, SEA_ROW, SURFACE_Y, tempAt, isSolid, stationPrices, PlanetDef, Site } from '../src/gen';
-import { newGame, addCargo, cargoCap, cargoUsed, planetSave, checkObjective, upgradeCost, suitRange, jetBurn, maxFuel, o2Cap, drillSpeed, zapper, weaponBays, shieldTime, shieldRecharge } from '../src/state';
-import { PartId, WEAPONS, WEAPON_IDS, AUGMENTS, AUG_IDS } from '../src/data';
+import { newGame, addCargo, cargoCap, cargoUsed, planetSave, checkObjective, upgradeCost, suitRange, jetBurn, maxFuel, o2Cap, drillSpeed, zapper, weaponBays, shieldTime, shieldRecharge, launcherCharge, ammoOf, fixLoadout } from '../src/state';
+import { PartId, WEAPONS, WEAPON_IDS, GUN_IDS, AMMO_IDS, AUGMENTS, AUG_IDS } from '../src/data';
 import { colonyInfo, colonyStep, colonyCatchUp } from '../src/colony';
 import { RES, RES_IDS } from '../src/data';
 import { ALIENS, ALIEN_KINDS } from '../src/aliens';
@@ -194,24 +194,63 @@ describe('hills, temperature and volcanoes', () => {
     expect(100 / burns[0]).toBeLessThan(1.2); // barely a hop
     expect(100 / burns[3]).toBeGreaterThan(6);
   });
-  test('weapons: a weak cannon to start with, a handful sold at home, the rest further out', () => {
+  test('weapons: only a missile cannon to start with, and missiles that have to be bought', () => {
     const st = newGame('X');
-    expect(st.weapons).toEqual(['cannon']);
+    expect(st.weapons).toEqual(['launcher']);
+    expect(st.armed).toEqual(['launcher']);
+    expect(st.loaded).toBe('missile');
+    expect(ammoOf(st, 'missile')).toBeGreaterThan(0);
+    expect(ammoOf(st, 'homing')).toBe(0);
     expect(st.augments).toEqual([]);
-    expect(weaponBays(st)).toBe(1);
+    expect(weaponBays(st)).toBe(1); // room for one weapon...
+    st.ship.parts.weapon = 4;
+    expect(weaponBays(st)).toBe(4); // ...and for four in the end
+    st.ship.parts.weapon = 1;
+    expect(WEAPONS.missile.ammo).toEqual({ pack: 5, price: 200 });
+    expect(WEAPONS.homing.ammo).toEqual({ pack: 1, price: 200 });
+    expect(WEAPONS.scrap.ammo).toBeDefined();
+    // the cannon is slow to charge until the reactor is upgraded
+    expect(launcherCharge(st)).toBeGreaterThanOrEqual(3.5);
+    st.ship.parts.reactor = 4;
+    expect(launcherCharge(st)).toBeLessThan(2);
     expect(shieldTime(st)).toBeCloseTo(1); // the first shield: about a second up...
     expect(shieldRecharge(st)).toBeCloseTo(3); // ...and about three to recharge
     expect(Math.round(1 / WEAPONS.cannon.heat!)).toBe(5); // the cannon overheats after five shots
-    const atHome = WEAPON_IDS.filter((w) => WEAPONS[w].tier === 0);
-    expect(atHome.length).toBeGreaterThanOrEqual(3);
-    expect(atHome.length).toBeLessThanOrEqual(6);
+    expect(GUN_IDS).not.toContain('launcher');
+    for (const id of AMMO_IDS) expect(GUN_IDS).not.toContain(id);
+    expect(GUN_IDS.filter((w) => WEAPONS[w].tier === 0).length).toBeGreaterThanOrEqual(3);
     expect(WEAPON_IDS.length).toBeGreaterThanOrEqual(12);
-    for (const w of ['flame', 'laser', 'emp', 'ion', 'missile', 'homing', 'cluster', 'mine', 'torpedo'] as const) expect(WEAPONS[w]).toBeDefined();
+    for (const w of ['flame', 'laser', 'emp', 'ion', 'missile', 'homing', 'cluster', 'mine', 'torpedo', 'scrap'] as const) expect(WEAPONS[w]).toBeDefined();
     // every kind of damage but plain kinetic has an augment that stops it
     for (const t of ['laser', 'fire', 'emp', 'ion', 'blast'] as const) expect(AUG_IDS.some((a) => AUGMENTS[a].stops.includes(t))).toBe(true);
     st.ship.parts.shield = 4;
     expect(shieldTime(st)).toBeGreaterThan(3);
     expect(shieldRecharge(st)).toBeLessThan(2);
+  });
+  test('loadout: old saves get the missile cannon, and no more is armed than there are bays', () => {
+    const st = newGame('X');
+    // a save from before the missile cannon: guns and missile weapons side by side, nothing about ammunition
+    st.weapons = ['cannon', 'homing', 'laser', 'torpedo'];
+    for (const k of ['armed', 'ammo', 'loaded']) delete (st as unknown as Record<string, unknown>)[k];
+    fixLoadout(st);
+    expect(st.weapons).toEqual(['launcher', 'cannon', 'laser']);
+    expect(ammoOf(st, 'missile')).toBeGreaterThanOrEqual(10);
+    expect(ammoOf(st, 'homing')).toBe(3);
+    expect(ammoOf(st, 'torpedo')).toBe(3);
+    expect(st.armed).toEqual(['launcher']); // one bay
+    expect(st.loaded).toBe('missile');
+    st.ship.parts.weapon = 3;
+    st.armed = ['cannon', 'laser', 'launcher', 'cannon', 'rail'];
+    fixLoadout(st);
+    expect(st.armed).toEqual(['cannon', 'laser', 'launcher']); // (no doubles, nothing you do not own)
+    // the last missile of a kind gone: the cannon is loaded with a kind there is some of
+    st.ammo.missile = 0;
+    fixLoadout(st);
+    expect(st.loaded).toBe('homing');
+    // running it again changes nothing
+    const before = JSON.stringify([st.weapons, st.armed, st.ammo, st.loaded]);
+    fixLoadout(st);
+    expect(JSON.stringify([st.weapons, st.armed, st.ammo, st.loaded])).toBe(before);
   });
   test('starting equipment is poor and every level of it is better than the last', () => {
     const st = newGame('X');
