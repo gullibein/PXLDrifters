@@ -11,6 +11,10 @@ export interface Mode {
   resume?(): void;
   update(dt: number): void;
   draw(): void;
+  /** Can the game be paused here? (Not while the screen has something of its own for ESC to close.) */
+  canPause?(): boolean;
+  /** which page of the help belongs to this screen */
+  help?: string;
 }
 
 export const game = {

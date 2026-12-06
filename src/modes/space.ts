@@ -9,6 +9,7 @@ import { addCargo, cargoCap, cargoUsed, maxHull, maxFuel, sysSave, shipCrew, giv
 import { ResId, OBJECTIVES, MAX_AMMO } from '../data';
 import { shipFacing, pirateFacing, rocketFacing, wreckSprite, stationSprite, planetSprite, starSprite, asteroidSprite, resIcon } from '../art';
 import { galaxyMap, shipScreen, dialog } from './screens';
+import { pauseButton } from './pause';
 import { stationMode } from './station';
 import { planetMode } from './planet';
 import { descentMode } from './descent';
@@ -181,6 +182,8 @@ function landOn(p: PlanetDef) {
 }
 
 export const spaceMode: Mode = {
+  canPause: () => true,
+  help: 'space',
   enter() {
     if (loadedSys !== game.sys.def.id) loadSystem();
     const st = game.st;
@@ -304,7 +307,7 @@ export const spaceMode: Mode = {
       const dC = Math.hypot(sh.x, sh.y);
       if (dC > sys.radius) {
         sh.vx -= (sh.x / dC) * 120 * dt; sh.vy -= (sh.y / dC) * 120 * dt;
-        if (edgeWarn <= 0) { toast('EDGE OF THE SYSTEM - PRESS M TO JUMP AWAY', PAL.y); edgeWarn = 8; }
+        if (edgeWarn <= 0) { toast('EDGE OF THE SYSTEM - OPEN THE MAP TO JUMP AWAY', PAL.y); edgeWarn = 8; }
       }
       if (dC < sys.star.r + 30) {
         sh.hull -= 3 * dt;
@@ -637,6 +640,7 @@ export const spaceMode: Mode = {
     text('FUEL', 68, 3, sh.fuel < 3 && Math.floor(st.time * 3) % 2 ? PAL.r : PAL.s); bar(94, 3, 26, 6, sh.fuel / maxFuel(st), sh.fuel < 3 ? PAL.r : PAL.o);
     text(`CARGO ${cargoUsed(st)}/${cargoCap(st)}`, narrow ? 3 : 126, narrow ? 13 : 3, cargoUsed(st) >= cargoCap(st) ? PAL.y : PAL.w);
     text(`~${Math.floor(st.credits)}`, narrow ? 87 : 210, narrow ? 13 : 3, PAL.y);
+    pauseButton(W - 69, 1);
     if (button(W - 56, 1, 24, 10, 'MAP')) push(galaxyMap());
     if (button(W - 30, 1, 28, 10, 'SHIP')) push(shipScreen());
     const goal = st.arena ? [] : wrap('> ' + OBJECTIVES[st.obj], W - 6);
@@ -669,7 +673,7 @@ export const spaceMode: Mode = {
     const py = orbNow ? Math.min(Math.round(H / 2 + orbR + 9), H - 18) : H / 2 + 22;
     if (orbNow && banner <= 0) text('ORBITING ' + (orbNow.kind === 'station' ? sys.station!.name : sys.planets[orbNow.i].name), W / 2, Math.max(bannerY, Math.round(H / 2 - orbR - 16)), PAL.w, 1, true);
     if (prompt) {
-      const label = (touch.on ? '' : 'E: ') + prompt.label, w = Math.min(W - 8, textW(label) + 10);
+      const label = prompt.label, w = Math.min(W - 8, textW(label) + 10);
       if (button(W / 2 - w / 2, py, w, 13, label)) prompt.act();
     }
     if (tooFast && Math.floor(st.time * 3) % 2) text('TOO FAST TO ORBIT - SLOW DOWN', W / 2, bannerY + (banner > 0 ? 32 : 0), PAL.y, 1, true);
@@ -694,7 +698,7 @@ export const spaceMode: Mode = {
       // how to fly: under the ship, clear of the gauges, the minimap and the touch buttons
       const tips = touch.on
         ? ['SWIPE SIDEWAYS TO TURN', 'HOLD TWO FINGERS TO THRUST', laser ? 'THE MINING LASER CUTS ROCKS BY ITSELF' : 'MISSILE BLOWS UP A ROCK FOR ITS ORE', 'DRIFT SLOWLY UP TO A PLANET OR STATION TO ORBIT IT']
-        : ['TURN: A/D   THRUST: W   BRAKE: S', laser ? 'MINING LASER: SPACE   MISSILE: X' : 'SPACE: A MISSILE BLOWS A ROCK UP FOR ORE', 'M: STAR MAP   TAB: SHIP CONTROL', 'DRIFT SLOWLY UP TO A PLANET OR STATION TO ORBIT IT'];
+        : [laser ? 'THE MINING LASER CUTS ROCKS FOR THEIR ORE' : 'A MISSILE BLOWS UP A ROCK FOR ITS ORE', 'DRIFT SLOWLY UP TO A PLANET OR STATION TO ORBIT IT', 'PAUSE THE GAME FOR HELP'];
       // (the minimap takes the right-hand end of the bottom of the screen, so the lines keep to the left of it)
       const help = tips.flatMap((l) => wrap(l, W - 62));
       const y0 = Math.max(H / 2 + 14, low - 4 - help.length * 10);

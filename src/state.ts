@@ -10,7 +10,9 @@ export interface Crew {
   job: string; // ship: helm|shields|weapons|engines ; colony: structure id ; '' = idle
 }
 export interface Struct { id: number; type: StructId; x: number; y: number }
-export interface PlanetSave { tiles: Record<number, number>; structs: Struct[]; store: Bag; air: number; lastT: number; acc: number; nextId: number; legacy?: boolean }
+export interface PlanetSave { tiles: Record<number, number>; structs: Struct[]; store: Bag; air: number; lastT: number; acc: number; nextId: number; legacy?: boolean; lost?: LostPack[] }
+/** A backpack left lying where its owner fell: (x, y) is the spot on the ground under it, in pixels of that site's terrain. */
+export interface LostPack { x: number; y: number; bag: Bag }
 export interface SysSave { ast: number[]; wrecks: number[]; pirates: number[]; hired: number[] }
 export interface GameState {
   v: number; seed: string; time: number; credits: number; cargo: Bag;

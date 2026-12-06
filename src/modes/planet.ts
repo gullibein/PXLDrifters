@@ -7,7 +7,8 @@ import { RNG, hash2 } from '../core/rng';
 import { game, Mode, push, removeMode, toast, save, progress } from '../game';
 import { PlanetDef, genTerrain, planetPos, tempAt, STORM_TEMP, T, TW, TH, TILE, TILE_INFO, SEA_ROW, isSolid } from '../gen';
 import { Bag, RES, RES_IDS, ResId, STRUCTS, STRUCT_IDS, StructId, OBJECTIVES, MAX_PART, PARTS, PartId } from '../data';
-import { addCargo, bagText, bagTotal, cargoCap, cargoUsed, o2Cap, packCap, planetSave, suitRange, jetBurn, jetLift, jetCharge, drillSpeed, zapper, hasZapper, Struct, explorerOf, giveXp } from '../state';
+import { addCargo, bagText, bagTotal, cargoCap, cargoUsed, o2Cap, packCap, planetSave, suitRange, jetBurn, jetLift, jetCharge, drillSpeed, zapper, hasZapper, Struct, explorerOf, giveXp, LostPack } from '../state';
+import { pauseButton, pauseMode } from './pause';
 import { colonyCatchUp, colonyInfo, colonyStep, colonists } from '../colony';
 import { astronaut, BIOMES, AIRLESS, hills, landerSprite, LANDER_W, LANDER_H, LANDER_JETS, suitColor, structSprite, tileSet, chip, treeSprite, creatureSprite } from '../art';
 import { dialog, crewRow, shipScreen } from './screens';
@@ -83,6 +84,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   const grav = 320 * def.gravity;
   const pl = { x: shipTx * 8 + 5, y: shipGY * 8 - PH, vx: 0, vy: 0, face: 1, ground: false, hp: 100, o2: o2Cap(st), jet: 100, walk: 0, hurt: 0, zapCd: 0 };
   let pack: Bag = {};
+  const safeSpot = { x: pl.x + 3, y: pl.y + PH }; // the last place she stood on solid ground (where a pack lost to lava ends up)
   let digKey = -1, digT = 0, digNeed = 1;
   let packFullShown = false;
   let zapsFired = 0;
@@ -208,12 +210,52 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
     save();
   }
 
-  function rescue() {
+  /** Where something let go at (x, y) comes to rest: on the first solid ground below. Nothing comes to rest in lava. */
+  const settle = (x: number, y: number) => {
+    const tx = Math.max(0, Math.min(TW - 1, Math.floor(x / 8)));
+    let ty = Math.max(0, Math.min(TH - 2, Math.floor(y / 8)));
+    while (ty > 0 && isSolid(tileAt(tx, ty))) ty--;
+    while (ty < TH - 2 && !isSolid(tileAt(tx, ty + 1))) ty++;
+    return tileAt(tx, ty) === T.LAVA ? null : { x: tx * 8 + 4, y: (ty + 1) * 8 };
+  };
+  /** The backpack is left lying where its owner fell, and stays there (it is saved with this place) until it is fetched. */
+  function dropPack(): boolean {
+    if (!packN()) return false;
+    const at = settle(pl.x + 3, pl.y + PH - 1) ?? settle(safeSpot.x, safeSpot.y - 1) ?? { x: safeSpot.x, y: safeSpot.y };
+    const lost = (ps.lost ??= []), heap = lost.find((l) => Math.abs(l.x - at.x) < 8 && Math.abs(l.y - at.y) < 8);
+    if (heap) for (const r of RES_IDS) { if (pack[r]) heap.bag[r] = (heap.bag[r] ?? 0) + pack[r]!; }
+    else lost.push({ x: at.x, y: at.y, bag: pack });
     pack = {};
+    return true;
+  }
+  /** Walking over a lost backpack: everything in it that fits goes back on her back. */
+  function takeBack(l: LostPack) {
+    let room = packCap(st) - packN(), got = 0;
+    for (const r of RES_IDS) {
+      const n = Math.min(l.bag[r] ?? 0, room);
+      if (n <= 0) continue;
+      pack[r] = (pack[r] ?? 0) + n; l.bag[r] = l.bag[r]! - n; room -= n; got += n;
+    }
+    if (bagTotal(l.bag) <= 0) { toast('YOU HAVE YOUR BACKPACK BACK!', PAL.l); sfx('good'); }
+    else if (got) { toast('THAT IS ALL YOU CAN CARRY: THE REST WAITS HERE', PAL.y); sfx('pick'); }
+    else toast('NO ROOM FOR WHAT IS IN THE LOST BACKPACK: UNLOAD FIRST', PAL.y, 8);
+  }
+  /** the lost backpack, standing on the ground at (x, y) on the screen */
+  const drawPack = (x: number, y: number) => {
+    rect(x - 1, y - 8, 3, 1, PAL.k); // the strap
+    rect(x - 3, y - 7, 7, 7, PAL.k);
+    rect(x - 2, y - 6, 5, 5, PAL.o); rect(x - 2, y - 6, 5, 2, PAL.y); rect(x, y - 4, 1, 1, PAL.k);
+  };
+  game.dbg.lost = () => ps.lost ?? [];
+  game.dbg.rescue = () => rescue();
+
+  function rescue() {
+    const left = dropPack();
     pl.x = outX(); pl.y = shipGY * 8 - PH; pl.vx = pl.vy = 0; pl.hp = lastHp = 100; pl.o2 = o2Cap(st); pl.jet = 100;
     st.credits = Math.max(0, st.credits - 20);
     sfx('bad');
-    toast('RESCUED! BACKPACK LOST. -20 CREDITS', PAL.o);
+    toast(left ? 'RESCUED! -20 CREDITS. YOUR BACKPACK LIES WHERE YOU FELL' : 'RESCUED! -20 CREDITS', PAL.o);
+    save();
   }
 
   // ---- building
@@ -388,6 +430,8 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   }
 
   const self: Mode = {
+    canPause: () => ui === 'none',
+    get help() { return ld ? 'landing' : 'planet'; },
     update(dt) {
       st.time += dt; time += dt;
       camFrac += ((ld ? (ld.up ? (ld.sat ? 0.5 : 0.64) : 0.34) : 0.5) - camFrac) * Math.min(1, dt * 2.5);
@@ -403,7 +447,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
             const f = gest.pts[0], sx = f.x - f.sx;
             if (Math.abs(sx) > SWIPE_MIN_PT / view.scale) { if (sx < 0) L = true; else R = true; }
           }
-          if (ld.sat && (pressed('KeyE', 'Enter', 'Escape') || wantUse)) stepOut();
+          if (ld.sat && (pressed('KeyE', 'Enter') || wantUse)) stepOut();
           else landingStep(dt, L, R, J);
           wantUse = false;
         } else {
@@ -598,6 +642,18 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
 
       wild.update(dt);
       worms.update(dt);
+      // a lost backpack lies where it fell (and drops further if the ground under it is dug away): walking over it takes it back
+      if (pl.ground && tileAt(Math.floor((pl.x + 3) / 8), Math.floor((pl.y + PH - 1) / 8)) !== T.LAVA) { safeSpot.x = pl.x + 3; safeSpot.y = pl.y + PH; }
+      if (ps.lost) {
+        for (const l of ps.lost) {
+          const ty = Math.floor(l.y / 8);
+          if (ty < TH - 1 && !isSolid(tileAt(Math.floor(l.x / 8), ty))) l.y += 70 * dt;
+          else l.y = ty * 8;
+          if (Math.abs(pl.x + 3 - l.x) < 7 && pl.y + PH > l.y - 8 && pl.y < l.y) takeBack(l);
+        }
+        ps.lost = ps.lost.filter((l) => bagTotal(l.bag) > 0);
+        if (!ps.lost.length) delete ps.lost;
+      }
       // standing close to a creature logs its kind (the LIFE tab of the INFO panel lists what has been logged)
       for (const c of crits) {
         if (c.hp <= 0 || st.lifeLog.includes(lifeKey(c.lf)) || Math.hypot(c.x + c.w / 2 - pl.x - 3, c.y + c.h / 2 - pl.y - 4) > LOG_RANGE) continue;
@@ -827,6 +883,13 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       // creatures, player
       wild.draw(camX, camY, time);
       worms.draw(camX, camY, time, W, H);
+      for (const l of ps.lost ?? []) {
+        const x = Math.round(l.x - camX), y = Math.round(l.y - camY);
+        drawPack(x, y);
+        // (a small arrow bobs over it, so it is not taken for a rock)
+        const ay = y - 13 - (Math.floor(time * 3) % 2);
+        rect(x - 2, ay, 5, 1, PAL.y); rect(x - 1, ay + 1, 3, 1, PAL.y); rect(x, ay + 2, 1, 1, PAL.y);
+      }
       const stepping = outT > 0 && outT <= 0.8 && pl.x !== outX();
       if (!ld && outT <= 0.8 && (pl.hurt <= 0 || Math.floor(time * 14) % 2)) draw(astronaut((pl.ground && pl.vx) || stepping ? 1 + (Math.floor(pl.walk) % 2) : 0, pl.face < 0, suit), pl.x - camX - (pl.face < 0 ? 1 : 0), pl.y - camY);
       for (const z of zaps) rect(z.x - camX - 2, z.y - camY, 4, 1, PAL.a);
@@ -910,12 +973,13 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
           text('FUEL', 3, 3, ld.fuel < 20 && Math.floor(time * 4) % 2 ? PAL.r : PAL.o); bar(29, 3, 30, 6, ld.fuel / 100, ld.fuel < 20 ? PAL.r : PAL.o);
           text(`SPEED ${sp}`, 66, 3, sp <= SOFT ? PAL.l : sp <= HARD ? PAL.y : PAL.r);
           text(`ALT ${alt}M`, W - 3, 3, PAL.w, 2);
-          const how = touch.on ? ['HOLD A FINGER DOWN: ENGINE', 'SLIDE IT SIDEWAYS: SIDE JETS'] : ['W: ENGINE   A/D: SIDE JETS'];
-          const tips = (ld.sat ? [touch.on ? 'HOLD A FINGER DOWN TO TAKE OFF' : 'HOLD W TO TAKE OFF'] : ld.up ? how.concat('CLIMB TO THE TOP OF THE SKY') : how.concat('SET DOWN GENTLY ON LEVEL GROUND')).flatMap((l) => wrap(l, W - 8));
+          const how = touch.on ? ['HOLD A FINGER DOWN: ENGINE', 'SLIDE IT SIDEWAYS: SIDE JETS'] : [];
+          const tips = (ld.sat ? [touch.on ? 'HOLD A FINGER DOWN TO TAKE OFF' : 'FIRE THE ENGINE TO TAKE OFF'] : ld.up ? how.concat('CLIMB TO THE TOP OF THE SKY') : how.concat('SET DOWN GENTLY ON LEVEL GROUND')).flatMap((l) => wrap(l, W - 8));
           tips.forEach((l, i) => text(l, W / 2, H - 4 - (tips.length - i) * 10, PAL.w, 1, true));
           // (still on the ground: the explorer can get back out)
-          if (ld.sat) { const label = touch.on ? 'STEP OUT' : 'E: STEP OUT', bw = textW(label) + 10; if (button(W / 2 - bw / 2, H / 2 + 20, bw, 13, label)) wantUse = true; }
+          if (ld.sat) { const label = 'STEP OUT', bw = textW(label) + 10; if (button(W / 2 - bw / 2, H / 2 + 20, bw, 13, label)) wantUse = true; }
         } else text(who.name + ' STEPS OUT', W / 2, 3, PAL.w, 1);
+        pauseButton(2, 14);
         setTouchBtns([]);
         return;
       }
@@ -943,8 +1007,15 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         rect(ax + 2, ay, 1, 5, PAL.s); rect(ax, ay + 3, 5, 1, PAL.s); rect(ax + 1, ay + 4, 3, 1, PAL.s); rect(ax + 2, ay + 5, 1, 1, PAL.s);
         text(`${depth * 2}M`, ax + 8, ay, PAL.s, 0, !slim);
       }
+      // a lost backpack that is out of sight shows at the edge of the view, the way to go for it
+      for (const l of ps.lost ?? []) {
+        const x = l.x - camX, y = l.y - camY;
+        if (x >= 0 && x < W && y >= top + 8 && y < H) continue;
+        if (Math.floor(time * 2) % 2) drawPack(Math.round(Math.max(5, Math.min(W - 6, x))), Math.round(Math.max(top + 24, Math.min(H - 4, y))));
+      }
       // RESCUE: for when you are stuck. The same rescue as running out of health, without the wait.
-      if (!nearShip() && !panelOpen() && button(2, top + 2, 44, 11, 'RESCUE', { danger: true })) { ui = 'none'; rescue(); }
+      if (!panelOpen()) pauseButton(2, top + 2);
+      if (!nearShip() && !panelOpen() && button(15, top + 2, 44, 11, 'RESCUE', { danger: true })) { ui = 'none'; rescue(); }
       const hudBottom = top + 15;
       if (stormOn) text(wxHurt ? def.weather + '!' : def.weather, W / 2, hudBottom + 2, wxHurt ? PAL.o : PAL.s, 1, true);
       else if (def.storm > 0 && stormT < 6 && Math.floor(time * 3) % 2) text(def.weather + ' COMING...', W / 2, hudBottom + 2, wxHurt ? PAL.y : PAL.s, 1, true);
@@ -953,7 +1024,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         const notes: [string, string][] = [[placeName, PAL.w], ...dangers()];
         let by = hudBottom + 14;
         for (const [msg, colr] of notes) for (const line of wrap(msg, W - 10)) { text(line, W / 2, by, colr, 1, true); by += 10; }
-        // the controls are spelled out on a first landing only (they are always under INFO)
+        // how to move is spelled out on a first landing only, and only for fingers: which key does what is in the help
         if (st.stats.landings <= 1) {
           const help = controlTips().flatMap((l) => wrap(l, W - 8));
           help.forEach((l, i) => text(l, W / 2, H - 4 - (help.length - i) * 10, PAL.w, 1, true));
@@ -963,7 +1034,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         const here = tileAt(Math.floor((pl.x + 3) / 8), Math.floor((pl.y + 4) / 8));
         const hint = nearShip() ? 'BOARD THE LANDER' : here === T.PLANT ? 'PICK PLANT' : here === T.WATER && def.type !== 'toxic' ? 'COLLECT WATER' : petTarget() ? 'SAY HELLO' : atStruct() ? 'OPEN BASE' : '';
         // the prompt is a real button: click or tap it, or press E
-        if (hint) { const label = (touch.on ? '' : 'E: ') + hint, w = textW(label) + 10; if (button(W / 2 - w / 2, H / 2 + 20, w, 13, label)) wantUse = true; }
+        if (hint) { const label = hint, w = textW(label) + 10; if (button(W / 2 - w / 2, H / 2 + 20, w, 13, label)) wantUse = true; }
       }
 
       if (ui === 'build') {
@@ -1001,12 +1072,14 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   const placeName = (def.site ? def.site.label + ' ON ' : 'PLANET ') + def.name;
   const controlTips = () => touch.on
     ? ['SWIPE AND HOLD: SIDEWAYS TO WALK, UP TO FLY, DOWN TO DRILL', 'TOUCH WITH A SECOND FINGER TO SHOOT']
-    : ['MOVE: A/D   JETPACK: W   JUMP: SPACE', 'ZAP: X   DIG: HOLD S, OR WALK INTO A WALL'];
+    : ['PAUSE THE GAME FOR HELP'];
   /** the things about this place that will hurt: shown on arrival and at the top of the INFO panel */
   const dangers = (): [string, string][] => {
     const [coldLim, hotLim] = suitRange(st), out: [string, string][] = [];
     if (def.tempC > hotLim || def.tempC < coldLim) out.push([`TOO ${def.tempC > hotLim ? 'HOT' : 'COLD'} FOR YOUR SUIT (SAFE ${coldLim}C TO ${hotLim}C)`, PAL.o]);
     if (vents.length) out.push(['ACTIVE VOLCANO NEARBY!', PAL.o]);
+    const l = ps.lost?.[0];
+    if (l) { const d = Math.round((l.x - pl.x - 3) / 4); out.push([Math.abs(d) < 6 ? 'YOUR LOST BACKPACK IS RIGHT HERE' : `YOUR LOST BACKPACK LIES ${Math.abs(d)}M TO THE ${d < 0 ? 'WEST' : 'EAST'}`, PAL.y]); }
     return out;
   };
 
@@ -1018,8 +1091,8 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
     panel(x, y, w, h, 'INFO');
     gui.nav = true;
     if (button(x + w - 44, y + 2, 42, 11, 'CLOSE')) ui = 'none';
-    const TABS = ['HERE', 'GOAL', 'GEAR', 'LIFE', 'KEYS'], tw = Math.floor((inner - 8) / TABS.length);
-    TABS.forEach((t, i) => { if (button(x + 6 + i * (tw + 2), y + 15, tw, 12, t, { on: infoTab === i, def: infoTab === i })) { infoTab = i; sfx('ui'); } });
+    const TABS = ['HERE', 'GOAL', 'GEAR', 'LIFE', 'HELP'], tw = Math.floor((inner - 8) / TABS.length);
+    TABS.forEach((t, i) => { if (button(x + 6 + i * (tw + 2), y + 15, tw, 12, t, { on: infoTab === i, def: infoTab === i })) { sfx('ui'); if (i === 4) push(pauseMode('help', 'planet')); else infoTab = i; } });
     let ry = y + 32;
     // a paragraph of wrapped lines; stops at the bottom of the panel
     const para = (msg: string, colr: string, indent = 0) => {
@@ -1097,12 +1170,6 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         }
         ry = Math.max(ry, top + sp.height + 1) + 3;
       }
-    } else {
-      // ---- the controls
-      const keys = touch.on
-        ? ['SWIPE AND KEEP YOUR FINGER DOWN:', '  SIDEWAYS TO WALK AND TUNNEL', '  UP TO FLY', '  DOWN TO DRILL', 'A SECOND FINGER SHOOTS', 'TAP BUTTONS AND PROMPTS', 'IN THE LANDER: HOLD FOR THE ENGINE,', '  SLIDE SIDEWAYS FOR THE SIDE JETS']
-        : ['A / D: WALK. INTO A WALL: TUNNEL', 'W: JETPACK (HOLD)', 'SPACE: JUMP ONE SQUARE', 'S: DRILL DOWN (HOLD)', 'X: ZAPPER', 'E: USE, PICK UP, BOARD THE LANDER', 'IN THE LANDER: W ENGINE, A/D SIDE JETS', 'B: BUILD   C: BASE   I: INFO'];
-      for (const k of keys) para(k, PAL.w);
     }
   }
 
@@ -1114,7 +1181,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
     gui.nav = true; // the base panel freezes the astronaut, so the arrows are free to pick buttons
     if (button(x + w - 44, y + 2, 42, 11, 'CLOSE')) ui = 'none';
     if (!ps.structs.length) {
-      wrap('NO BUILDINGS YET. PRESS B AND BUILD A HABITAT.', inner).forEach((l, i) => text(l, x + 8, y + 22 + i * 9, PAL.w));
+      wrap('NO BUILDINGS YET. BUILD A HABITAT FIRST.', inner).forEach((l, i) => text(l, x + 8, y + 22 + i * 9, PAL.w));
       return;
     }
     let ry = y + 17;

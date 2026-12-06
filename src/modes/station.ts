@@ -278,7 +278,7 @@ export function stationMode(): Mode {
           if (button(x + 8 + half, ry, half, 11, 'SHIELD+DEVICE', { on: armsPage === 1 }) && armsPage !== 1) { armsPage = 1; sfx('ui'); }
           low = armsPage === 0 ? missiles(x + 6, guns(x + 6, ry + 16, inner) + 3, inner) : devices(x + 6, augs(x + 6, ry + 16, inner) + 3, inner);
         }
-        if (!tip) { tip = `CHOOSE YOUR ${bays > 1 ? bays + ' ARMED WEAPONS' : 'ARMED WEAPON'} AND DEVICE ON THE SHIP PANEL${touch.on ? '' : ' (TAB)'}`; tipCol = PAL.d; }
+        if (!tip) { tip = `CHOOSE YOUR ${bays > 1 ? bays + ' ARMED WEAPONS' : 'ARMED WEAPON'} AND DEVICE ON THE SHIP PANEL`; tipCol = PAL.d; }
         { const lines = wrap(tip, wide ? rw : inner).slice(0, 3), ty = y + h - 3 - lines.length * 9; if (low <= ty) lines.forEach((l, i) => text(l, wide ? col2 : x + 6, ty + i * 9, tipCol)); }
       } else {
         text('CREW FOR HIRE', x + 6, ry, PAL.s);

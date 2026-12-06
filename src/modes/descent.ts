@@ -9,6 +9,7 @@ import { PlanetDef, MW, MH, Site, siteAt, siteDef, siteKey, siteFromKey, planetP
 import { RES, ResId } from '../data';
 import { suitRange, postedExplorer, shipCrew, Crew } from '../state';
 import { dialog } from './screens';
+import { pauseButton } from './pause';
 import { SKILL_SHORT } from '../data';
 import { planetMapCanvas, MAP_CELL, shipFacing, flagSprite } from '../art';
 import { planetMode } from './planet';
@@ -17,10 +18,11 @@ import { orbitBody } from './space';
 export function descentMode(planet: PlanetDef): Mode {
   const st = game.st, C = MAP_CELL, WW = MW * C, WH = MH * C;
   const { big, mini } = planetMapCanvas(planet);
-  // your bases on this world (sites with at least one building)
+  // your places on this world: bases (sites with at least one building), and anywhere a backpack was left behind
   const bases = Object.keys(st.planets)
-    .filter((k) => k.startsWith(planet.id + '@') && st.planets[k].structs.length)
-    .map((k) => { const m = /@(\d+),(\d+)$/.exec(k)!; return { key: k, cx: +m[1], cy: +m[2] }; });
+    .filter((k) => k.startsWith(planet.id + '@') && (st.planets[k].structs.length || st.planets[k].lost?.length))
+    .map((k) => { const m = /@(\d+),(\d+)$/.exec(k)!; return { key: k, cx: +m[1], cy: +m[2], built: st.planets[k].structs.length > 0, lost: !!st.planets[k].lost?.length }; })
+    .sort((a, b) => +b.built - +a.built);
   // start right over your first base (so E takes you straight back to it), or over the middle of the map
   const sh = { x: (bases[0]?.cx ?? MW / 2) * C + 3, y: (bases[0]?.cy ?? MH / 2) * C + 3, vx: 0, vy: 0, a: Math.PI / 2 };
   sh.y = Math.max(10, sh.y);
@@ -62,6 +64,8 @@ export function descentMode(planet: PlanetDef): Mode {
   };
 
   const self: Mode = {
+    canPause: () => true,
+    help: 'landing',
     update(dt) {
       t += dt;
       // same stick as in space, just slower and with air drag
@@ -87,7 +91,7 @@ export function descentMode(planet: PlanetDef): Mode {
         base = bases.find((b) => Math.min(Math.abs(b.cx - cx), MW - Math.abs(b.cx - cx)) <= 2 && Math.abs(b.cy - cy) <= 2) ?? null;
       }
       if (pressed('KeyE', 'Enter')) land();
-      if (pressed('Escape', 'KeyQ')) backToOrbit();
+      if (pressed('KeyQ')) backToOrbit();
     },
     draw() {
       const W = view.w, H = view.h, narrow = W < 320, PH = narrow ? 52 : 40;
@@ -103,7 +107,8 @@ export function descentMode(planet: PlanetDef): Mode {
         let bx = b.cx * C + 3 - camX;
         bx = ((bx % WW) + WW) % WW;
         if (bx > W) bx -= WW;
-        draw(flagSprite(), bx - 2, b.cy * C - camY - 4);
+        if (b.built) draw(flagSprite(), bx - 2, b.cy * C - camY - 4);
+        if (b.lost && Math.floor(t * 3) % 2) { const y = b.cy * C - camY + (b.built ? 6 : 2); rect(bx - 1, y - 1, 5, 5, PAL.k); rect(bx, y, 3, 3, PAL.o); rect(bx, y, 3, 1, PAL.y); }
       }
       // landing marker on the ground, lander floating above its shadow
       const ok = !!(site || base);
@@ -127,7 +132,7 @@ export function descentMode(planet: PlanetDef): Mode {
       rect(mx - 1, my - 1, mini.width + 2, mini.height + 2, PAL.k);
       draw(mini, mx, my);
       if (Math.floor(t * 3) % 2) rect(mx + Math.floor(sh.x / C / 2) - 1, my + Math.floor(sh.y / C / 2) - 1, 3, 3, PAL.w);
-      for (const b of bases) rect(mx + Math.floor(b.cx / 2), my + Math.floor(b.cy / 2), 1, 1, PAL.o);
+      for (const b of bases) rect(mx + Math.floor(b.cx / 2), my + Math.floor(b.cy / 2), 1, 1, b.built ? PAL.o : PAL.y);
       const far = !!scan && (scan.dx !== 0 || scan.dy !== 0);
       if (far && scan) {
         const a = Math.atan2(scan.dy, scan.dx), way = ['EAST', 'SOUTH-EAST', 'SOUTH', 'SOUTH-WEST', 'WEST', 'NORTH-WEST', 'NORTH', 'NORTH-EAST'][((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8];
@@ -136,7 +141,7 @@ export function descentMode(planet: PlanetDef): Mode {
       if (t < 12 && touch.on) ['SWIPE SIDEWAYS TO TURN', 'HOLD TWO FINGERS TO THRUST'].forEach((l, i) => text(l, W / 2, H - PH - (far ? 36 : 24) + i * 10, PAL.w, 1, true));
 
       panel(0, H - PH, W, PH);
-      const label = base ? 'YOUR BASE' : site ? site.label : planet.type === 'lava' ? 'LAVA SEA' : 'OPEN SEA';
+      const label = base ? (base.built ? 'YOUR BASE' : 'YOUR LOST BACKPACK') : site ? site.label : planet.type === 'lava' ? 'LAVA SEA' : 'OPEN SEA';
       text(label, 6, H - PH + 5, base ? PAL.o : site ? PAL.y : PAL.r);
       if (site && !base) {
         // local temperature, coloured by whether your suit can take it
@@ -144,7 +149,7 @@ export function descentMode(planet: PlanetDef): Mode {
         text(`${tC}C`, W - 6, H - PH + 5, tC > hi ? PAL.r : tC < lo ? PAL.a : PAL.l, 2);
       }
       let info = 'NOWHERE TO SET DOWN HERE';
-      if (base) info = 'LAND NEXT TO YOUR BUILDINGS';
+      if (base) info = !base.built ? 'YOU LEFT A BACKPACK DOWN HERE' : base.lost ? 'YOUR BUILDINGS AND A LOST BACKPACK ARE HERE' : 'LAND NEXT TO YOUR BUILDINGS';
       else if (site) {
         const good = (Object.keys(site.mult) as ResId[]).filter((k) => site!.mult[k]! > 1.15 && (planet.rich[k] ?? 0) > 0.05).concat(Object.keys(site.add) as ResId[]);
         info = good.length ? 'MORE ' + good.slice(0, 3).map((k) => RES[k].short).join(', ') : 'ORDINARY GROUND';
@@ -153,9 +158,9 @@ export function descentMode(planet: PlanetDef): Mode {
         if (site.city) info = 'THE REMAINS OF AN ALIEN CITY ARE HERE'; // (standing on the surface, or down under the ground)
       }
       wrap(info, W - 12).slice(0, narrow ? 2 : 1).forEach((l, i) => text(l, 6, H - PH + 15 + i * 9, site?.city && !base ? PAL.P : PAL.s));
-      if (button(W - 152, H - 17, 72, 13, touch.on ? 'LAND' : 'LAND [E]', { off: !ok })) land();
-      if (button(W - 76, H - 17, 72, 13, touch.on ? 'ORBIT' : 'ORBIT [Q]')) backToOrbit();
-      if (!touch.on && !narrow) text('STEER: A/D   THRUST: W', 6, H - 13, PAL.d);
+      if (button(W - 152, H - 17, 72, 13, 'LAND', { off: !ok })) land();
+      if (button(W - 76, H - 17, 72, 13, 'ORBIT')) backToOrbit();
+      pauseButton(4, H - 15);
       setTouchBtns([]);
     },
   };

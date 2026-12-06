@@ -1,7 +1,7 @@
 // Overlay screens shared by all modes: event dialog, star map, ship/crew screen.
 import { g, view, rect, text, wrap, panel, button, buttonWrap, bar, draw, outline, hot, focused, press, ui, narrow, big, PAL } from '../core/gfx';
 import { pressed, input, setTouchBtns } from '../core/input';
-import { sfx, audio } from '../core/audio';
+import { sfx, audio, saveSettings } from '../core/audio';
 import { game, Mode, removeMode, enterSystem, toast, save, push, progress } from '../game';
 import { EvNode, jumpEvent } from '../events';
 import { BASE_JUMP, JUMP_PER_ENGINE, STAR_TYPES, SystemDef } from '../gen';
@@ -110,7 +110,7 @@ export function galaxyMap(): Mode {
       let jumpLabel = '', canJump = false;
       if (sel < 0) {
         text('YOU ARE IN ' + cur.name + '.', 8, py + 6, PAL.l);
-        wrap('PICK A STAR INSIDE THE RING (CLICK OR ARROW KEYS), THEN JUMP. BETTER ENGINES JUMP FURTHER.', tw).slice(0, slim ? 5 : 3).forEach((l, i) => text(l, 8, py + 16 + i * 9, PAL.w));
+        wrap('PICK A STAR INSIDE THE RING, THEN JUMP. BETTER ENGINES JUMP FURTHER.', tw).slice(0, slim ? 5 : 3).forEach((l, i) => text(l, 8, py + 16 + i * 9, PAL.w));
       } else {
         const s = game.galaxy[sel], dist = Math.hypot(s.x - cur.x, s.y - cur.y), cost = jumpCost(cur, s);
         const known = st.visited.includes(sel) || dist <= range;
@@ -329,7 +329,7 @@ export function shipScreen(): Mode {
         if (button(slim ? x + 6 : x + 140, ry, bw, 13, 'REFINE 1 OIL > 2 FUEL', { off: oil < 1 || full })) { st.cargo.oil = oil - 1; st.ship.fuel = Math.min(maxFuel(st), st.ship.fuel + 2); sfx('pick'); }
         ry += 17;
         const half = slim ? Math.floor((inner - 4) / 2) : 80;
-        if (button(x + 6, ry, half, 13, audio.muted ? 'SOUND: OFF' : 'SOUND: ON')) audio.muted = !audio.muted;
+        if (button(x + 6, ry, half, 13, audio.muted ? 'SOUND: OFF' : 'SOUND: ON')) { audio.muted = !audio.muted; saveSettings(); }
         if (button(x + 10 + half, ry, half, 13, 'SAVE GAME')) { save(); toast(game.storageOk ? 'GAME SAVED' : 'SAVED FOR THIS VISIT ONLY (NO BROWSER STORAGE)', PAL.l); }
       } else {
         let ry = top;

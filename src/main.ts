@@ -1,12 +1,13 @@
 // Boot + main loop. Modes live on a stack; overlays draw on top of the mode beneath them.
 import { canvas, view, resize, rect, text, outline, textW, wrap, resetPanels, small, overflow, ui, uiBegin, draw, PAL } from './core/gfx';
-import { initInput, endFrame, touch, touchBtns, keys, mouse, input } from './core/input';
+import { initInput, endFrame, touch, touchBtns, keys, mouse, input, pressed } from './core/input';
 import { cursorSprite, shipFacing, shipFacingSmall, pirateFacing, rocketFacing, rockSprite } from './art';
 import { game, setRoot, save } from './game';
 import { titleMode } from './modes/title';
 import { bestiaryMode } from './modes/bestiary';
 import { orbitBody, ambush } from './modes/space';
 import { push } from './game';
+import { pauseMode } from './modes/pause';
 
 resize();
 window.addEventListener('resize', () => resize());
@@ -21,7 +22,9 @@ function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   const stack = game.stack, top = stack[stack.length - 1];
-  top.update(dt);
+  // ESC pauses a playing screen that has nothing of its own left to close; everything stands still under the pause
+  if (pressed('Escape') && top.canPause?.()) push(pauseMode());
+  else top.update(dt);
   // draw from the lowest mode still visible beneath the overlays
   let from = game.stack.length - 1;
   while (from > 0 && game.stack[from].overlay) from--;
