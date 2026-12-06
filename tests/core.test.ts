@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { genGalaxy, genSystem, genTerrain, genPlanetMap, siteAt, siteDef, siteFromKey, defaultCell, BASE_JUMP, JUMP_PER_ENGINE, T, TW, TH, MW, MH, REGION, SEA_ROW, SURFACE_Y, tempAt, isSolid, stationPrices, PlanetDef, Site } from '../src/gen';
-import { newGame, addCargo, cargoCap, cargoUsed, planetSave, checkObjective, upgradeCost, suitRange, jetBurn, maxFuel, o2Cap, drillSpeed, zapper, weaponBays, shieldTime, shieldRecharge, launcherCharge, ammoOf, fixLoadout, gadgetCharge, launcherRecoil } from '../src/state';
+import { newGame, addCargo, cargoCap, cargoUsed, planetSave, checkObjective, upgradeCost, suitRange, jetBurn, maxFuel, o2Cap, drillSpeed, zapper, weaponBays, shieldTime, shieldRecharge, launcherCharge, ammoOf, fixLoadout, gadgetCharge, launcherRecoil , SHIP_JOBS, postedExplorer, explorerOf } from '../src/state';
 import { PartId, WEAPONS, WEAPON_IDS, GUN_IDS, AMMO_IDS, AUGMENTS, AUG_IDS, GADGETS, GADGET_IDS } from '../src/data';
 import { colonyInfo, colonyStep, colonyCatchUp } from '../src/colony';
 import { RES, RES_IDS } from '../src/data';
@@ -512,5 +512,30 @@ describe('colony simulation', () => {
     expect(total).toBeGreaterThan(0);
     expect(total).toBeLessThanOrEqual(info.storeCap);
     expect(ps.lastT).toBe(st.time);
+  });
+});
+
+describe('the explorer', () => {
+  test('explorer is a post aboard the ship, and nobody holds it at the start', () => {
+    const st = newGame('x');
+    expect(SHIP_JOBS).toContain('explorer');
+    expect(postedExplorer(st)).toBeUndefined();
+  });
+  test('whoever is posted as explorer goes down; someone at a base does not count', () => {
+    const st = newGame('x');
+    st.crew[1].job = 'explorer';
+    expect(postedExplorer(st)).toBe(st.crew[1]);
+    expect(explorerOf(st)).toBe(st.crew[1]);
+    st.crew[1].loc = 'some planet';
+    expect(postedExplorer(st)).toBeUndefined();
+    expect(explorerOf(st)).toBe(st.crew[0]);
+  });
+  test('the one chosen for this landing is remembered over the posted one', () => {
+    const st = newGame('x');
+    st.crew[1].job = 'explorer';
+    st.explorer = 0;
+    expect(explorerOf(st)).toBe(st.crew[0]);
+    st.explorer = undefined;
+    expect(explorerOf(st)).toBe(st.crew[1]);
   });
 });

@@ -8,7 +8,7 @@ import { hash2 } from '../core/rng';
 import { game, Mode, push, removeMode, toast } from '../game';
 import { maxHull, shipCrew, shieldTime, shieldRecharge, reloadRate, launcherCharge, ammoOf, gadgetCharge, launcherRecoil } from '../state';
 import { WEAPONS, WeaponId, Weapon, AUGMENTS, AMMO_IDS, Skill, GADGETS, GadgetId } from '../data';
-import { shipFacing, pirateFacing, rocketFacing, rockSprite } from '../art';
+import { shipFacingSmall, pirateFacing, rocketFacing, rockSprite } from '../art';
 import { shipScreen } from './screens';
 
 export type BattleResult = 'won' | 'lost' | 'fled';
@@ -452,7 +452,10 @@ export const battleMode: Mode = {
         const a = acc * (dry ? 0.25 : 1); // (an empty tank still leaves the emergency thrusters)
         me.vx += Math.cos(me.angle) * a * dt; me.vy += Math.sin(me.angle) * a * dt;
         sh.fuel = Math.max(0, sh.fuel - FUEL_BURN * dt);
-        if (Math.random() < (dry ? 0.2 : 0.6)) parts.push({ x: me.x - Math.cos(me.angle) * 5, y: me.y - Math.sin(me.angle) * 5, vx: me.vx - Math.cos(me.angle) * 30 + (Math.random() - 0.5) * 12, vy: me.vy - Math.sin(me.angle) * 30 + (Math.random() - 0.5) * 12, t: 0.3, c: Math.random() < 0.5 ? PAL.y : PAL.o });
+        if (Math.random() < (dry ? 0.2 : 0.6)) {
+          const k = Math.floor(Math.random() * 3) - 1, back = k ? 4.5 : 6; // (one of the three engines: the tail or a wing prong)
+          parts.push({ x: me.x - Math.cos(me.angle) * back - Math.sin(me.angle) * k * 5, y: me.y - Math.sin(me.angle) * back + Math.cos(me.angle) * k * 5, vx: me.vx - Math.cos(me.angle) * 30 + (Math.random() - 0.5) * 12, vy: me.vy - Math.sin(me.angle) * 30 + (Math.random() - 0.5) * 12, t: 0.3, c: Math.random() < 0.5 ? PAL.y : PAL.o });
+        }
       }
       const brake = down('ArrowDown', 'KeyS'), damp = Math.max(0, 1 - (brake ? 2.2 : DRAG) * dt); // (left alone, the ship slowly comes to a stop)
       me.vx *= damp; me.vy *= damp;
@@ -686,7 +689,7 @@ export const battleMode: Mode = {
     for (const q of rocks) { const hurt = q.dmg / (q.r * 1.6); icon(rockSprite(q.r, q.seed, hurt > 0.6 ? 2 : hurt > 0 ? 1 : 0), q.x, q.y); }
     // the maneuver devices: rings racing outward, and a decoy flickering where it was left
     for (const q of rings) if (q.t >= 0) ring(R(q.x), R(q.y), Math.max(2, R(q.r * Math.min(1, q.t / 0.25))), q.c);
-    if (decoy && Math.floor(time * (decoy.t < 1 ? 16 : 10)) % 4 !== 0) icon(small(shipFacing(decoy.angle)), decoy.x, decoy.y);
+    if (decoy && Math.floor(time * (decoy.t < 1 ? 16 : 10)) % 4 !== 0) icon(shipFacingSmall(decoy.angle), decoy.x, decoy.y);
     // scrap: tumbling bits of metal (they blink before they go)
     for (const q of scraps) {
       if (q.t < 3 && Math.floor(q.t * 6) % 2) continue;
@@ -772,7 +775,7 @@ export const battleMode: Mode = {
       const mx = R(me.x), my = R(me.y);
       // the drive charging to warp out: a ring that closes on the ship, over and over, quicker each time
       if (warpT >= 0) { const beat = 1.2 - 0.08 * warpT, ph = (warpT % beat) / beat; ring(mx, my, R(16 - 9 * ph), ph > 0.8 ? PAL.w : PAL.a); }
-      icon(cloakT > 0 ? ghost(small(shipFacing(me.angle))) : small(shipFacing(me.angle)), me.x, me.y);
+      icon(cloakT > 0 ? ghost(shipFacingSmall(me.angle)) : shipFacingSmall(me.angle), me.x, me.y);
       if (shOn) ring(mx, my, 9, shUpT <= PERFECT && perfectOK ? PAL.w : PAL.a);
       if (perfectT > 0) { ring(mx, my, R(9 + (0.7 - perfectT) * 24), PAL.w); text('PERFECT!', Math.max(f.x0 + 26, Math.min(f.x1 - 26, mx)), Math.max(f.y0 + 1, my - 18), PAL.w, 1, true); }
       if (pBurn > 0) for (let i = 0; i < 4; i++) rect(mx + (Math.random() - 0.5) * 9, my + (Math.random() - 0.5) * 9, 1, 2, Math.random() < 0.5 ? PAL.o : PAL.y);

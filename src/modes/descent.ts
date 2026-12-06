@@ -1,4 +1,5 @@
-// Landing approach: fly the lander over the planet's world map and pick where to set down.
+// Landing approach: fly the ship over the planet's world map and pick where to set down. Then one of the
+// crew takes the lander down from there (see the landing in planet.ts).
 // The region you choose (forest, mountain peak, island, ice cap...) shapes the ground you get.
 import { g, view, rect, text, wrap, panel, button, draw, outline, PAL } from '../core/gfx';
 import { down, pressed, setTouchBtns, touch, gest } from '../core/input';
@@ -6,7 +7,9 @@ import { sfx } from '../core/audio';
 import { game, Mode, push, removeMode, toast } from '../game';
 import { PlanetDef, MW, MH, Site, siteAt, siteDef, siteKey, siteFromKey, planetPos } from '../gen';
 import { RES, ResId } from '../data';
-import { suitRange } from '../state';
+import { suitRange, postedExplorer, shipCrew, Crew } from '../state';
+import { dialog } from './screens';
+import { SKILL_SHORT } from '../data';
 import { planetMapCanvas, MAP_CELL, shipFacing, flagSprite } from '../art';
 import { planetMode } from './planet';
 import { orbitBody } from './space';
@@ -32,11 +35,26 @@ export function descentMode(planet: PlanetDef): Mode {
   const land = () => {
     const def = base ? siteFromKey(planet, base.key, st.planets[base.key].legacy) : site ? siteDef(planet, site) : null;
     if (!def) { toast('CANNOT LAND ON OPEN ' + (planet.type === 'lava' ? 'LAVA' : 'SEA'), PAL.y, 3); sfx('bad'); return; }
-    st.landed = def.id;
-    st.stats.landings++;
-    sfx('jump');
-    removeMode(self);
-    push(planetMode(def));
+    const go = (c: Crew) => {
+      st.explorer = c.id;
+      st.landX = undefined;
+      st.landed = def.id;
+      st.stats.landings++;
+      sfx('jump');
+      removeMode(self);
+      push(planetMode(def, true)); // (true: the lander is let go high above the ground and has to be flown down)
+    };
+    // whoever is posted as EXPLORER goes; with nobody posted, ask who to send
+    const aboard = shipCrew(st), posted = postedExplorer(st);
+    if (posted || aboard.length <= 1) return go(posted ?? aboard[0] ?? st.crew[0]);
+    push(dialog({
+      title: 'WHO GOES DOWN?',
+      text: 'Nobody is posted as EXPLORER. Who takes the lander down to explore and mine?',
+      choices: [
+        ...aboard.map((c) => ({ label: `${c.name} (${SKILL_SHORT.miner} ${c.skills.miner}, ${SKILL_SHORT.pilot} ${c.skills.pilot})`, go: () => { go(c); return null; } })),
+        { label: 'Stay in orbit', cancel: true, go: () => null },
+      ],
+    }));
   };
 
   const self: Mode = {

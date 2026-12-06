@@ -29,6 +29,8 @@ export interface GameState {
   armed: WeaponId[]; ammo: Partial<Record<WeaponId, number>>; loaded: WeaponId;
   /** maneuver devices: the ones aboard, and the one fitted in the slot (null = none) */
   gadgets: GadgetId[]; gadget: GadgetId | null;
+  /** while landed: the id of the crew member who went down in the lander, and the column of ground the lander stands on */
+  explorer?: number; landX?: number;
   /** life forms the astronaut has been close enough to log: `planet id:name` */
   lifeLog: string[];
 }
@@ -36,7 +38,12 @@ export interface GameState {
 export const SAVE_KEY = 'pxldrifters-save';
 /** Saves made before the game was renamed are still picked up from here. */
 const OLD_SAVE_KEY = 'driftlings-save-v1';
-export const SHIP_JOBS = ['helm', 'shields', 'weapons', 'engines'];
+/** Posts aboard the ship. The EXPLORER is the one who takes the lander down to a planet. */
+export const SHIP_JOBS = ['helm', 'shields', 'weapons', 'engines', 'explorer'];
+/** The crew member posted as explorer, if there is one aboard. */
+export const postedExplorer = (s: GameState) => s.crew.find((c) => c.loc === 'ship' && c.job === 'explorer');
+/** The crew member who is down on the planet in the lander (or would go: the first one aboard). */
+export const explorerOf = (s: GameState) => s.crew.find((c) => c.id === s.explorer && c.loc === 'ship') ?? postedExplorer(s) ?? s.crew.find((c) => c.loc === 'ship') ?? s.crew[0];
 
 export function newGame(seed: string): GameState {
   const parts = {} as Record<PartId, number>;

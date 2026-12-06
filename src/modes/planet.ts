@@ -1,5 +1,5 @@
-// Mode C: side-view planet surface. Walk, jetpack, dig for minerals, meet the locals,
-// and build + run a colony. The cross-section shows the base above and the tunnels below.
+// Mode C: side-view planet surface. One of the crew flies the lander down and sets it on the ground, then
+// steps out to walk, jetpack, dig for minerals, meet the locals, and build + run a colony. The cross-section shows the base above and the tunnels below.
 import { g, ui as gui, view, rect, wrap, text, textW, panel, button, bar, draw, outline, hover, clicked, narrow, PAL } from '../core/gfx';
 import { down, pressed, setTouchBtns, touch, gest } from '../core/input';
 import { sfx } from '../core/audio';
@@ -7,9 +7,9 @@ import { RNG, hash2 } from '../core/rng';
 import { game, Mode, push, removeMode, toast, save, progress } from '../game';
 import { PlanetDef, genTerrain, planetPos, tempAt, STORM_TEMP, T, TW, TH, TILE, TILE_INFO, SEA_ROW, isSolid } from '../gen';
 import { Bag, RES, RES_IDS, ResId, STRUCTS, STRUCT_IDS, StructId, OBJECTIVES, MAX_PART, PARTS, PartId } from '../data';
-import { addCargo, bagText, bagTotal, bestSkill, cargoCap, cargoUsed, o2Cap, packCap, planetSave, suitRange, jetBurn, jetLift, jetCharge, drillSpeed, zapper, hasZapper, Struct } from '../state';
+import { addCargo, bagText, bagTotal, cargoCap, cargoUsed, o2Cap, packCap, planetSave, suitRange, jetBurn, jetLift, jetCharge, drillSpeed, zapper, hasZapper, Struct, explorerOf, giveXp } from '../state';
 import { colonyCatchUp, colonyInfo, colonyStep, colonists } from '../colony';
-import { astronaut, BIOMES, AIRLESS, hills, landedShip, structSprite, tileSet, chip, treeSprite, creatureSprite } from '../art';
+import { astronaut, BIOMES, AIRLESS, hills, landerSprite, LANDER_W, LANDER_H, LANDER_JETS, suitColor, structSprite, tileSet, chip, treeSprite, creatureSprite } from '../art';
 import { dialog, crewRow, shipScreen } from './screens';
 import { SKILL_SHORT } from '../data';
 import { portrait } from '../art';
@@ -42,7 +42,8 @@ const WEATHER: Record<string, { n: number; vx: [number, number]; vy: [number, nu
   METEORS: { n: 5, vx: [-230, -140], vy: [250, 360], sway: 0, shape: 'meteor', col: ['#ef7d57'], haze: 'rgba(0,0,0,0)' },
 };
 
-export function planetMode(def: PlanetDef): Mode {
+/** `drop`: the lander has just been let go above the ground and has to be flown down (otherwise it already stands there). */
+export function planetMode(def: PlanetDef, drop = false): Mode {
   const st = game.st, ps = planetSave(st, def.id);
   const { tiles, surface, vents } = genTerrain(def);
   for (const k in ps.tiles) tiles[+k] = ps.tiles[k]; // layer the player's changes over the generated world
@@ -50,7 +51,14 @@ export function planetMode(def: PlanetDef): Mode {
   const tset = tileSet(def.type), biome = BIOMES[def.type as keyof typeof BIOMES];
   const breathable = def.atmo === 'breathable';
   const waterCol = def.type === 'toxic' ? '#5aa83c' : def.type === 'ice' ? '#41a6f6' : '#3b5dc9';
-  const shipTx = TW / 2, shipGY = surface[shipTx];
+  // the crew member who came down in the lander: it is them you walk about as
+  const who = explorerOf(st), suit = suitColor(who);
+  st.explorer = who.id;
+  /** the first row down a column that is not open air */
+  const topRow = (tx: number) => { let r = 0; while (r < TH - 1 && (tiles[r * TW + tx] === T.AIR || tiles[r * TW + tx] === T.PLANT)) r++; return r; };
+  // where the lander stands: the left one of the two columns of ground under it, and the row of that ground
+  let shipTx = Math.max(2, Math.min(TW - 4, Math.round(st.landX ?? TW / 2))), shipGY = topRow(shipTx);
+  const skyGY = surface[TW / 2]; // (the sky and the far hills hang from the height of the middle of the map)
   // Row where "underground" starts in each column. By the sea that is sea level; inland it is
   // the lowest ground within a few steps, so a tunnel through a bump shows sky and then goes
   // dark as it runs deeper into a hill.
@@ -61,7 +69,7 @@ export function planetMode(def: PlanetDef): Mode {
     darkRow[x] = def.site?.sea ? SEA_ROW : low;
   }
   const grav = 320 * def.gravity;
-  const pl = { x: shipTx * 8 + 16, y: shipGY * 8 - PH, vx: 0, vy: 0, face: 1, ground: false, hp: 100, o2: o2Cap(st), jet: 100, walk: 0, hurt: 0, zapCd: 0 };
+  const pl = { x: shipTx * 8 + 5, y: shipGY * 8 - PH, vx: 0, vy: 0, face: 1, ground: false, hp: 100, o2: o2Cap(st), jet: 100, walk: 0, hurt: 0, zapCd: 0 };
   let pack: Bag = {};
   let digKey = -1, digT = 0, digNeed = 1;
   let packFullShown = false;
@@ -101,11 +109,11 @@ export function planetMode(def: PlanetDef): Mode {
   const E = 0.01;
   const boxHits = (x: number, y: number, w = PW, h = PH) => solidPx(x, y) || solidPx(x + w - E, y) || solidPx(x, y + h - E) || solidPx(x + w - E, y + h - E);
   const packN = () => bagTotal(pack);
-  const nearShip = () => Math.abs(pl.x + 3 - (shipTx * 8 + 4)) < 20 && Math.abs(pl.y + PH - shipGY * 8) < 22;
+  const nearShip = () => Math.abs(pl.x + 3 - (shipTx * 8 + 8)) < 20 && Math.abs(pl.y + PH - shipGY * 8) < 22;
   const inStruct = (types: StructId[]) => ps.structs.find((s) => types.includes(s.type) && pl.x + PW > s.x * 8 && pl.x < s.x * 8 + 24 && pl.y + PH > (s.y - 1) * 8 && pl.y < (s.y + 1) * 8);
   const atStruct = () => inStruct(STRUCT_IDS);
   const protectedTile = (tx: number, ty: number) =>
-    (ty === shipGY && Math.abs(tx - shipTx) <= 1) || ps.structs.some((s) => ty === s.y + 1 && tx >= s.x && tx <= s.x + 2);
+    (ty === shipGY && tx >= shipTx - 1 && tx <= shipTx + 2) || ps.structs.some((s) => ty === s.y + 1 && tx >= s.x && tx <= s.x + 2);
   const puff = (x: number, y: number, n: number, c: string, sp = 30) => {
     for (let i = 0; i < n; i++) parts.push({ x, y, vx: (Math.random() - 0.5) * sp, vy: -Math.random() * sp, t: 0.3 + Math.random() * 0.3, c });
   };
@@ -123,7 +131,7 @@ export function planetMode(def: PlanetDef): Mode {
 
   // ---- wildlife: see wildlife.ts for how each kind of alien behaves
   const wild = makeWildlife({
-    def, surface, shipTx, grav, tileAt, setTile, pl, say, puff,
+    def, surface, get shipTx() { return shipTx; }, grav, tileAt, setTile, pl, say, puff,
     safe: () => nearShip() || !!inStruct(['habitat']),
     noDig: (tx, ty) => protectedTile(tx, ty) || Math.abs(tx - shipTx) < 8 || ps.structs.some((s) => tx >= s.x - 1 && tx <= s.x + 3 && ty >= s.y - 2 && ty <= s.y + 2),
   });
@@ -154,7 +162,7 @@ export function planetMode(def: PlanetDef): Mode {
   function launch() {
     deposit();
     ps.lastT = st.time;
-    st.landed = null;
+    st.landed = null; st.explorer = undefined; st.landX = undefined;
     // back up to orbit round the planet
     const pi = game.sys.planets.findIndex((q) => def.id.startsWith(q.id + '@') || def.id === q.id);
     if (pi >= 0) orbitBody('planet', pi);
@@ -166,7 +174,7 @@ export function planetMode(def: PlanetDef): Mode {
 
   function rescue() {
     pack = {};
-    pl.x = shipTx * 8 + 16; pl.y = shipGY * 8 - PH; pl.vx = pl.vy = 0; pl.hp = lastHp = 100; pl.o2 = o2Cap(st); pl.jet = 100;
+    pl.x = outX(); pl.y = shipGY * 8 - PH; pl.vx = pl.vy = 0; pl.hp = lastHp = 100; pl.o2 = o2Cap(st); pl.jet = 100;
     st.credits = Math.max(0, st.credits - 20);
     sfx('bad');
     toast('RESCUED! BACKPACK LOST. -20 CREDITS', PAL.o);
@@ -188,7 +196,7 @@ export function planetMode(def: PlanetDef): Mode {
       if (tileAt(gx + dx, gy + 1) === T.LAVA) return false;
     }
     if (ps.structs.some((s) => Math.abs(s.x - gx) < 3 && Math.abs(s.y - gy) < 2)) return false;
-    if (Math.abs(gy - (shipGY - 1)) < 4 && gx + 2 >= shipTx - 2 && gx <= shipTx + 2) return false;
+    if (Math.abs(gy - (shipGY - 1)) < 4 && gx + 2 >= shipTx - 2 && gx <= shipTx + 3) return false;
     return true;
   }
   function build(type: StructId) {
@@ -223,13 +231,14 @@ export function planetMode(def: PlanetDef): Mode {
     if (info.minDrill > st.ship.parts.drill) { toast('TOO HARD! UPGRADE YOUR DRILL AT A SHIPYARD', PAL.y, 6); return false; }
     const key = ty * TW + tx;
     if (key !== digKey) { digKey = key; digT = 0; }
-    digNeed = info.hard / drillSpeed(st) / (1 + 0.1 * bestSkill(st, 'miner'));
+    digNeed = info.hard / drillSpeed(st) / (1 + 0.1 * who.skills.miner); // (the explorer's own mining skill)
     digT += dt;
     if (Math.random() < 0.3) puff(tx * 8 + 4, ty * 8 + 4, 1, biome.rock[2], 40);
     if (Math.floor(digT * 9) !== Math.floor((digT - dt) * 9)) sfx('dig');
     if (digT < digNeed) return true;
     digKey = -1;
     if (info.yields && !toPack(info.yields)) return true; // leave the ore in the wall until there is room
+    if (info.yields && giveXp(who, 2)) toast(who.name + ' LEVELLED UP!', PAL.l); // digging ore out teaches the explorer
     setTile(tx, ty, T.AIR);
     if (tileAt(tx, ty - 1) === T.PLANT) setTile(tx, ty - 1, T.AIR);
     st.stats.dug++;
@@ -238,9 +247,120 @@ export function planetMode(def: PlanetDef): Mode {
     return true;
   }
 
+  /** where the explorer stands after stepping out: beside the lander if the ground there is level with it, else right in front of it */
+  const outX = () => {
+    const level = (tx: number) => topRow(tx) === shipGY && isSolid(tileAt(tx, shipGY));
+    return level(shipTx + 2) ? shipTx * 8 + 17 : level(shipTx - 1) ? shipTx * 8 - 7 : shipTx * 8 + 5;
+  };
+  if (!drop) pl.x = outX();
+
+  // ---- the way down. The lander is let go high over the middle of the map and falls under the planet's gravity.
+  // Its main engine pushes up, its side jets push sideways, and its fuel is limited: it has to be set down
+  // gently on two level squares of ground. A hard landing shakes the explorer; a crash dents the lander too.
+  const SOFT = 40 + 4 * who.skills.pilot, HARD = 85 + 4 * who.skills.pilot; // touchdown speeds (pixels a second); a good pilot gets more leeway
+  const gLand = 20 + 22 * def.gravity;
+  let ld: { x: number; y: number; vx: number; vy: number; fuel: number; burn: boolean; side: number; hops: number } | null = drop
+    ? { x: TW * 4 - 7 + (Math.random() - 0.5) * 70, y: skyGY * 8 - 185, vx: (Math.random() < 0.5 ? -1 : 1) * (8 + Math.random() * 10), vy: 10, fuel: 100, burn: false, side: 0, hops: 0 }
+    : null;
+  let outT = 0, outFrom = 0; // stepping out of the lander: seconds left, and where the explorer starts from
+  if (ld) { pl.x = ld.x + 4; pl.y = ld.y + 3; }
+  game.dbg.drop = () => ld;
+  const builtOn = (tx: number) => ps.structs.some((b) => tx >= b.x && tx <= b.x + 2);
+  /** can the lander stand on columns tx and tx+1? Two level squares of solid ground with nothing built on them. */
+  const padAt = (tx: number) => tx >= 1 && tx + 1 <= TW - 2 && topRow(tx) === topRow(tx + 1) && isSolid(tileAt(tx, topRow(tx))) && isSolid(tileAt(tx + 1, topRow(tx))) && !builtOn(tx) && !builtOn(tx + 1);
+  const nearestPad = (tx: number) => { for (let d = 0; d < TW; d++) for (const c of [tx - d, tx + d]) if (padAt(c)) return c; return TW / 2; };
+  game.dbg.padAt = padAt; game.dbg.topRow = topRow;
+  /** does the lander, with its top left corner there, touch anything but air? (water and lava count: it cannot set down in them) */
+  const landerHits = (x: number, y: number) => {
+    for (let ty = Math.floor(y / 8); ty <= Math.floor((y + LANDER_H - E) / 8); ty++)
+      for (let tx = Math.floor(x / 8); tx <= Math.floor((x + LANDER_W - E) / 8); tx++) { const t = tileAt(tx, ty); if (t !== T.AIR && t !== T.PLANT) return true; }
+    return false;
+  };
+  function touchDown(tx: number, speed: number, slid: boolean) {
+    shipTx = tx; shipGY = topRow(tx);
+    st.landX = tx;
+    ld = null;
+    puff(shipTx * 8 + 2, shipGY * 8, 6, biome.rock[2], 40); puff(shipTx * 8 + 13, shipGY * 8, 6, biome.rock[2], 40);
+    if (speed > HARD) { pl.hp = 60; st.ship.hull = Math.max(1, st.ship.hull - 2); toast('CRASH LANDING! THE LANDER IS DENTED: HULL -2', PAL.r); sfx('boom'); }
+    else if (speed > SOFT || slid) { pl.hp = 85; toast(slid ? 'THE LANDER SLID DOWN TO LEVEL GROUND' : 'ROUGH LANDING! ' + who.name + ' IS SHAKEN', PAL.y); sfx('hit'); }
+    else { toast('SOFT LANDING!', PAL.l); sfx('good'); if (giveXp(who, 8)) toast(who.name + ' LEVELLED UP!', PAL.l); }
+    lastHp = pl.hp;
+    outT = 1; outFrom = shipTx * 8 + 5;
+    pl.x = outFrom; pl.y = shipGY * 8 - PH; pl.vx = pl.vy = 0; pl.face = 1; pl.ground = true;
+    save();
+  }
+  function landingStep(dt: number, L: boolean, R: boolean, J: boolean) {
+    const l = ld!;
+    const main = J && l.fuel > 0, side = l.fuel > 0 ? (R ? 1 : 0) - (L ? 1 : 0) : 0;
+    if ((J || L || R) && l.fuel <= 0) toast('THE LANDER IS OUT OF FUEL!', PAL.r, 6);
+    l.burn = main; l.side = side;
+    l.fuel = Math.max(0, l.fuel - ((main ? 16 : 0) + (side ? 4 : 0)) * dt);
+    l.vy = Math.max(-70, Math.min(190, l.vy + (gLand - (main ? 105 : 0)) * dt));
+    l.vx = Math.max(-70, Math.min(70, l.vx + side * 50 * dt));
+    if (def.atmo !== 'none') l.vx *= Math.max(0, 1 - 0.25 * dt); // air takes the edge off a sideways drift
+    if (main) for (const j of LANDER_JETS) if (Math.random() < 0.5) parts.push({ x: l.x + j, y: l.y + LANDER_H + 3, vx: (Math.random() - 0.5) * 14, vy: 50 + l.vy, t: 0.2 + Math.random() * 0.15, c: Math.random() < 0.5 ? PAL.y : PAL.o });
+    // sideways first, then down
+    let nx = Math.max(8, Math.min(TW * 8 - 8 - LANDER_W, l.x + l.vx * dt));
+    if (landerHits(nx, l.y)) { nx = l.x; l.vx *= -0.4; }
+    let ny = Math.max(-60, l.y + l.vy * dt);
+    if (ny <= -60) l.vy = Math.max(0, l.vy);
+    if (landerHits(nx, ny)) {
+      ny = l.y;
+      if (l.vy <= 0) l.vy = 0;
+      else {
+        const speed = Math.hypot(l.vx, l.vy), c = Math.round(nx / 8), foot = l.y + LANDER_H;
+        // the pair of squares it is most nearly over (or, failing that, the pair next to it)
+        const ok = [c, nx / 8 > c ? c + 1 : c - 1].find((k) => padAt(k) && Math.abs(topRow(k) * 8 - foot) < 7 && Math.abs(k * 8 - nx) <= 6);
+        if (ok !== undefined) return touchDown(ok, speed, false);
+        // nowhere to stand here: it hops off toward the nearest level ground (out of fuel, or after too many hops, it slides there)
+        const pad = nearestPad(c);
+        if (l.fuel <= 0 || ++l.hops > 8) return touchDown(pad, speed, true);
+        const under = tileAt(Math.floor((nx + 7) / 8), Math.floor((foot + 2) / 8));
+        toast(under === T.WATER ? 'CANNOT LAND ON WATER' : under === T.LAVA ? 'CANNOT LAND ON LAVA' : 'TOO UNEVEN TO LAND HERE: FIND LEVEL GROUND', PAL.y, 6);
+        l.vy = -Math.max(30, Math.min(60, l.vy * 0.4)); l.vx = (Math.sign(pad * 8 - nx) || 1) * 22;
+        sfx('hit');
+      }
+    }
+    l.x = nx; l.y = ny;
+    pl.x = l.x + 4; pl.y = l.y + 3; // (the view follows the lander)
+  }
+  /** sparks, dust and floating words carry on whatever else is happening */
+  function tick(dt: number) {
+    for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 120 * dt; p.t -= dt; }
+    parts = parts.filter((p) => p.t > 0);
+    for (const f of floats) { f.t -= dt; f.y -= 10 * dt; }
+    for (let i = floats.length - 1; i >= 0; i--) if (floats[i].t <= 0) floats.splice(i, 1);
+  }
+
   const self: Mode = {
     update(dt) {
       st.time += dt; time += dt;
+      if (ld || outT > 0) {
+        // coming down in the lander, then stepping out of it: nothing else can be done until the explorer is on the ground
+        colonyStep(st, def, ps, dt, stormOn);
+        ps.lastT = st.time;
+        if (ld) {
+          let L = down('ArrowLeft', 'KeyA'), R = down('ArrowRight', 'KeyD'), J = down('ArrowUp', 'KeyW', 'Space');
+          if (gest.n >= 1) {
+            // touch: a finger held down fires the main engine; sliding it sideways fires the side jets as well
+            J = true;
+            const f = gest.pts[0], sx = f.x - f.sx;
+            if (Math.abs(sx) > SWIPE_MIN_PT / view.scale) { if (sx < 0) L = true; else R = true; }
+          }
+          landingStep(dt, L, R, J);
+        } else {
+          const before = outT;
+          outT = Math.max(0, outT - dt);
+          if (before > 0.8 && outT <= 0.8) sfx('hop'); // the hatch opens
+          const to = outX();
+          pl.x = outFrom + (to - outFrom) * Math.max(0, Math.min(1, (0.8 - outT) / 0.6));
+          pl.face = to < outFrom ? -1 : 1;
+          if (pl.x !== to) pl.walk += dt * 9;
+          if (outT <= 0) { pl.x = to; banner = 6; }
+        }
+        tick(dt);
+        return;
+      }
       banner -= dt; pl.hurt -= dt; pl.zapCd -= dt;
       colonyStep(st, def, ps, dt, stormOn);
       ps.lastT = st.time;
@@ -518,21 +638,19 @@ export function planetMode(def: PlanetDef): Mode {
       if (pl.hp < lastHp - 1e-6 && flashT >= FLASH + 1) flashT = 0;
       lastHp = pl.hp;
 
-      for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 120 * dt; p.t -= dt; }
-      parts = parts.filter((p) => p.t > 0);
-      for (const f of floats) { f.t -= dt; f.y -= 10 * dt; }
-      for (let i = floats.length - 1; i >= 0; i--) if (floats[i].t <= 0) floats.splice(i, 1);
+      tick(dt);
     },
 
     draw() {
       const W = view.w, H = view.h;
       const quake = erupting > 0 ? 1.5 : rumbled ? 0.6 : 0; // the screen shakes with the volcano
       const camX = Math.round(Math.max(0, Math.min(TW * 8 - W, pl.x + 3 - W / 2)) + (Math.random() - 0.5) * quake);
-      const camY = Math.round(Math.max(-70, Math.min(TH * 8 - H, pl.y + 4 - H * 0.5)) + (Math.random() - 0.5) * quake);
+      // (on the way down the lander rides high in the view, so the ground it is heading for shows; the view settles back as the explorer steps out)
+      const camY = Math.round(Math.max(-70, Math.min(TH * 8 - H, pl.y + 4 - H * (ld ? 0.34 : 0.5 - 0.16 * outT))) + (Math.random() - 0.5) * quake);
       // sky: worlds without air get black space; the far hills are drawn in their own colour with a lit ridge
       const sky = def.atmo === 'none' ? AIRLESS.sky : biome.sky, far = def.atmo === 'none' ? AIRLESS.far : biome.far;
       rect(0, 0, W, H, sky[0]);
-      const hz = shipGY * 8 - camY;
+      const hz = skyGY * 8 - camY;
       rect(0, hz - 70, W, 500, sky[1]);
       rect(0, hz - 28, W, 500, sky[2]);
       for (let i = 0; i < W; i += 2) { rect(i, hz - 71 - ((i >> 1) & 1), 2, 1, sky[1]); rect(i, hz - 29 - ((i >> 1) & 1), 2, 1, sky[2]); }
@@ -554,7 +672,7 @@ export function planetMode(def: PlanetDef): Mode {
       if (def.site?.trees)
         for (let tx = Math.max(1, tx0 - 1); tx <= Math.min(TW - 2, tx0 + Math.ceil(W / 8) + 1); tx++) {
           // forest backdrop: a tree stands wherever its patch of soil is still there
-          if (hash2(def.seed + 31, tx, 0) > 0.42 || Math.abs(tx - shipTx) < 5 || tiles[surface[tx] * TW + tx] !== T.SOIL || isSolid(tileAt(tx, surface[tx] - 1))) continue;
+          if (hash2(def.seed + 31, tx, 0) > 0.42 || Math.abs(tx - TW / 2) < 5 || tiles[surface[tx] * TW + tx] !== T.SOIL || isSolid(tileAt(tx, surface[tx] - 1))) continue;
           const tr = treeSprite(def.type, hash2(def.seed + 37, tx, 0) < 0.5 ? 0 : 1);
           draw(tr, tx * 8 - 5 - camX, surface[tx] * 8 - tr.height - camY);
         }
@@ -597,7 +715,16 @@ export function planetMode(def: PlanetDef): Mode {
         if (worker) draw(chip(worker), sx + 9, sy + 10 + (Math.floor(time * 2 + s.id) % 2));
         if (STRUCTS[s.type].power < 0 && info.ratio < 1 && Math.floor(time * 2) % 2) text('|', sx + 10, sy - 8, PAL.r);
       }
-      draw(landedShip(), shipTx * 8 + 4 - 10 - camX, shipGY * 8 - 28 - camY);
+      if (!ld) draw(landerSprite(), shipTx * 8 - camX, shipGY * 8 - LANDER_H - camY);
+      else {
+        // on its way down: a mark on the ground under it shows whether it could stand there
+        const lx = Math.round(ld.x) - camX, ly = Math.round(ld.y) - camY, c = Math.round(ld.x / 8), ok = padAt(c);
+        const gy = Math.min(topRow(c), topRow(c + 1)) * 8 - camY;
+        if (Math.floor(time * 5) % 2) { rect(c * 8 - camX, gy - 1, 3, 1, ok ? PAL.l : PAL.r); rect(c * 8 + 13 - camX, gy - 1, 3, 1, ok ? PAL.l : PAL.r); }
+        draw(landerSprite(), lx, ly);
+        if (ld.burn) for (const j of LANDER_JETS) { const n = 2 + Math.floor(Math.random() * 3); rect(lx + j, ly + LANDER_H, 1, n, PAL.y); rect(lx + j, ly + LANDER_H + n, 1, 1, PAL.o); }
+        if (ld.side) rect(ld.side > 0 ? lx - 2 : lx + LANDER_W, ly + 8, 2, 1, Math.random() < 0.5 ? PAL.y : PAL.w);
+      }
       // standing at the ship or a building: a small sign over it says how full it is
       const sign = (wx: number, wy: number, rows: [string, number, string][]) => {
         const sw = Math.max(...rows.map((r) => textW(r[0]))) + 6, sh = rows.length * 13 + 1;
@@ -606,9 +733,9 @@ export function planetMode(def: PlanetDef): Mode {
         rect(x, y, sw, sh, 'rgba(12,13,24,0.85)'); outline(x, y, sw, sh, PAL.e);
         rows.forEach(([msg, frac, colr], i) => { text(msg, x + 3, y + 2 + i * 13, colr); bar(x + 3, y + 10 + i * 13, sw - 6, 2, frac, colr); });
       };
-      if (ui === 'none' || ui === 'build') {
+      if ((ui === 'none' || ui === 'build') && !ld && outT <= 0) {
         const full = (n: number, cap: number): [number, string] => [cap ? n / cap : 0, n >= cap ? PAL.y : PAL.l];
-        if (nearShip()) sign(shipTx * 8 + 4, shipGY * 8 - 31, [[`CARGO ${cargoUsed(st)}/${cargoCap(st)}`, ...full(cargoUsed(st), cargoCap(st))]]);
+        if (nearShip()) sign(shipTx * 8 + 8, shipGY * 8 - LANDER_H - 3, [[`CARGO ${cargoUsed(st)}/${cargoCap(st)}`, ...full(cargoUsed(st), cargoCap(st))]]);
         else {
           const b = atStruct();
           if (b) {
@@ -625,9 +752,10 @@ export function planetMode(def: PlanetDef): Mode {
       }
       // creatures, player
       wild.draw(camX, camY, time);
-      if (pl.hurt <= 0 || Math.floor(time * 14) % 2) draw(astronaut(pl.ground && pl.vx ? 1 + (Math.floor(pl.walk) % 2) : 0, pl.face < 0), pl.x - camX - (pl.face < 0 ? 1 : 0), pl.y - camY);
+      const stepping = outT > 0 && outT <= 0.8 && pl.x !== outX();
+      if (!ld && outT <= 0.8 && (pl.hurt <= 0 || Math.floor(time * 14) % 2)) draw(astronaut((pl.ground && pl.vx) || stepping ? 1 + (Math.floor(pl.walk) % 2) : 0, pl.face < 0, suit), pl.x - camX - (pl.face < 0 ? 1 : 0), pl.y - camY);
       for (const z of zaps) rect(z.x - camX - 2, z.y - camY, 4, 1, PAL.a);
-      if (gest.n >= 1 && ui !== 'colony') {
+      if (gest.n >= 1 && ui !== 'colony' && !ld && outT <= 0) {
         // show the swipe: a ring where it started and a knob where the finger is now
         const f = gest.pts[0], SWIPE_REACH = SWIPE_REACH_PT / view.scale;
         for (let k = 0; k < 12; k++) rect(f.sx + Math.cos((k / 12) * 6.283) * SWIPE_REACH, f.sy + Math.sin((k / 12) * 6.283) * SWIPE_REACH, 1, 1, 'rgba(244,244,244,0.5)');
@@ -691,6 +819,21 @@ export function planetMode(def: PlanetDef): Mode {
 
       // ---- HUD (two rows when the view is narrow, as on a phone held upright)
       camSeen.x = camX; camSeen.y = camY;
+      if (ld || outT > 0) {
+        // the way down has a display of its own: fuel, speed (green = a soft landing) and height above the ground
+        rect(0, 0, W, 12, 'rgba(12,13,24,0.8)');
+        if (ld) {
+          const sp = Math.round(Math.hypot(ld.vx, ld.vy)), c = Math.round(ld.x / 8);
+          const alt = Math.max(0, Math.round((Math.min(topRow(c), topRow(c + 1)) * 8 - (ld.y + LANDER_H)) / 4));
+          text('FUEL', 3, 3, ld.fuel < 20 && Math.floor(time * 4) % 2 ? PAL.r : PAL.o); bar(29, 3, 30, 6, ld.fuel / 100, ld.fuel < 20 ? PAL.r : PAL.o);
+          text(`SPEED ${sp}`, 66, 3, sp <= SOFT ? PAL.l : sp <= HARD ? PAL.y : PAL.r);
+          text(`ALT ${alt}M`, W - 3, 3, PAL.w, 2);
+          const tips = (touch.on ? ['HOLD A FINGER DOWN: ENGINE', 'SLIDE IT SIDEWAYS: SIDE JETS'] : ['W: ENGINE   A/D: SIDE JETS']).concat('SET DOWN GENTLY ON LEVEL GROUND').flatMap((l) => wrap(l, W - 8));
+          tips.forEach((l, i) => text(l, W / 2, H - 4 - (tips.length - i) * 10, PAL.w, 1, true));
+        } else text(who.name + ' STEPS OUT', W / 2, 3, PAL.w, 1);
+        setTouchBtns([]);
+        return;
+      }
       const slim = narrow(), top = slim ? 22 : 12, row2 = slim ? 13 : 3;
       rect(0, 0, W, top, 'rgba(12,13,24,0.8)');
       // (shorter bars in a narrow view, so the row clears the BUILD and BASE buttons)
@@ -938,7 +1081,9 @@ export function planetMode(def: PlanetDef): Mode {
         text(`L${c.level}  ` + (['engineer', 'miner', 'botany'] as const).map((k) => SKILL_SHORT[k] + c.skills[k]).join(' '), x + 21, ry + 13, PAL.s);
       } else crewRow(c, x + 6, ry, w - 132, ['engineer', 'miner', 'botany']);
       const here = c.loc === def.id;
-      if (c.id === 0) text(slim ? 'YOU' : 'THAT IS YOU', x + w - 6, ry + 3, PAL.d, 2);
+      // (whoever is out exploring cannot be posted to the base from here, and the captain always stays with the ship)
+      if (c.id === who.id) text(slim ? 'YOU' : 'THAT IS YOU', x + w - 6, ry + 3, PAL.d, 2);
+      else if (c.id === 0) text(slim ? 'SHIP' : 'STAYS ABOARD', x + w - 6, ry + 3, PAL.d, 2);
       else {
         const jw = slim ? 58 : 70, lw = slim ? 32 : 44;
         if (button(x + w - 10 - jw - lw, ry, lw, 12, here ? 'BASE' : 'SHIP', { on: here, off: !here && info.pop >= info.beds })) {

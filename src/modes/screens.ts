@@ -280,7 +280,7 @@ export function shipScreen(): Mode {
         const maxOff = Math.max(0, crew.length - cols);
         off = Math.max(0, Math.min(maxOff, off));
         let ry = top;
-        const hint = wrap('CREW AT A STATION BOOST IT IN BATTLE', slim || maxOff === 0 ? inner : inner - 84);
+        const hint = wrap('POSTS HELP IN BATTLE. EXPLORER LANDS', slim || maxOff === 0 ? inner : inner - 84);
         hint.forEach((l, i) => text(l, x + 6, ry + i * 9, PAL.s));
         if (slim) ry += hint.length * 9;
         if (maxOff > 0) {

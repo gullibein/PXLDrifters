@@ -75,8 +75,8 @@ function facing(key: string, up: Cv, diagonal: Cv, heading: number): Cv {
   const base = Math.floor((idx + 1) / 4) % 8, extra = idx - Math.floor((idx + 1) / 4) * 4; // -1, 0, 1 or 2 steps past the drawing
   return rotated(eight[base], (extra / STEPS) * Math.PI * 2, STEPS);
 }
-/** The player's ship, hand-drawn turning through its first 45 degrees: pointing up, then every 11.25 degrees clockwise.
- * (art/ship-turning.png is the sheet these came from.) Each is 23x23 with the ship's middle on the middle pixel. */
+/** The player's ship (the Trident), drawn turning through its first 45 degrees: pointing up, then every 11.25 degrees clockwise.
+ * Each is 23x23 with the ship's middle on the middle pixel. No engine flame is drawn in: that is added only while it thrusts. */
 const SHIP_TURN: string[][] = [
   [
     '.......................',
@@ -85,19 +85,19 @@ const SHIP_TURN: string[][] = [
     '.......................',
     '.......................',
     '...........w...........',
+    '...........s...........',
     '..........wsw..........',
-    '.........wsssw.........',
-    '.........saaas.........',
-    '........wsacasw........',
-    '........ssaaass........',
-    '........sssssss........',
-    '.......wsssssssw.......',
-    '.......sdsssssds.......',
-    '......rsdsssssdsr......',
-    '.....rrsdsssssdsrr.....',
-    '.....rr.ddsssdd.rr.....',
-    '.....r...dd.dd...r.....',
-    '.......................',
+    '..........sas..........',
+    '....w.....sas.....w....',
+    '....r.....scs.....r....',
+    '....r....wsssw....r....',
+    '....r...rsssssr...r....',
+    '....r..rrsssssrr..r....',
+    '....r.rrrsssssrrr.r....',
+    '....rrrrrsssssrrrrr....',
+    '....prrrrdsssdrrrrp....',
+    '....p....ddsdd....p....',
+    '..........ddd..........',
     '.......................',
     '.......................',
     '.......................',
@@ -109,20 +109,20 @@ const SHIP_TURN: string[][] = [
     '.......................',
     '.......................',
     '.......................',
-    '............ww.........',
+    '............w..........',
+    '............s..........',
     '...........wsw.........',
-    '..........ssssw........',
-    '.........wsaass........',
-    '........ssacass........',
-    '........ssaaasw........',
-    '.......wsssssss........',
-    '.......sdssssss........',
-    '.....rrdsssssssw.......',
-    '....rrsdsssssdss.......',
-    '....rr.ddssssdsr.......',
-    '....r...dsssddsrr......',
-    '........dd.dd..rr......',
-    '................r......',
+    '....w......sas.........',
+    '....r.....sas..........',
+    '....r.....scs.....w....',
+    '....r...rwsss.....r....',
+    '....r..rrssssw....r....',
+    '...r.rrrrsssssr...r....',
+    '...rrrrrsssssrrr..r....',
+    '...prrrrsssssrrrrr.....',
+    '...p....dsssdrrrrr.....',
+    '........ddsddrrrrp.....',
+    '.........ddd.....p.....',
     '.......................',
     '.......................',
     '.......................',
@@ -134,21 +134,21 @@ const SHIP_TURN: string[][] = [
     '.......................',
     '.......................',
     '.......................',
-    '..............w........',
-    '...........swws........',
-    '..........sssssw.......',
-    '.........wsaassw.......',
-    '.........ssacass.......',
-    '.......wsssaaass.......',
-    '.......ssssssssw.......',
-    '....rrsdsssssss........',
-    '....rrsdsssssss........',
-    '...rr.ddsssssds........',
-    '.......dsssssds........',
-    '.......ddssddsr........',
-    '..........ddd.rr.......',
-    '..............rr.......',
-    '..............r........',
+    '.............w.........',
+    '.....w.......s.........',
+    '.....r......ws.........',
+    '....r......sas.........',
+    '....r......sas.........',
+    '....r.....scss.........',
+    '...r...rrwsss..........',
+    '...rrrrrsssssw....w....',
+    '..prrrrrsssssr....r....',
+    '..p.rrrrsssssrr..r.....',
+    '.......dsssssrr..r.....',
+    '.......ddsssrrr.r......',
+    '........ddddrrrrr......',
+    '........dd...rrp.......',
+    '...............p.......',
     '.......................',
     '.......................',
     '.......................',
@@ -159,21 +159,21 @@ const SHIP_TURN: string[][] = [
     '.......................',
     '.......................',
     '.......................',
-    '...............w.......',
-    '............wwss.......',
-    '..........wsssssw......',
-    '.........sssaaasw......',
-    '........wsssacasw......',
-    '...rrrrwssssaass.......',
-    '....rrssdsssssss.......',
-    '......sdssssssss.......',
-    '......dsssssssw........',
-    '......dssssssdw........',
-    '.......dssdsdsr........',
-    '........dsddsrr........',
-    '.........dd..rr........',
-    '.............rr........',
-    '..............r........',
+    '......w................',
+    '......r.......w........',
+    '.....r......wss........',
+    '.....r......saw........',
+    '....r......sass........',
+    '...r...rrwsscs.........',
+    '...prrrrrssss..........',
+    '..prrrrrsssssw.........',
+    '.....rrssssss.....w....',
+    '......dssssssr...r.....',
+    '......ddssssrr...r.....',
+    '......ddsssrrr..r......',
+    '.......ddddrrr.r.......',
+    '............rrrp.......',
+    '.............rp........',
     '.......................',
     '.......................',
     '.......................',
@@ -184,24 +184,123 @@ const SHIP_TURN: string[][] = [
     '.......................',
     '.......................',
     '.......................',
-    '.......................',
-    '............sswww......',
-    '..........wsssssw......',
-    '.........sssaaasw......',
-    '...rrrrsssssacass......',
-    '....rrssdsssaaass......',
-    '......sdssssssss.......',
-    '.....ddssssssssw.......',
-    '.....dsssssssss........',
-    '......dsssssdw.........',
-    '........sssdsw.........',
-    '........dsdssr.........',
-    '.........dd.rr.........',
+    '.......w...............',
+    '......r................',
+    '.....r.........w.......',
+    '....r.......sws........',
+    '...r.......ssaw........',
+    '..prrrrrrwsscss........',
+    '....rrrrssssss.........',
+    '.....rrssssss..........',
+    '......dsssssw..........',
+    '......dsssssr..........',
+    '......dssssrr....w.....',
+    '......ddddrrr...r......',
+    '..........rrr..r.......',
+    '...........rr.r........',
     '............rr.........',
-    '.............r.........',
+    '............p..........',
     '.......................',
     '.......................',
-    '.......................',
+  ],
+];
+/** The same ship drawn smaller for the battle screen (17x17), turning the same way. Drawn by hand as well:
+ * shrinking the big frames would break its thin wing prongs. */
+const SHIP_TURN_SMALL: string[][] = [
+  [
+    '.................',
+    '.................',
+    '.................',
+    '.................',
+    '........w........',
+    '........s........',
+    '.......sas.......',
+    '...w...scs...w...',
+    '...r..wsssw..r...',
+    '...r.rsssssr.r...',
+    '...rrrsssssrrr...',
+    '...prrdsssdrrp...',
+    '...p...ddd...p...',
+    '.................',
+    '.................',
+    '.................',
+    '.................',
+  ],
+  [
+    '.................',
+    '.................',
+    '.................',
+    '.................',
+    '.........w.......',
+    '........ss.......',
+    '...w...sas.......',
+    '...r...scs.......',
+    '...r..wsss...w...',
+    '...r.rssssw..r...',
+    '..prrrsssssrrr...',
+    '..p..ddsssrrr....',
+    '.......dddrrp....',
+    '............p....',
+    '.................',
+    '.................',
+    '.................',
+  ],
+  [
+    '.................',
+    '.................',
+    '.................',
+    '.................',
+    '.........w.......',
+    '....w....s.......',
+    '....r...sa.......',
+    '...r...scs.......',
+    '...rrrwsss.......',
+    '..prrssssss..w...',
+    '..p.rdssssr..r...',
+    '.....ddsssrrr....',
+    '......ddddrrr....',
+    '...........p.....',
+    '.................',
+    '.................',
+    '.................',
+  ],
+  [
+    '.................',
+    '.................',
+    '.................',
+    '.................',
+    '....w............',
+    '....r.....w......',
+    '...r....sas......',
+    '..rrrrwsscs......',
+    '..prrrssss.......',
+    '....rsssss.......',
+    '.....dssssr..w...',
+    '.....ddssrr.r....',
+    '......dddrrrr....',
+    '..........rr.....',
+    '..........p......',
+    '.................',
+    '.................',
+  ],
+  [
+    '.................',
+    '.................',
+    '.................',
+    '.................',
+    '.....w...........',
+    '....r......w.....',
+    '...rr...sas......',
+    '..prrrwsscs......',
+    '....rssssss......',
+    '....dsssss.......',
+    '.....dsssw.......',
+    '.....ddssr..w....',
+    '.......drrrr.....',
+    '.........rr......',
+    '.........p.......',
+    '.................',
+    '.................',
   ],
 ];
 /** A square sprite mirrored in its rising diagonal: something pointing up comes out pointing right. */
@@ -220,15 +319,18 @@ function mirrorDiagonal(src: Cv): Cv {
  * The player's ship in 32 directions, every one a pixel-for-pixel copy of a hand-drawn frame: the five drawn
  * ones cover 0 to 45 degrees, their mirror images in the diagonal cover 45 to 90, and quarter turns do the rest.
  */
-const shipFrames = () => {
-  const eighth = (i: number) => memo('shipTurn' + i, () => (i <= 4 ? sprite(SHIP_TURN[i]) : mirrorDiagonal(sprite(SHIP_TURN[8 - i]))));
-  return Array.from({ length: 32 }, (_, i) => memo('shipDir' + i, () => {
+const turnFrames = (key: string, drawn: string[][]) => {
+  const eighth = (i: number) => memo(key + 'Turn' + i, () => (i <= 4 ? sprite(drawn[i]) : mirrorDiagonal(sprite(drawn[8 - i]))));
+  return Array.from({ length: 32 }, (_, i) => memo(key + 'Dir' + i, () => {
     let c = eighth(i % 8);
     for (let k = 0; k < Math.floor(i / 8); k++) c = turn90(c);
     return c;
   }));
 };
-export const shipFacing = (heading: number) => shipFrames()[((Math.round(((heading + Math.PI / 2) / (Math.PI * 2)) * 32) % 32) + 32) % 32];
+const dir32 = (heading: number) => ((Math.round(((heading + Math.PI / 2) / (Math.PI * 2)) * 32) % 32) + 32) % 32;
+export const shipFacing = (heading: number) => turnFrames('ship', SHIP_TURN)[dir32(heading)];
+/** The ship at its battle-screen size. */
+export const shipFacingSmall = (heading: number) => turnFrames('shipSmall', SHIP_TURN_SMALL)[dir32(heading)];
 export const pirateFacing = (heading: number) => facing('pirate8', pirateSprite(), pirateDiagonal(), heading);
 
 // ---------------------------------------------------------------- the homing missile: a little rocket
@@ -293,19 +395,28 @@ export const wreckSprite = () => memo('wreck', () => sprite([
   '......d......',
 ]));
 
-export function landedShip(): Cv {
-  return memo('landed', () => {
-    const [c, x] = mk(20, 28);
-    const R = (a: number, b: number, w: number, h: number, col: string) => { x.fillStyle = col; x.fillRect(a, b, w, h); };
-    R(9, 0, 2, 2, PAL.w); R(8, 2, 4, 2, PAL.w); R(7, 4, 6, 3, PAL.s); R(6, 7, 8, 13, PAL.s);
-    R(6, 7, 2, 13, PAL.w); R(12, 7, 2, 13, PAL.d);
-    R(8, 8, 4, 4, PAL.k); R(9, 9, 2, 2, PAL.a); R(8, 8, 1, 1, PAL.s); // window
-    R(8, 15, 4, 5, PAL.d); R(9, 16, 2, 4, PAL.k); // door
-    R(2, 14, 4, 8, PAL.r); R(14, 14, 4, 8, PAL.r); R(2, 14, 1, 3, PAL.o); R(17, 14, 1, 3, PAL.o);
-    R(7, 20, 6, 2, PAL.d); R(8, 22, 4, 2, PAL.e);
-    R(3, 22, 2, 6, PAL.d); R(15, 22, 2, 6, PAL.d); R(1, 27, 5, 1, PAL.s); R(14, 27, 5, 1, PAL.s);
-    return c;
-  });
+/** The lander (the ground-exploration vessel), drawn as its left half and mirrored. It stands on its two engine pods; no flames are drawn in. */
+const LANDER = [
+  '......ss',
+  '.....sss',
+  '.....saa',
+  '.....sac',
+  '.....sss',
+  '..w..sds',
+  '..sd.sds',
+  '.wsdssds',
+  '.sssssds',
+  '.sbsssds',
+  '.sbs.sds',
+  '.sbs.sss',
+  '.dbd.dss',
+  '.ded..dd',
+].map((r) => r + [...r].reverse().slice(1).join(''));
+export const LANDER_W = 15, LANDER_H = LANDER.length;
+/** Where its three engines are, as pixels across from its left edge (the flames come out of its underside there). */
+export const LANDER_JETS = [2, 7, 12];
+export function landerSprite(): Cv {
+  return memo('lander', () => sprite(LANDER));
 }
 
 export function stationSprite(): Cv {
@@ -492,13 +603,16 @@ export function resIcon(res: ResId): Cv {
 }
 
 // ---------------------------------------------------------------- characters
-export function astronaut(frame: number, left: boolean): Cv {
-  return memo(`astro:${frame}:${left}`, () => {
+/** The explorer in a spacesuit. `suit` is the colour of the overalls (each crew member has their own). */
+export function astronaut(frame: number, left: boolean, suit: string = PAL.o): Cv {
+  return memo(`astro:${frame}:${left}:${suit}`, () => {
     const legs = ['.d...d.', '..d.d..', '.dd..d.'][frame];
-    const s = sprite(['.wwwww.', 'wwwwwww', 'wwaaaak', 'wwaaack', 'wwwwwww', 'sooooo.', 'soowoo.', legs]);
+    const s = sprite(['.wwwww.', 'wwwwwww', 'wwaaaak', 'wwaaack', 'wwwwwww', 'sooooo.', 'soowoo.', legs], { o: suit });
     return left ? flipX(s) : s;
   });
 }
+/** The colour of a crew member's overalls (the same one their portrait wears). */
+export const suitColor = (c: { hue: number }) => SUIT[c.hue % 5];
 
 export function creatureSprite(lf: Pick<Lifeform, 'kind' | 'look' | 'temper' | 'c1' | 'c2'>, frame: number, left: boolean): Cv {
   return memo(`alien:${lf.kind}:${lf.look}:${lf.temper}:${lf.c1}:${lf.c2}:${frame}:${left}`, () => {

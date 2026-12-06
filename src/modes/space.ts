@@ -259,8 +259,11 @@ export const spaceMode: Mode = {
         sh.vx += Math.cos(sh.angle) * a * dt;
         sh.vy += Math.sin(sh.angle) * a * dt;
         sh.fuel = Math.max(0, sh.fuel - FUEL_BURN * dt);
-        if (Math.random() < (dry ? 0.2 : 0.7))
-          parts.push({ x: sh.x - Math.cos(sh.angle) * 7, y: sh.y - Math.sin(sh.angle) * 7, vx: sh.vx - Math.cos(sh.angle) * 50 + (Math.random() - 0.5) * 20, vy: sh.vy - Math.sin(sh.angle) * 50 + (Math.random() - 0.5) * 20, t: 0.3, c: Math.random() < 0.5 ? PAL.y : PAL.o });
+        if (Math.random() < (dry ? 0.2 : 0.7)) {
+          // (the flame is not part of the ship's picture: it comes out of one of its three engines, the tail or a wing prong)
+          const k = Math.floor(Math.random() * 3) - 1, back = k ? 6 : 8, ex = sh.x - Math.cos(sh.angle) * back - Math.sin(sh.angle) * k * 7, ey = sh.y - Math.sin(sh.angle) * back + Math.cos(sh.angle) * k * 7;
+          parts.push({ x: ex, y: ey, vx: sh.vx - Math.cos(sh.angle) * 50 + (Math.random() - 0.5) * 20, vy: sh.vy - Math.sin(sh.angle) * 50 + (Math.random() - 0.5) * 20, t: 0.3, c: Math.random() < 0.5 ? PAL.y : PAL.o });
+        }
       }
       const brake = down('ArrowDown', 'KeyS');
       if (brake && Math.hypot(sh.vx, sh.vy) > 4) sh.fuel = Math.max(0, sh.fuel - FUEL_BURN * 0.5 * dt);
