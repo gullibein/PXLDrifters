@@ -32,15 +32,22 @@ const LOG_RANGE = 26;
 const SWIPE_MIN_PT = 9, SWIPE_REACH_PT = 28;
 interface Part { x: number; y: number; vx: number; vy: number; t: number; c: string }
 interface Wx { x: number; y: number; vx: number; vy: number; s: number; ph: number }
-/** How each kind of storm looks: particle count, wind (px/s), fall speed, side-to-side sway, shape, colours, and the haze it throws over the sky. */
-const WEATHER: Record<string, { n: number; vx: [number, number]; vy: [number, number]; sway: number; shape: 'flake' | 'drop' | 'grain' | 'meteor'; col: string[]; haze: string }> = {
-  BLIZZARD: { n: 200, vx: [-150, -40], vy: [35, 120], sway: 26, shape: 'flake', col: ['#f4f4f4', '#f4f4f4', '#c6e6f2', '#94b0c2'], haze: 'rgba(198,230,242,0.26)' },
-  RAIN: { n: 110, vx: [-30, -8], vy: [190, 290], sway: 0, shape: 'drop', col: ['#f4f4f4', '#94b0c2', '#73eff7'], haze: 'rgba(86,108,134,0.22)' },
-  THUNDER: { n: 150, vx: [-60, -20], vy: [220, 320], sway: 0, shape: 'drop', col: ['#f4f4f4', '#94b0c2'], haze: 'rgba(41,54,111,0.4)' },
-  'ACID RAIN': { n: 110, vx: [-25, -5], vy: [170, 260], sway: 0, shape: 'drop', col: ['#a7f070', '#f4f4f4'], haze: 'rgba(56,183,100,0.2)' },
-  SANDSTORM: { n: 220, vx: [150, 320], vy: [-12, 34], sway: 14, shape: 'grain', col: ['#fff1c8', '#f4d9a0', '#8b5a3c'], haze: 'rgba(194,139,90,0.42)' },
-  ASHFALL: { n: 120, vx: [-14, 14], vy: [16, 46], sway: 16, shape: 'flake', col: ['#94b0c2', '#f4f4f4', '#566c86'], haze: 'rgba(51,60,87,0.35)' },
-  METEORS: { n: 5, vx: [-230, -140], vy: [250, 360], sway: 0, shape: 'meteor', col: ['#ef7d57'], haze: 'rgba(0,0,0,0)' },
+/**
+ * How each kind of weather looks: particle count, wind (px/s), fall speed, side-to-side sway, shape, colours, and the
+ * haze it throws over the sky. `hurt` is how hard it is on anyone out in it (0: only wet) and `blown` marks the storms
+ * that come sideways with the wind instead of falling: a hole in the ground is cover from those, but what falls is
+ * only kept off by something solid overhead.
+ */
+const WEATHER: Record<string, { n: number; vx: [number, number]; vy: [number, number]; sway: number; shape: 'flake' | 'drop' | 'grain' | 'meteor'; col: string[]; haze: string; hurt: number; blown?: boolean }> = {
+  BLIZZARD: { n: 200, vx: [-150, -40], vy: [35, 120], sway: 26, shape: 'flake', col: ['#f4f4f4', '#f4f4f4', '#c6e6f2', '#94b0c2'], haze: 'rgba(198,230,242,0.26)', hurt: 1 },
+  RAIN: { n: 110, vx: [-30, -8], vy: [190, 290], sway: 0, shape: 'drop', col: ['#f4f4f4', '#94b0c2', '#73eff7'], haze: 'rgba(86,108,134,0.22)', hurt: 0 },
+  THUNDER: { n: 150, vx: [-60, -20], vy: [220, 320], sway: 0, shape: 'drop', col: ['#f4f4f4', '#94b0c2'], haze: 'rgba(41,54,111,0.4)', hurt: 0 },
+  'ACID RAIN': { n: 110, vx: [-25, -5], vy: [170, 260], sway: 0, shape: 'drop', col: ['#a7f070', '#f4f4f4'], haze: 'rgba(56,183,100,0.2)', hurt: 1 },
+  'POISON RAIN': { n: 100, vx: [-20, -4], vy: [150, 230], sway: 0, shape: 'drop', col: ['#ff77a8', '#b13e53', '#5d275d'], haze: 'rgba(93,39,93,0.28)', hurt: 1.2 },
+  'FIRE RAIN': { n: 80, vx: [-45, -15], vy: [130, 220], sway: 0, shape: 'drop', col: ['#ffcd75', '#ef7d57', '#ef7d57', '#b13e53'], haze: 'rgba(177,62,83,0.24)', hurt: 1.6 },
+  SANDSTORM: { n: 220, vx: [150, 320], vy: [-12, 34], sway: 14, shape: 'grain', col: ['#fff1c8', '#f4d9a0', '#8b5a3c'], haze: 'rgba(194,139,90,0.42)', hurt: 1, blown: true },
+  ASHFALL: { n: 120, vx: [-14, 14], vy: [16, 46], sway: 16, shape: 'flake', col: ['#94b0c2', '#f4f4f4', '#566c86'], haze: 'rgba(51,60,87,0.35)', hurt: 1 },
+  METEORS: { n: 5, vx: [-230, -140], vy: [250, 360], sway: 0, shape: 'meteor', col: ['#ef7d57'], haze: 'rgba(0,0,0,0)', hurt: 1 },
 };
 
 /** `drop`: the lander has just been let go above the ground and has to be flown down (otherwise it already stands there). */
@@ -57,6 +64,9 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   st.explorer = who.id;
   /** the first row down a column that is not open air */
   const topRow = (tx: number) => { let r = 0; while (r < TH - 1 && (tiles[r * TW + tx] === T.AIR || tiles[r * TW + tx] === T.PLANT)) r++; return r; };
+  /** is there something solid over this square, all the way up? (a pit that is open to the sky is no shelter from what falls) */
+  const roofed = (tx: number, ty: number) => { for (let r = ty - 1; r >= 0; r--) if (isSolid(tiles[r * TW + tx])) return true; return false; };
+  const wxStyle = WEATHER[def.weather] as (typeof WEATHER)[string] | undefined, wxHurt = wxStyle ? wxStyle.hurt : 1;
   // where the lander stands: the left one of the two columns of ground under it, and the row of that ground
   let shipTx = Math.max(2, Math.min(TW - 4, Math.round(st.landX ?? TW / 2))), shipGY = topRow(shipTx);
   const skyGY = surface[TW / 2]; // (the sky and the far hills hang from the height of the middle of the map)
@@ -99,6 +109,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   game.dbg.erupt = () => { eruptT = 4.5; };
   game.dbg.zapCount = () => zapsFired;
   game.dbg.storm = () => { stormOn = true; stormT = 30; };
+  game.dbg.parts = () => parts;
   game.dbg.warpPx = (x: number, y: number) => { pl.x = x; pl.y = y; pl.vx = pl.vy = 0; pl.hp = 100; };
   game.dbg.warp = (tx: number) => { pl.x = tx * 8; pl.y = surface[tx] * 8 - 40; pl.vy = 0; };
   const floats: { x: number; y: number; msg: string; c: string; t: number }[] = [];
@@ -413,7 +424,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       // ---- weather
       if (def.storm > 0) {
         stormT -= dt;
-        if (stormT <= 0) { stormOn = !stormOn; stormT = stormOn ? 14 + Math.random() * 10 : 45 + Math.random() * 45; if (stormOn) toast(def.weather + '! GET UNDERGROUND OR INDOORS', PAL.o); }
+        if (stormT <= 0) { stormOn = !stormOn; stormT = stormOn ? 14 + Math.random() * 10 : 45 + Math.random() * 45; if (stormOn) { if (!wxHurt) toast(def.weather + '. IT DOES NO HARM', PAL.s); else toast(def.weather + (wxStyle?.blown ? '! GET BELOW GROUND OR INDOORS' : '! GET UNDER A ROOF'), PAL.o); } }
       }
 
       // ---- movement
@@ -461,7 +472,9 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       }
       if (jet) {
         if (!swim) pl.jet = Math.max(0, pl.jet - jetBurn(st) * dt);
-        if (Math.random() < 0.6) parts.push({ x: pl.x + 3, y: pl.y + PH, vx: (Math.random() - 0.5) * 16, vy: 40, t: 0.25, c: Math.random() < 0.5 ? PAL.y : PAL.o });
+        // the jetpack burns in the air; in water there is no flame, only the bubbles of someone kicking upward
+        if (!swim) { if (Math.random() < 0.6) parts.push({ x: pl.x + 3, y: pl.y + PH, vx: (Math.random() - 0.5) * 16, vy: 40, t: 0.25, c: Math.random() < 0.5 ? PAL.y : PAL.o }); }
+        else if (Math.random() < 0.12) parts.push({ x: pl.x + 1 + Math.random() * 4, y: pl.y + 2, vx: (Math.random() - 0.5) * 6, vy: -34, t: 0.3, c: PAL.a });
       }
       if (swim) pl.vy = Math.max(-50, Math.min(40, pl.vy + (jet ? -120 : grav * 0.3) * dt));
       else {
@@ -609,8 +622,14 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       }
       if (here === T.LAVA || tileAt(cx, Math.floor((pl.y + PH - 1) / 8)) === T.LAVA) { pl.hp -= 45 * dt; pl.hurt = 0.2; }
       if (here === T.WATER && def.type === 'toxic') { pl.hp -= 7 * dt; toast('THE SLUDGE BURNS! GET OUT', PAL.o, 8); }
-      const exposed = pl.y + PH <= surface[cx] * 8 + 2;
-      if (stormOn && exposed && !safe) pl.hp -= 5 * def.storm * dt;
+      // out in the weather: what falls from the sky reaches anyone with nothing solid over their head, however deep
+      // the hole they stand in; a storm that blows along the ground is escaped by getting below it
+      const onTop = pl.y + PH <= surface[cx] * 8 + 2;
+      const exposed = wxStyle?.blown ? onTop && !roofed(cx, Math.floor(pl.y / 8)) : !roofed(cx, Math.floor(pl.y / 8));
+      if (stormOn && exposed && !safe && wxHurt > 0) {
+        pl.hp -= 5 * def.storm * wxHurt * dt;
+        if (!onTop) toast('THIS PIT IS OPEN TO THE SKY: FIND A ROOF', PAL.o, 9);
+      }
 
       // ---- temperature: surface air, evened out by rock as you go down, then heat from lava and the core
       const depthT = cy - surface[cx], frac = depthT / (TH - surface[cx]);
@@ -624,7 +643,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       }
       let target = tempAt(def, depthT, frac) + lavaHeat + wild.heat; // fire breath counts too
       if (stormOn && exposed) target += STORM_TEMP[def.weather] ?? 0;
-      if (erupting > 0 && exposed && Math.abs(cx - ventX) < 30) target += 35;
+      if (erupting > 0 && onTop && Math.abs(cx - ventX) < 30) target += 35;
       if (here === T.WATER) target = (target + 12) / 2; // water takes the edge off
       if (safe) target = 20; // climate control by the ship and in habitats
       temp += (target - temp) * Math.min(1, dt * 1.6);
@@ -815,7 +834,14 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       if (style && wxRamp > 0) {
         const rnd = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
         // where the open sky ends (the ground line) at a given screen x
-        const skyY = (x: number) => surface[Math.max(0, Math.min(TW - 1, Math.floor((x + camX) / 8)))] * 8 - camY;
+        // (the top of whatever is there now: rain falls into a pit that is open to the sky, and stops on a roof)
+        const tops = new Map<number, number>();
+        const skyY = (x: number) => {
+          const tx = Math.max(0, Math.min(TW - 1, Math.floor((x + camX) / 8)));
+          let r = tops.get(tx);
+          if (r === undefined) tops.set(tx, (r = topRow(tx)));
+          return r * 8 - camY;
+        };
         // a storm starts already spread through the whole sky, never from a line or a point
         while (wx.length < style.n) {
           const x = rnd(-40, W + 40);
@@ -903,8 +929,8 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       // RESCUE: for when you are stuck. The same rescue as running out of health, without the wait.
       if (!nearShip() && !panelOpen() && button(2, top + 2, 44, 11, 'RESCUE', { danger: true })) { ui = 'none'; rescue(); }
       const hudBottom = top + 15;
-      if (stormOn) text(def.weather + '!', W / 2, hudBottom + 2, PAL.o, 1, true);
-      else if (def.storm > 0 && stormT < 6 && Math.floor(time * 3) % 2) text(def.weather + ' COMING...', W / 2, hudBottom + 2, PAL.y, 1, true);
+      if (stormOn) text(wxHurt ? def.weather + '!' : def.weather, W / 2, hudBottom + 2, wxHurt ? PAL.o : PAL.s, 1, true);
+      else if (def.storm > 0 && stormT < 6 && Math.floor(time * 3) % 2) text(def.weather + ' COMING...', W / 2, hudBottom + 2, wxHurt ? PAL.y : PAL.s, 1, true);
       if (banner > 0 && ui === 'none') {
         // arrival: just where you are, plus anything that will hurt. The rest is behind the INFO button.
         const notes: [string, string][] = [[placeName, PAL.w], ...dangers()];

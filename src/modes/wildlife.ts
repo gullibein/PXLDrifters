@@ -53,6 +53,8 @@ export function makeWildlife(ctx: WildCtx) {
   const tilePx = (x: number, y: number) => tileAt(Math.floor(x / 8), Math.floor(y / 8));
   const pass = (tx: number, ty: number) => tx > 0 && tx < TW - 1 && ty > 0 && ty < TH - 3 && !solidT(tx, ty) && !liquidT(tx, ty);
   const free = (tx: number, ty: number) => { const t = tileAt(tx, ty); return t === T.AIR || t === T.PLANT; };
+  /** the row where the open sky ends in a column: the ground, or the top of a sea or a lava lake lying on it */
+  const skyEnd = (tx: number) => { let r = surface[tx]; while (r > 1 && !free(tx, r - 1)) r--; return r; };
   const col = (x: number) => Math.max(0, Math.min(TW - 1, Math.floor(x / 8)));
   const crits: Crit[] = [];
   const herds: { dir: number; wait: number; panic: number; moving: boolean; cx: number; turn: number }[] = [];
@@ -73,6 +75,8 @@ export function makeWildlife(ctx: WildCtx) {
     crits.push(c);
     return c;
   };
+  /** some kinds of flyer fish: they plunge into a sea, paddle about under it for a while and come back up */
+  const diver = (lf: Lifeform) => lf.kind === 'flyer' && lf.look % 2 === 1;
   const awayFromShip = (tx: number) => Math.abs(tx - ctx.shipTx) >= 12;
   /** a spot on the ground (open air above solid rock) for a creature of this size */
   const standable = (tx: number, ty: number, w: number, h: number) =>
@@ -114,7 +118,7 @@ export function makeWildlife(ctx: WildCtx) {
         if (tileAt(tx, ty) !== T.WATER || tileAt(tx + 1, ty) !== T.WATER || tileAt(tx - 1, ty) !== T.WATER) continue;
         make(lf, tx, ty, tx * 8, ty * 8 + 1);
       } else if (kind === 'flyer') {
-        const ty = surface[tx] - r.int(4, 8);
+        const ty = skyEnd(tx) - r.int(4, 8);
         if (!free(tx, ty)) continue;
         make(lf, tx, ty, tx * 8, ty * 8);
       } else if (kind === 'dropper') {
@@ -321,26 +325,47 @@ export function makeWildlife(ctx: WildCtx) {
         }
         angry = false; // drakes burn, they do not bite
       } else if (kind === 'flyer') {
-        // the ground under it (and beside it): flyers always stay above this line
-        const floor = Math.min(surface[col(cx - 8)], surface[col(cx)], surface[col(cx + 8)]) * 8 - c.h - 4;
-        if (c.dive > 0) {
+        // the ground or the sea under it (and beside it): flyers always stay above this line. Water is not air:
+        // only the diving kinds go into it, and they fold their wings and paddle about slowly while they are under
+        const floor = Math.min(skyEnd(col(cx - 8)), skyEnd(col(cx)), skyEnd(col(cx + 8))) * 8 - c.h - 4;
+        const seaTop = skyEnd(col(cx)) * 8, overSea = tileAt(col(cx), skyEnd(col(cx))) === T.WATER;
+        if (c.mode > 0) {
+          // a dive: 1 plunging, 2 under water, 3 back up into the air
+          const wet = (x: number, y: number) => tilePx(x, y) === T.WATER;
+          if (c.mode === 1) {
+            c.y += 80 * dt;
+            if (!overSea) c.mode = 3;
+            else if (c.y + c.h > seaTop && (c.y > seaTop + 5 || !wet(cx, c.y + c.h + 3))) { c.mode = 2; c.wait = 2.5 + Math.random() * 3; }
+          } else if (c.mode === 2) {
+            const vx = c.dir * 9, front = vx > 0 ? c.x + c.w + 2 : c.x - 2;
+            if (wet(front, cy)) c.x += vx * dt; else c.dir = -c.dir;
+            const vy = Math.sin(c.t * 1.4) * 5, edge = vy > 0 ? c.y + c.h + 2 : c.y - 2;
+            if (wet(cx, edge)) c.y += vy * dt;
+            if (c.wait <= 0 || !wet(cx, cy)) c.mode = 3;
+          } else {
+            c.y -= 46 * dt;
+            if (c.y <= floor - c.alt * 0.5) { c.mode = 0; c.cool = 7 + Math.random() * 8; c.wait = 2; }
+          }
+          angry = false;
+        } else if (c.dive > 0) {
           c.dive -= dt;
           c.dir = Math.sign(dxp) || 1;
           c.x += c.dir * 54 * dt;
           c.y += Math.max(-70 * dt, Math.min(70 * dt, pl.y - c.y));
-          if (!plExposed || c.dive <= 0) { c.dive = 0; c.cool = 4; }
+          if (!plExposed || plInWater || c.dive <= 0) { c.dive = 0; c.cool = 4; }
           angry = true;
         } else {
-          if (c.lf.temper === 'hostile' && plExposed && Math.abs(dxp) < 80 && c.cool <= 0 && !safe) c.dive = 2.2;
+          if (c.lf.temper === 'hostile' && plExposed && !plInWater && Math.abs(dxp) < 80 && c.cool <= 0 && !safe) c.dive = 2.2;
           if (c.wait <= 0) { c.wait = 4 + Math.random() * 6; if (Math.random() < 0.4) c.dir = -c.dir; }
           if (c.x < 16) c.dir = 1;
           if (c.x > TW * 8 - 32) c.dir = -1;
           c.x += c.dir * (18 + Math.sin(c.t) * 6) * dt;
           const want = floor - c.alt + Math.sin(c.t * 1.3) * 5;
           c.y += Math.max(-34 * dt, Math.min(34 * dt, want - c.y));
+          if (diver(c.lf) && overSea && c.dive <= 0 && c.cool <= 0 && Math.random() < dt * 0.25 && tileAt(col(cx), skyEnd(col(cx)) + 1) === T.WATER) c.mode = 1;
           angry = false;
         }
-        c.y = Math.min(c.y, floor); // never under the ground
+        if (c.mode === 0) c.y = Math.min(c.y, floor); // never under the ground, and never in the sea
       } else if (kind === 'dropper') {
         // mode 0 hanging, 1 dropping, 2 landed, 3 reeling itself back up its thread
         if (c.mode === 0) {
@@ -469,7 +494,7 @@ export function makeWildlife(ctx: WildCtx) {
       else if (k === 'burrower') frame = c.digT > 0 ? 0 : anim;
       else if (k === 'spitter') frame = c.wind > 0 ? 1 : 0;
       else if (k === 'dropper') frame = c.mode === 1 ? 1 : 0;
-      else if (k === 'flyer') frame = Math.floor(c.t * 5) % 2;
+      else if (k === 'flyer') frame = Math.floor(c.t * (c.mode === 2 ? 1.5 : 5)) % 2; // under water it only paddles
       else if (k === 'lavaling') frame = c.mode === 1 || c.mode === 3 ? 1 : 0;
       const img = creatureSprite(c.lf, frame, c.dir < 0);
       if (k === 'climber' && !c.falling) {

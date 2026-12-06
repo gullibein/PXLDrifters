@@ -100,8 +100,8 @@ const TYPE_RULES: Record<Exclude<PlanetType, 'gas'>, {
   garden: { atmo: [['breathable', 8], ['thin', 2]], temp: 'TEMPERATE', weather: [['CALM', 3], ['RAIN', 4], ['THUNDER', 2]], flora: [2, 3], water: [0.6, 1], rich: { iron: 0.9, copper: 0.8, bio: 0.9, oil: 0.5, titanium: 0.3 }, ruins: 0.35, life: 0.95 },
   desert: { atmo: [['thin', 6], ['breathable', 2], ['none', 2]], temp: 'HOT', weather: [['CALM', 3], ['SANDSTORM', 5]], flora: [0, 1], water: [0.08, 0.25], rich: { copper: 1.1, oil: 1.0, iron: 0.6, titanium: 0.6, uranium: 0.3 }, ruins: 0.5, life: 0.5 },
   ice: { atmo: [['thin', 5], ['none', 4], ['breathable', 1]], temp: 'FROZEN', weather: [['CALM', 3], ['BLIZZARD', 5]], flora: [0, 1], water: [0.9, 1], rich: { water: 1.3, crystal: 0.8, gas: 0.8, iron: 0.5, titanium: 0.4 }, ruins: 0.3, life: 0.4 },
-  lava: { atmo: [['toxic', 6], ['none', 4]], temp: 'SCORCHING', weather: [['ASHFALL', 5], ['CALM', 2]], flora: [0, 0], water: [0.02, 0.1], rich: { titanium: 1.1, uranium: 1.0, iron: 0.8, crystal: 0.6, copper: 0.4 }, ruins: 0.25, life: 0.25 },
-  toxic: { atmo: [['toxic', 10]], temp: 'HUMID', weather: [['ACID RAIN', 6], ['CALM', 2]], flora: [2, 3], water: [0.3, 0.6], rich: { bio: 1.3, gas: 1.1, uranium: 0.7, copper: 0.5, oil: 0.6 }, ruins: 0.3, life: 0.9 },
+  lava: { atmo: [['toxic', 6], ['none', 4]], temp: 'SCORCHING', weather: [['ASHFALL', 3], ['FIRE RAIN', 2], ['CALM', 2]], flora: [0, 0], water: [0.02, 0.1], rich: { titanium: 1.1, uranium: 1.0, iron: 0.8, crystal: 0.6, copper: 0.4 }, ruins: 0.25, life: 0.25 },
+  toxic: { atmo: [['toxic', 10]], temp: 'HUMID', weather: [['ACID RAIN', 4], ['POISON RAIN', 2], ['CALM', 2]], flora: [2, 3], water: [0.3, 0.6], rich: { bio: 1.3, gas: 1.1, uranium: 0.7, copper: 0.5, oil: 0.6 }, ruins: 0.3, life: 0.9 },
   barren: { atmo: [['none', 9], ['thin', 1]], temp: 'COLD', weather: [['CALM', 6], ['METEORS', 3]], flora: [0, 0], water: [0.05, 0.3], rich: { iron: 1.0, titanium: 0.8, copper: 0.5, crystal: 0.4, uranium: 0.4 }, ruins: 0.6, life: 0.1 },
 };
 /** coldest and hottest typical surface temperature (Celsius) for each kind of world, by how close it orbits */
@@ -611,4 +611,4 @@ export function tempAt(p: PlanetDef, depth: number, frac: number): number {
   return p.tempC + (rock - p.tempC) * k;
 }
 /** How the current weather shifts the air temperature while a storm is blowing. */
-export const STORM_TEMP: Record<string, number> = { BLIZZARD: -25, ASHFALL: 20, SANDSTORM: 8, RAIN: -5, THUNDER: -5 };
+export const STORM_TEMP: Record<string, number> = { BLIZZARD: -25, ASHFALL: 20, 'FIRE RAIN': 30, SANDSTORM: 8, RAIN: -5, THUNDER: -5 };

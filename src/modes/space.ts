@@ -110,7 +110,9 @@ const orbitBodyOf = (o: OrbitRef) => (o.kind === 'station' ? game.sys.station : 
 /** An orbit can be anywhere in this band round a body: a slow arrival circles close in, a faster one further out. */
 const orbitBand = (o: OrbitRef): [number, number] => { const lo = o.kind === 'station' ? 30 : game.sys.planets[o.i].radius + 10; return [lo, lo + 36]; };
 /** the size of the circle a ship is on (or, for one put straight into orbit, a middling one) */
-const orbitRadius = (o: OrbitRef & { R?: number }) => o.R ?? orbitBand(o)[0] + 12;
+/** how far above the bottom of the band a settled orbit ends up, and how fast (px/s) a wider one draws in to that */
+const ORBIT_CLOSE = 12, ORBIT_TIGHTEN = 2.2;
+const orbitRadius = (o: OrbitRef & { R?: number }) => o.R ?? orbitBand(o)[0] + ORBIT_CLOSE;
 let orbitPut: { x: number; y: number } | null = null; // where the orbit last put the ship (if it is elsewhere, something moved it)
 let camK = 0, camRef: OrbitRef | null = null; // the view slides from the ship to the body it orbits, and back
 let easeTo: (OrbitRef & { R: number; V: number }) | null = null; // the circle a ship being eased in is heading for
@@ -215,6 +217,12 @@ export const spaceMode: Mode = {
       // gravity eases it in: the distance settles onto the orbit and the turning speed settles to the orbit's own
       const c = planetPos(orbBody, st.time), R = orbitRadius(orb), wT = (orb.dir * (orb.v ?? ORBIT_V)) / R, r0 = orb.r;
       orb.w ??= wT;
+      // a wide orbit does not stay wide: once the ship is on its circle, the circle slowly draws in to a close one
+      const [lo, hi] = orbitBand(orb), close = lo + ORBIT_CLOSE;
+      if (R > close && Math.abs(orb.r - R) < 4) {
+        orb.R = Math.max(close, R - ORBIT_TIGHTEN * dt);
+        if (orb.v !== undefined) orb.v = Math.min(orb.v, 24 + (20 * (orb.R - lo)) / (hi - lo));
+      }
       orb.r += (R - orb.r) * Math.min(1, 0.8 * dt);
       orb.w += (wT - orb.w) * Math.min(1, 1.2 * dt);
       orb.a += orb.w * dt;
