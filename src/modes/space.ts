@@ -55,7 +55,7 @@ function fightOver(p: Pirate | null, lv: number, res: BattleResult, why: string)
   if (res === 'lost') { shipLost(why); return; }
   if (res === 'fled') {
     if (p) { p.calm = 45; p.hailed = true; p.vx = p.vy = 0; } // (they give up the chase for a while)
-    toast('YOU GOT AWAY', PAL.l);
+    toast('YOU WARPED OUT OF THE FIGHT', PAL.l);
     save();
     return;
   }

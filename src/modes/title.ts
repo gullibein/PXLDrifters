@@ -66,8 +66,8 @@ function randomBattle() {
     level, guns: theirs,
     onEnd: (res) => {
       push(dialog({
-        title: res === 'won' ? 'VICTORY!' : res === 'fled' ? 'YOU GOT AWAY' : 'SHOT DOWN',
-        text: (res === 'won' ? 'The enemy ship is space dust.' : res === 'fled' ? 'You left the battlefield in one piece.' : 'Your ship is space dust.') + '\nYOU HAD: ' + names(st.weapons) + ', ' + GADGETS[st.gadget!].name + '\nTHEY HAD: ' + names(theirs),
+        title: res === 'won' ? 'VICTORY!' : res === 'fled' ? 'WARPED OUT' : 'SHOT DOWN',
+        text: (res === 'won' ? 'The enemy ship is space dust.' : res === 'fled' ? 'You warped out of the fight in one piece.' : 'Your ship is space dust.') + '\nYOU HAD: ' + names(st.weapons) + ', ' + GADGETS[st.gadget!].name + '\nTHEY HAD: ' + names(theirs),
         choices: [{ label: 'ANOTHER BATTLE', go: () => { randomBattle(); return null; } }, { label: 'BACK TO THE MENU', cancel: true, go: () => { setRoot(titleMode); return null; } }],
       }));
     },

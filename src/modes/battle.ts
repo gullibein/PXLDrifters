@@ -53,6 +53,8 @@ const SCRAP_LIFE = 24, LOCK_TIME = 3;
 const PERFECT = 0.3;
 /** how fast a coasting ship loses its speed (per second), how long a cloak lasts and how long a decoy does */
 const DRAG = 0.6, CLOAK_TIME = 3.5, DECOY_TIME = 4.5;
+/** how long the drive takes to charge for warping out of a fight */
+const WARP_TIME = 10;
 
 let setup: BattleSetup = { level: 0, onEnd: () => {} };
 let me: Body = { x: 0, y: 0, vx: 0, vy: 0, angle: 0 }, foe: Foe | null = null;
@@ -65,7 +67,8 @@ let shUpT = 9, shDownT = 9, perfectOK = false, perfectT = 0, perfects = 0;
 let gadE = 1, boostT = 0, lastTap = -9, cloakT = 0, seenX = 0, seenY = 0, gadgetWas: GadgetId | null = null;
 let decoy: { x: number; y: number; angle: number; t: number } | null = null;
 let rings: { x: number; y: number; t: number; r: number; c: string }[] = [];
-let lockT = 0, fleeT = 0, time = 0, intro = 0, bumpCd = 0, noAmmoT = 0;
+// warpT = how long the drive has been charging to warp out (-1 = it is not)
+let lockT = 0, warpT = -1, time = 0, intro = 0, bumpCd = 0, noAmmoT = 0;
 let ending: { res: BattleResult; t: number; why: string } | null = null;
 let armedWas = '', loadedWas: WeaponId = 'missile';
 
@@ -104,7 +107,7 @@ export function startBattle(s: BattleSetup) {
   shots = []; parts = []; scraps = []; booms = []; ending = null;
   sel = 0; cds = {}; heat = 0; hot = false; idle = 9; shE = 1; shLock = shOn = false; pBurn = pEmp = pIon = 0; hurtT = 0; mfT = 0;
   shUpT = shDownT = 9; perfectOK = false; perfectT = 0; perfects = 0;
-  gadE = 1; boostT = 0; lastTap = -9; cloakT = 0; decoy = null; rings = []; seenX = me.x; seenY = me.y; gadgetWas = game.st.gadget; lockT = 0; fleeT = 0; time = 0; intro = 1.3; bumpCd = 0; noAmmoT = 0;
+  gadE = 1; boostT = 0; lastTap = -9; cloakT = 0; decoy = null; rings = []; seenX = me.x; seenY = me.y; gadgetWas = game.st.gadget; lockT = 0; warpT = -1; time = 0; intro = 1.3; bumpCd = 0; noAmmoT = 0;
   cds.launcher = launcherCharge(game.st) * 0.5; // (the cannon comes into a fight half charged)
   armedWas = game.st.armed.join(); loadedWas = game.st.loaded;
   push(battleMode);
@@ -393,6 +396,13 @@ function stepShots(dt: number) {
   shots = shots.filter((s) => s.t < s.life).concat(born);
 }
 
+/** Start charging the drive to warp out of the fight - or, if it is charging, call it off. */
+function toggleWarp() {
+  if (ending || intro > 0 || !foe) return;
+  warpT = warpT >= 0 ? -1 : 0;
+  sfx(warpT >= 0 ? 'ui' : 'bad');
+}
+
 /** Load the next kind of missile there is some of. The cannon has to charge again for it. */
 function nextAmmo() {
   const st = game.st, have = AMMO_IDS.filter((id) => ammoOf(st, id) > 0);
@@ -402,7 +412,7 @@ function nextAmmo() {
   sfx('ui');
 }
 
-game.dbg.battle = () => ({ me, foe, shots: shots.map((q) => ({ x: q.x, y: q.y, vx: q.vx, vy: q.vy, kind: q.kind, fromP: q.fromP })), rocks, scraps: scraps.length, scrapList: scraps, lockT, fleeT, intro, ending: ending ? ending.res : '', shE, shOn, gadE, cloakT, decoy, perfects, sel, cds, heat, hot, field: field() });
+game.dbg.battle = () => ({ me, foe, shots: shots.map((q) => ({ x: q.x, y: q.y, vx: q.vx, vy: q.vy, kind: q.kind, fromP: q.fromP })), rocks, scraps: scraps.length, scrapList: scraps, lockT, warpT, intro, ending: ending ? ending.res : '', shE, shOn, gadE, cloakT, decoy, perfects, sel, cds, heat, hot, field: field() });
 game.dbg.foeHp = (n: number) => { if (foe) foe.hp = n; };
 
 export const battleMode: Mode = {
@@ -450,10 +460,22 @@ export const battleMode: Mode = {
       if (sp > top) { me.vx *= top / sp; me.vy *= top / sp; }
       me.x += me.vx * dt; me.y += me.vy * dt;
       bumpRock(me);
-      // The edge of the battlefield holds you in - unless you mean it: keep thrusting out against it and you get away.
-      const out = wall(me, 0), pushing = !!out && thrust && Math.cos(me.angle) * out.nx + Math.sin(me.angle) * out.ny > 0.4;
-      fleeT = pushing && !ending ? fleeT + dt : Math.max(0, fleeT - 2 * dt);
-      if (fleeT >= 1.5 && !ending) { ending = { res: 'fled', t: 0.5, why: '' }; sfx('zap'); }
+      wall(me, 0); // (the edge of the battlefield holds you in)
+    }
+    // ---- warping out: X (or the WARP button) starts the drive charging, and ten seconds later the ship is gone.
+    // Pressing it again calls it off. The charge stands still while an EMP has the ship's systems down.
+    if (pressed('KeyX')) toggleWarp();
+    if (warpT >= 0 && !ending) {
+      if (!foe) warpT = -1;
+      else if (pEmp <= 0 && (warpT += dt) >= WARP_TIME) {
+        ending = { res: 'fled', t: 0.8, why: '' };
+        puff(me.x, me.y, 16, PAL.a, 60); puff(me.x, me.y, 8, PAL.w, 30);
+        sfx('good');
+      } else if (Math.random() < 0.3 + 0.05 * warpT) {
+        // sparks drawn in toward the ship, thicker as the moment comes
+        const a = Math.random() * 6.28, d = 14 + Math.random() * 6;
+        parts.push({ x: me.x + Math.cos(a) * d, y: me.y + Math.sin(a) * d, vx: me.vx - Math.cos(a) * 40, vy: me.vy - Math.sin(a) * 40, t: 0.3, c: Math.random() < 0.5 ? PAL.a : PAL.w });
+      }
     }
 
     // ---- weapons: 1-4 pick one of the armed weapons, Q steps through them, R loads the next kind of missile
@@ -708,7 +730,7 @@ export const battleMode: Mode = {
         else bolt(5);
       }
     }
-    const gone = !!ending && ending.res === 'lost';
+    const gone = !!ending && ending.res !== 'won'; // (your ship has blown up, or warped out)
     const p = foe;
     if (p) {
       const px = R(p.x), py = R(p.y), wp = WEAPONS[p.guns[p.gun % p.guns.length]];
@@ -740,8 +762,16 @@ export const battleMode: Mode = {
         if (k < 1 || Math.floor(time * 8) % 2) for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { rect(Math.min(px + sx * s, px + sx * (s - 3)), py + sy * s, 4, 1, c); rect(px + sx * s, Math.min(py + sy * s, py + sy * (s - 3)), 1, 4, c); }
       }
     }
+    if (ending?.res === 'fled') {
+      // warped out: the ship is a streak of light along its nose, gone in a moment
+      const k = 0.8 - ending.t, x0 = me.x + Math.cos(me.angle) * k * 500, y0 = me.y + Math.sin(me.angle) * k * 500;
+      if (k < 0.35) for (let i = 0; i < 60; i++) { const lx = R(x0 - Math.cos(me.angle) * i * 2), ly = R(y0 - Math.sin(me.angle) * i * 2); if (lx >= f.x0 && lx < f.x1 && ly >= f.y0 && ly < f.y1 && i * 2 <= k * 500) rect(lx, ly, i < 6 ? 2 : 1, i < 6 ? 2 : 1, i < 6 ? PAL.w : i < 30 ? PAL.a : PAL.c); }
+      if (k < 0.3) ring(R(me.x), R(me.y), R(4 + k * 60), PAL.a);
+    }
     if (!gone) {
       const mx = R(me.x), my = R(me.y);
+      // the drive charging to warp out: a ring that closes on the ship, over and over, quicker each time
+      if (warpT >= 0) { const beat = 1.2 - 0.08 * warpT, ph = (warpT % beat) / beat; ring(mx, my, R(16 - 9 * ph), ph > 0.8 ? PAL.w : PAL.a); }
       icon(cloakT > 0 ? ghost(small(shipFacing(me.angle))) : small(shipFacing(me.angle)), me.x, me.y);
       if (shOn) ring(mx, my, 9, shUpT <= PERFECT && perfectOK ? PAL.w : PAL.a);
       if (perfectT > 0) { ring(mx, my, R(9 + (0.7 - perfectT) * 24), PAL.w); text('PERFECT!', Math.max(f.x0 + 26, Math.min(f.x1 - 26, mx)), Math.max(f.y0 + 1, my - 18), PAL.w, 1, true); }
@@ -779,6 +809,8 @@ export const battleMode: Mode = {
       rect(bx, hy + 1, 10, 9, on ? PAL.y : PAL.e); text(String(i + 1), bx + 2, hy + 2, on ? PAL.k : PAL.s);
       if (!on && clicked(bx, hy + 1, 10, 9)) { sel = i; sfx('ui'); }
     });
+    // WARP: start (or call off) the charge to get out of the fight
+    if (button(W - 32, hy + 1, 30, 9, warpT >= 0 && !ending ? 'STOP' : 'WARP', { on: warpT >= 0 && !ending, off: !foe || !!ending })) toggleWarp();
     const nx = 3 + armed.length * 11 + 3, hotNow = !!w.heat && hot;
     text(w.name, nx, hy + 2, hotNow ? PAL.r : PAL.y);
     let ax = slim ? 3 : nx + textW(w.name) + 6;
@@ -790,8 +822,8 @@ export const battleMode: Mode = {
       if (clicked(ax, ay - 1, textW(label), 9)) nextAmmo();
       ax += textW(label) + 5;
       const full = launcherCharge(st), k = 1 - Math.max(0, cds.launcher ?? 0) / full, ready = k >= 1 && n > 0;
-      bar(ax, ay + 1, 28, 5, k, ready ? PAL.l : PAL.o, PAL.k);
-      if (st.loaded === 'homing' && n > 0 && ax + 34 + textW('LOCKED') < W - (touch.on ? 50 : 2)) text(lockT >= LOCK_TIME ? 'LOCKED' : lockT > 0 ? 'LOCKING' : 'NO LOCK', ax + 33, ay, lockT >= LOCK_TIME ? PAL.r : lockT > 0 ? PAL.y : PAL.d);
+      bar(ax, ay + 1, Math.min(28, W - (slim ? 2 : 35) - ax), 5, k, ready ? PAL.l : PAL.o, PAL.k); // (cut short rather than run under the WARP button)
+      if (st.loaded === 'homing' && n > 0 && ax + 34 + textW('LOCKED') < W - (slim ? 2 : 34)) text(lockT >= LOCK_TIME ? 'LOCKED' : lockT > 0 ? 'LOCKING' : 'NO LOCK', ax + 33, ay, lockT >= LOCK_TIME ? PAL.r : lockT > 0 ? PAL.y : PAL.d);
     } else if (w.heat) bar(ax, ay + 1, 28, 5, heat, hot ? PAL.r : PAL.o, PAL.k);
     else bar(ax, ay + 1, 28, 5, 1 - Math.max(0, cds[id] ?? 0) / w.cd, PAL.l, PAL.k);
 
@@ -800,17 +832,18 @@ export const battleMode: Mode = {
     const mid = R((f.x0 + f.x1) / 2), cy = R((f.y0 + f.y1) / 2);
     if (intro > 0) {
       const gd = st.gadget ? GADGETS[st.gadget].name : '';
-      const tips = wrap(touch.on ? 'SWIPE TO TURN. TWO FINGERS THRUST. TAP THE MISSILE NAME TO CHANGE IT' : 'SPACE FIRES. R LOADS ANOTHER KIND OF MISSILE.' + (gd ? ` TAP W TWICE: ${gd}.` : '') + ' TAB: SHIP CONTROL', f.x1 - f.x0 - 12);
+      const tips = wrap(touch.on ? 'SWIPE TO TURN. TWO FINGERS THRUST. TAP THE MISSILE NAME TO CHANGE IT. WARP GETS YOU OUT' : 'SPACE FIRES. R LOADS ANOTHER KIND OF MISSILE.' + (gd ? ` TAP W TWICE: ${gd}.` : '') + ' X: WARP OUT. TAB: SHIP CONTROL', f.x1 - f.x0 - 12);
       rect(f.x0, cy - 16, f.x1 - f.x0, 21 + tips.length * 9, 'rgba(12,13,24,0.8)'); // (a band behind the words, so that a rock under them does not muddle them)
       text('BATTLE!', mid, cy - 12, Math.floor(time * 8) % 2 ? PAL.y : PAL.w, 1, true);
       tips.forEach((l, i) => text(l, mid, cy + 2 + i * 9, PAL.s, 1, true));
     } else if (ending?.res === 'won') text('ENEMY DESTROYED!', mid, f.y0 + 6, PAL.y, 1, true);
-    else if (fleeT > 0 || ending?.res === 'fled') {
-      text('GETTING AWAY...', mid, f.y0 + 6, PAL.l, 1, true);
-      bar(mid - 20, f.y0 + 16, 40, 3, ending ? 1 : fleeT / 1.5, PAL.l, PAL.k);
+    else if (ending?.res === 'fled') text('WARPED OUT!', mid, f.y0 + 6, PAL.a, 1, true);
+    else if (warpT >= 0) {
+      text(pEmp > 0 ? 'WARP DRIVE DOWN!' : `WARPING OUT IN ${Math.ceil(WARP_TIME - warpT)}`, mid, f.y0 + 6, pEmp > 0 ? PAL.r : PAL.a, 1, true);
+      bar(mid - 30, f.y0 + 16, 60, 3, warpT / WARP_TIME, PAL.a, PAL.k);
     } else if (pEmp > 0 && Math.floor(time * 6) % 2) text('SYSTEMS DOWN!', mid, f.y0 + 6, PAL.a, 1, true);
     else if (pBurn > 0 && Math.floor(time * 4) % 2) text('ON FIRE!', mid, f.y0 + 6, PAL.o, 1, true);
-    else if (!gone && !ending && !AMMO_IDS.some((a) => ammoOf(st, a) > 0) && armed.every((a) => a === 'launcher')) wrap('NO MISSILES! THRUST OUT OVER THE EDGE TO GET AWAY', f.x1 - f.x0 - 12).forEach((l, i) => text(l, mid, f.y0 + 6 + i * 9, PAL.r, 1, true));
+    else if (!gone && !ending && !AMMO_IDS.some((a) => ammoOf(st, a) > 0) && armed.every((a) => a === 'launcher')) wrap('NO MISSILES! WARP OUT TO GET AWAY' + (touch.on ? '' : ' (X)'), f.x1 - f.x0 - 12).forEach((l, i) => text(l, mid, f.y0 + 6 + i * 9, PAL.r, 1, true));
     // the fight opens with a quick blink of the view, like a shutter
     if (time < 0.3) { const k = R((H / 2) * Math.cos((time / 0.3) * Math.PI * 0.5)); rect(0, 0, W, k, '#0c0d18'); rect(0, H - k, W, k, '#0c0d18'); }
     // the few buttons a touch screen needs: everything else is a gesture
