@@ -116,6 +116,7 @@ let camK = 0, camRef: OrbitRef | null = null; // the view slides from the ship t
 let easeTo: (OrbitRef & { R: number; V: number }) | null = null; // the circle a ship being eased in is heading for
 let escaping: OrbitRef | null = null; // the body whose orbit was just broken: its gravity lets the ship go until it is clear
 let easeK = 0; // how far into being eased into an orbit the ship is (the view starts to slide across with it)
+let thrustLock = false; // set when the ship is put straight into orbit: thrust is ignored until the key is let go
 let tooFast = false; // inside a gravity field but moving too fast to be caught (the HUD says so)
 let flownT = 0; // seconds of free flight this session (the how-to-fly tips show for the first few)
 /** Put the ship straight into orbit (after a launch, an undocking, a tow...). */
@@ -126,6 +127,7 @@ export function orbitBody(kind: 'planet' | 'station', i: number) {
   st.orbit = { kind, i, a: -Math.PI / 2, r, dir: 1, w: ORBIT_V / r, R: r, v: ORBIT_V };
   st.ship.x = c.x; st.ship.y = c.y - r; st.ship.vx = st.ship.vy = 0;
   orbitPut = null; escaping = null;
+  thrustLock = true;
 }
 
 function puff(x: number, y: number, n: number, c: string, sp = 40) {
@@ -202,7 +204,10 @@ export const spaceMode: Mode = {
     if ((autosave += dt) > 20) { autosave = 0; save(); }
 
     // ---- orbit: the ship goes round the body it has been caught by, until it thrusts away
-    const thrusting = down('ArrowUp', 'KeyW') || gest.n >= 2;
+    // (a thrust key still held from before the ship was put in orbit - flying the lander up, say - does not count until it is let go)
+    const thrustHeld = down('ArrowUp', 'KeyW') || gest.n >= 2;
+    if (!thrustHeld) thrustLock = false;
+    const thrusting = thrustHeld && !thrustLock;
     let orb = st.orbit;
     const orbBody = orb && orbitBodyOf(orb);
     if (orb && (!orbBody || (orbitPut && Math.hypot(sh.x - orbitPut.x, sh.y - orbitPut.y) > 3))) orb = st.orbit = null; // gone, or the ship was moved
@@ -241,7 +246,7 @@ export const spaceMode: Mode = {
       if (down('ArrowLeft', 'KeyA')) sh.angle -= turn * dt;
       sh.angle += gest.dx * view.scale * SWIPE_TURN; // touch: swipe sideways to turn
       if (down('ArrowRight', 'KeyD')) sh.angle += turn * dt;
-      const thrust = down('ArrowUp', 'KeyW') || gest.n >= 2, dry = sh.fuel <= 0; // touch: two fingers down = thrust
+      const thrust = thrusting, dry = sh.fuel <= 0; // touch: two fingers down = thrust
       // with an afterburner fitted: tap thrust twice quickly (or the BOOST button) for a kick along the nose
       let wantBoost = pressed('KeyB');
       // (timed by the clock on the wall, not the game's: game time stands still under a panel and starts again
@@ -411,17 +416,17 @@ export const spaceMode: Mode = {
           if (!easeTo || easeTo.kind !== ref.kind || easeTo.i !== ref.i) { const k = Math.min(1, speed / CAPTURE_SPEED); easeTo = { ...ref, R: Math.round(lo + k * (hi - lo)), V: 24 + k * 20 }; }
           const R = easeTo.R, V = easeTo.V;
           // the velocity it should have: round the body at the circle's speed, drifting in or out toward the circle
-          const drift = Math.max(-35, Math.min(35, (R - d) * 0.9));
-          const wantX = -uy * dir * V + ux * drift, wantY = ux * dir * V + uy * drift, gain = Math.min(1, 1.6 * easing * dt);
+          const drift = Math.max(-40, Math.min(40, (R - d) * 1.1));
+          const wantX = -uy * dir * V + ux * drift, wantY = ux * dir * V + uy * drift, gain = Math.min(1, 2.0 * easing * dt);
           sh.vx += (wantX - rvx) * gain; sh.vy += (wantY - rvy) * gain;
           // and the steady inward pull that keeps a circling ship circling (fading out near the middle of the body)
           const vt = (dx * rvy - dy * rvx) / Math.max(d, 1), hold = ((vt * vt) / Math.max(d, lo * 0.6)) * Math.min(1, d / (lo * 0.6)) * easing * dt;
           sh.vx -= ux * hold; sh.vy -= uy * hold;
           // the nose comes round to the way it is going, at an unhurried rate
           const along = Math.atan2(sh.vy - bv.y, sh.vx - bv.x), off = Math.atan2(Math.sin(along - sh.angle), Math.cos(along - sh.angle));
-          sh.angle += Math.max(-2.2 * easing * dt, Math.min(2.2 * easing * dt, off));
+          sh.angle += Math.max(-3 * easing * dt, Math.min(3 * easing * dt, off));
           camRef = ref;
-          if (easing >= 1 && Math.abs(d - R) < 4 && Math.hypot(wantX - rvx, wantY - rvy) < 5 && Math.abs(off) < 0.25) {
+          if (easing >= 1 && Math.abs(d - R) < 5 && Math.hypot(wantX - rvx, wantY - rvy) < 6 && Math.abs(off) < 0.3) {
             // settled: from here it simply keeps going round
             st.orbit = { ...ref, a: Math.atan2(dy, dx), r: d, dir, w: (dx * rvy - dy * rvx) / (d * d), R, v: V };
             orbitPut = null; easeTo = null;

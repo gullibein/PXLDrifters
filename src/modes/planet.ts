@@ -21,8 +21,9 @@ import { ALIENS } from '../aliens';
 const PW = 6, PH = 8;
 /** How far out of line (pixels) the astronaut can be and still be eased into a tunnel or round a corner, and how fast. */
 const SLIP = 6, SLIP_SPEED = 90;
-/** How high a jump carries her, in pixels: enough to get up one 8-pixel square, and (even with the corner easing) not two. */
-const JUMP_H = 9.5;
+/** How high a jump carries her, in pixels: enough to get up one 8-pixel square with room to spare, and not two -
+ * which is why she is eased UP into an opening from a little less far (SLIP_UP) than sideways or down: 10.5 + 5 stays under 16. */
+const JUMP_H = 10.5, SLIP_UP = 5;
 /** Seconds the red damage tint takes to fade in and out again. */
 const FLASH = 0.35;
 /** How close (pixels) the astronaut must stand to a creature to log it. */
@@ -159,7 +160,22 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
     progress();
   }
 
+  /** Climb aboard: the lander sits ready, and has to be flown up through the sky (see landingStep). */
+  function liftOff() {
+    deposit();
+    ui = 'none';
+    ld = { x: shipTx * 8, y: shipGY * 8 - LANDER_H, vx: 0, vy: 0, fuel: 100, burn: false, side: 0, hops: 0, up: true, sat: true };
+    sfx('ui');
+  }
+  /** Step back out of a lander that has not left the ground. */
+  function stepOut() {
+    ld = null;
+    outT = 0.8; outFrom = shipTx * 8 + 5;
+    pl.x = outFrom; pl.y = shipGY * 8 - PH; pl.vx = pl.vy = 0; pl.ground = true;
+    sfx('hop');
+  }
   function launch() {
+    ld = null;
     deposit();
     ps.lastT = st.time;
     st.landed = null; st.explorer = undefined; st.landX = undefined;
@@ -257,11 +273,15 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   // ---- the way down. The lander is let go high over the middle of the map and falls under the planet's gravity.
   // Its main engine pushes up, its side jets push sideways, and its fuel is limited: it has to be set down
   // gently on two level squares of ground. A hard landing shakes the explorer; a crash dents the lander too.
+  /** how high (in the map's pixels: its top is 0, up is negative) a lander taking off has to climb to be back in orbit */
+  const SKY_TOP = -96;
   const SOFT = 40 + 4 * who.skills.pilot, HARD = 85 + 4 * who.skills.pilot; // touchdown speeds (pixels a second); a good pilot gets more leeway
   const gLand = 20 + 22 * def.gravity;
-  let ld: { x: number; y: number; vx: number; vy: number; fuel: number; burn: boolean; side: number; hops: number } | null = drop
+  // (`up`: it is on its way back to orbit; `sat`: it has not left the ground yet)
+  let ld: { x: number; y: number; vx: number; vy: number; fuel: number; burn: boolean; side: number; hops: number; up?: boolean; sat?: boolean } | null = drop
     ? { x: TW * 4 - 7 + (Math.random() - 0.5) * 70, y: skyGY * 8 - 185, vx: (Math.random() < 0.5 ? -1 : 1) * (8 + Math.random() * 10), vy: 10, fuel: 100, burn: false, side: 0, hops: 0 }
     : null;
+  let camFrac = drop ? 0.34 : 0.5; // how far down the view the explorer (or the lander) is kept
   let outT = 0, outFrom = 0; // stepping out of the lander: seconds left, and where the explorer starts from
   if (ld) { pl.x = ld.x + 4; pl.y = ld.y + 3; }
   game.dbg.drop = () => ld;
@@ -277,13 +297,17 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
     return false;
   };
   function touchDown(tx: number, speed: number, slid: boolean) {
+    const up = !!ld?.up;
     shipTx = tx; shipGY = topRow(tx);
     st.landX = tx;
     ld = null;
     puff(shipTx * 8 + 2, shipGY * 8, 6, biome.rock[2], 40); puff(shipTx * 8 + 13, shipGY * 8, 6, biome.rock[2], 40);
+    const back = pl.hp; // (a take-off that came back down: no prize for landing where it started)
     if (speed > HARD) { pl.hp = 60; st.ship.hull = Math.max(1, st.ship.hull - 2); toast('CRASH LANDING! THE LANDER IS DENTED: HULL -2', PAL.r); sfx('boom'); }
     else if (speed > SOFT || slid) { pl.hp = 85; toast(slid ? 'THE LANDER SLID DOWN TO LEVEL GROUND' : 'ROUGH LANDING! ' + who.name + ' IS SHAKEN', PAL.y); sfx('hit'); }
+    else if (up) { toast('BACK ON THE GROUND', PAL.s); sfx('ui'); }
     else { toast('SOFT LANDING!', PAL.l); sfx('good'); if (giveXp(who, 8)) toast(who.name + ' LEVELLED UP!', PAL.l); }
+    pl.hp = Math.min(pl.hp, back);
     lastHp = pl.hp;
     outT = 1; outFrom = shipTx * 8 + 5;
     pl.x = outFrom; pl.y = shipGY * 8 - PH; pl.vx = pl.vy = 0; pl.face = 1; pl.ground = true;
@@ -291,6 +315,14 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   }
   function landingStep(dt: number, L: boolean, R: boolean, J: boolean) {
     const l = ld!;
+    if (l.sat) {
+      // sitting on the ground, ready to go: nothing happens until the main engine fires
+      l.burn = false; l.side = 0;
+      if (!J) return;
+      l.sat = false; l.vy = -12;
+      sfx('jump');
+      puff(l.x + 2, l.y + LANDER_H, 8, biome.rock[2], 50); puff(l.x + 13, l.y + LANDER_H, 8, biome.rock[2], 50);
+    }
     const main = J && l.fuel > 0, side = l.fuel > 0 ? (R ? 1 : 0) - (L ? 1 : 0) : 0;
     if ((J || L || R) && l.fuel <= 0) toast('THE LANDER IS OUT OF FUEL!', PAL.r, 6);
     l.burn = main; l.side = side;
@@ -302,8 +334,10 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
     // sideways first, then down
     let nx = Math.max(8, Math.min(TW * 8 - 8 - LANDER_W, l.x + l.vx * dt));
     if (landerHits(nx, l.y)) { nx = l.x; l.vx *= -0.4; }
-    let ny = Math.max(-60, l.y + l.vy * dt);
-    if (ny <= -60) l.vy = Math.max(0, l.vy);
+    let ny = l.y + l.vy * dt;
+    // through the top of the sky: a lander on its way up is back in orbit; one on its way down cannot climb out
+    if (l.up && ny < SKY_TOP) return launch();
+    if (!l.up && ny <= -60) { ny = -60; l.vy = Math.max(0, l.vy); }
     if (landerHits(nx, ny)) {
       ny = l.y;
       if (l.vy <= 0) l.vy = 0;
@@ -335,6 +369,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   const self: Mode = {
     update(dt) {
       st.time += dt; time += dt;
+      camFrac += ((ld ? (ld.up ? (ld.sat ? 0.5 : 0.64) : 0.34) : 0.5) - camFrac) * Math.min(1, dt * 2.5);
       if (ld || outT > 0) {
         // coming down in the lander, then stepping out of it: nothing else can be done until the explorer is on the ground
         colonyStep(st, def, ps, dt, stormOn);
@@ -347,7 +382,9 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
             const f = gest.pts[0], sx = f.x - f.sx;
             if (Math.abs(sx) > SWIPE_MIN_PT / view.scale) { if (sx < 0) L = true; else R = true; }
           }
-          landingStep(dt, L, R, J);
+          if (ld.sat && (pressed('KeyE', 'Enter', 'Escape') || wantUse)) stepOut();
+          else landingStep(dt, L, R, J);
+          wantUse = false;
         } else {
           const before = outT;
           outT = Math.max(0, outT - dt);
@@ -445,7 +482,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         // flying past the mouth of a side tunnel: ease up or down into line with it and go in
         const r0 = Math.floor(pl.y / 8);
         // (only upward when she is actually flying up: someone dropping into a hole must not be lifted back onto its lip)
-        const fit = pl.ground ? undefined : nearest([r0 * 8, (r0 + 1) * 8].filter((y) => Math.abs(y - pl.y) <= SLIP && (y >= pl.y || pl.vy < 0 || slipUp) && !boxHits(nx, y) && !boxHits(pl.x, y)), pl.y);
+        const fit = pl.ground ? undefined : nearest([r0 * 8, (r0 + 1) * 8].filter((y) => Math.abs(y - pl.y) <= (y >= pl.y ? SLIP : SLIP_UP) && (y >= pl.y || pl.vy < 0 || slipUp) && !boxHits(nx, y) && !boxHits(pl.x, y)), pl.y);
         slipUp = fit !== undefined && fit < pl.y;
         if (fit !== undefined) {
           pl.y += ease(fit, pl.y);
@@ -551,7 +588,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       const use = pressed('KeyE', 'Enter') || wantUse;
       wantUse = false;
       if (use && ui === 'none') {
-        if (nearShip()) return launch();
+        if (nearShip()) return liftOff();
         if (pet) {
           floats.push({ x: pet.x + pet.w / 2, y: pet.y - 6, msg: '{', c: PAL.P, t: 1 });
           sfx('pick');
@@ -645,8 +682,8 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       const W = view.w, H = view.h;
       const quake = erupting > 0 ? 1.5 : rumbled ? 0.6 : 0; // the screen shakes with the volcano
       const camX = Math.round(Math.max(0, Math.min(TW * 8 - W, pl.x + 3 - W / 2)) + (Math.random() - 0.5) * quake);
-      // (on the way down the lander rides high in the view, so the ground it is heading for shows; the view settles back as the explorer steps out)
-      const camY = Math.round(Math.max(-70, Math.min(TH * 8 - H, pl.y + 4 - H * (ld ? 0.34 : 0.5 - 0.16 * outT))) + (Math.random() - 0.5) * quake);
+      // (on the way down the lander rides high in the view, so the ground it is heading for shows; on the way up it rides low; `camFrac` slides between)
+      const camY = Math.round(Math.max(-70, Math.min(TH * 8 - H, pl.y + 4 - H * camFrac)) + (Math.random() - 0.5) * quake);
       // sky: worlds without air get black space; the far hills are drawn in their own colour with a lit ridge
       const sky = def.atmo === 'none' ? AIRLESS.sky : biome.sky, far = def.atmo === 'none' ? AIRLESS.far : biome.far;
       rect(0, 0, W, H, sky[0]);
@@ -664,6 +701,8 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       for (let x = hx - 512; x < W; x += 512) draw(hl, x, hz - 52);
       // the far hills carry on down behind everything, so low ground and sea never show a gap under them
       rect(0, hz + 8, W, Math.max(0, H - hz - 8), far[0]);
+      // high up in the lander the sky darkens toward space (the ground and the lander are drawn over it afterwards)
+      if (ld) { const high = Math.max(0, Math.min(0.85, (skyGY * 8 - ld.y - 130) / 190)); if (high > 0) { g.globalAlpha = high; rect(0, 0, W, H, '#0c0d18'); g.globalAlpha = 1; } }
       // storm haze dims the sky and the far hills (the ground is drawn over it afterwards)
       if (wxRamp > 0 && WEATHER[def.weather]) { g.globalAlpha = wxRamp; rect(0, 0, W, H, WEATHER[def.weather].haze); g.globalAlpha = 1; }
 
@@ -720,7 +759,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         // on its way down: a mark on the ground under it shows whether it could stand there
         const lx = Math.round(ld.x) - camX, ly = Math.round(ld.y) - camY, c = Math.round(ld.x / 8), ok = padAt(c);
         const gy = Math.min(topRow(c), topRow(c + 1)) * 8 - camY;
-        if (Math.floor(time * 5) % 2) { rect(c * 8 - camX, gy - 1, 3, 1, ok ? PAL.l : PAL.r); rect(c * 8 + 13 - camX, gy - 1, 3, 1, ok ? PAL.l : PAL.r); }
+        if (!ld.up && Math.floor(time * 5) % 2) { rect(c * 8 - camX, gy - 1, 3, 1, ok ? PAL.l : PAL.r); rect(c * 8 + 13 - camX, gy - 1, 3, 1, ok ? PAL.l : PAL.r); }
         draw(landerSprite(), lx, ly);
         if (ld.burn) for (const j of LANDER_JETS) { const n = 2 + Math.floor(Math.random() * 3); rect(lx + j, ly + LANDER_H, 1, n, PAL.y); rect(lx + j, ly + LANDER_H + n, 1, 1, PAL.o); }
         if (ld.side) rect(ld.side > 0 ? lx - 2 : lx + LANDER_W, ly + 8, 2, 1, Math.random() < 0.5 ? PAL.y : PAL.w);
@@ -828,8 +867,11 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
           text('FUEL', 3, 3, ld.fuel < 20 && Math.floor(time * 4) % 2 ? PAL.r : PAL.o); bar(29, 3, 30, 6, ld.fuel / 100, ld.fuel < 20 ? PAL.r : PAL.o);
           text(`SPEED ${sp}`, 66, 3, sp <= SOFT ? PAL.l : sp <= HARD ? PAL.y : PAL.r);
           text(`ALT ${alt}M`, W - 3, 3, PAL.w, 2);
-          const tips = (touch.on ? ['HOLD A FINGER DOWN: ENGINE', 'SLIDE IT SIDEWAYS: SIDE JETS'] : ['W: ENGINE   A/D: SIDE JETS']).concat('SET DOWN GENTLY ON LEVEL GROUND').flatMap((l) => wrap(l, W - 8));
+          const how = touch.on ? ['HOLD A FINGER DOWN: ENGINE', 'SLIDE IT SIDEWAYS: SIDE JETS'] : ['W: ENGINE   A/D: SIDE JETS'];
+          const tips = (ld.sat ? [touch.on ? 'HOLD A FINGER DOWN TO TAKE OFF' : 'HOLD W TO TAKE OFF'] : ld.up ? how.concat('CLIMB TO THE TOP OF THE SKY') : how.concat('SET DOWN GENTLY ON LEVEL GROUND')).flatMap((l) => wrap(l, W - 8));
           tips.forEach((l, i) => text(l, W / 2, H - 4 - (tips.length - i) * 10, PAL.w, 1, true));
+          // (still on the ground: the explorer can get back out)
+          if (ld.sat) { const label = touch.on ? 'STEP OUT' : 'E: STEP OUT', bw = textW(label) + 10; if (button(W / 2 - bw / 2, H / 2 + 20, bw, 13, label)) wantUse = true; }
         } else text(who.name + ' STEPS OUT', W / 2, 3, PAL.w, 1);
         setTouchBtns([]);
         return;
@@ -876,7 +918,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       }
       if (ui === 'none') {
         const here = tileAt(Math.floor((pl.x + 3) / 8), Math.floor((pl.y + 4) / 8));
-        const hint = nearShip() ? 'LAUNCH INTO ORBIT' : here === T.PLANT ? 'PICK PLANT' : here === T.WATER && def.type !== 'toxic' ? 'COLLECT WATER' : petTarget() ? 'SAY HELLO' : atStruct() ? 'OPEN BASE' : '';
+        const hint = nearShip() ? 'BOARD THE LANDER' : here === T.PLANT ? 'PICK PLANT' : here === T.WATER && def.type !== 'toxic' ? 'COLLECT WATER' : petTarget() ? 'SAY HELLO' : atStruct() ? 'OPEN BASE' : '';
         // the prompt is a real button: click or tap it, or press E
         if (hint) { const label = (touch.on ? '' : 'E: ') + hint, w = textW(label) + 10; if (button(W / 2 - w / 2, H / 2 + 20, w, 13, label)) wantUse = true; }
       }
@@ -1014,8 +1056,8 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
     } else {
       // ---- the controls
       const keys = touch.on
-        ? ['SWIPE AND KEEP YOUR FINGER DOWN:', '  SIDEWAYS TO WALK AND TUNNEL', '  UP TO FLY', '  DOWN TO DRILL', 'A SECOND FINGER SHOOTS', 'TAP BUTTONS AND PROMPTS']
-        : ['A / D: WALK. INTO A WALL: TUNNEL', 'W: JETPACK (HOLD)', 'SPACE: JUMP ONE SQUARE', 'S: DRILL DOWN (HOLD)', 'X: ZAPPER', 'E: USE, PICK UP, LAUNCH', 'B: BUILD   C: BASE   I: INFO'];
+        ? ['SWIPE AND KEEP YOUR FINGER DOWN:', '  SIDEWAYS TO WALK AND TUNNEL', '  UP TO FLY', '  DOWN TO DRILL', 'A SECOND FINGER SHOOTS', 'TAP BUTTONS AND PROMPTS', 'IN THE LANDER: HOLD FOR THE ENGINE,', '  SLIDE SIDEWAYS FOR THE SIDE JETS']
+        : ['A / D: WALK. INTO A WALL: TUNNEL', 'W: JETPACK (HOLD)', 'SPACE: JUMP ONE SQUARE', 'S: DRILL DOWN (HOLD)', 'X: ZAPPER', 'E: USE, PICK UP, BOARD THE LANDER', 'IN THE LANDER: W ENGINE, A/D SIDE JETS', 'B: BUILD   C: BASE   I: INFO'];
       for (const k of keys) para(k, PAL.w);
     }
   }
