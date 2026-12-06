@@ -20,7 +20,7 @@ Every push to `main` runs the tests, builds the game and publishes it to GitHub 
 
 ## Controls
 
-Nothing on the playing screens says which key does what. `Esc` (or the small pause button in the HUD, which is what a touch screen uses) **pauses** the game wherever you are flying, landing, walking or fighting: everything stands still, and the pause screen has RESUME, SOUND on/off, MUSIC on/off (there is no music yet; the switch is remembered for when there is), HELP and TIPS. The help is a few pages covering every screen, opens at the page for the screen you paused, and lists keys on a keyboard and gestures on a touch screen. TIPS shows a game tip at random, and another as often as you ask. Sound and music settings are kept between visits, apart from the saved game. Where a screen has a panel open, `Esc` closes that first.
+The long lines of key instructions that used to cover the screen at the start of a flight, a landing or a fight are gone (the on-screen prompts and buttons still show their key, as in `E: DOCK`): the controls are in the help. `Esc` (or the small pause button in the HUD, which is what a touch screen uses) **pauses** the game wherever you are flying, landing, walking or fighting: everything stands still, and the pause screen has RESUME, SOUND on/off, MUSIC on/off (there is no music yet; the switch is remembered for when there is), HELP and TIPS. The help is a few pages covering every screen, opens at the page for the screen you paused, and lists keys on a keyboard and gestures on a touch screen. TIPS shows a game tip at random, and another as often as you ask. Sound and music settings are kept between visits, apart from the saved game. Where a screen has a panel open, `Esc` closes that first.
 
 | Where  | Keys |
 | ------ | ---- |

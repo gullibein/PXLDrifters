@@ -861,7 +861,7 @@ export const battleMode: Mode = {
       bar(mid - 30, f.y0 + 16, 60, 3, warpT / WARP_TIME, PAL.a, PAL.k);
     } else if (pEmp > 0 && Math.floor(time * 6) % 2) text('SYSTEMS DOWN!', mid, f.y0 + 6, PAL.a, 1, true);
     else if (pBurn > 0 && Math.floor(time * 4) % 2) text('ON FIRE!', mid, f.y0 + 6, PAL.o, 1, true);
-    else if (!gone && !ending && !AMMO_IDS.some((a) => ammoOf(st, a) > 0) && armed.every((a) => a === 'launcher')) wrap('NO MISSILES! WARP OUT TO GET AWAY', f.x1 - f.x0 - 12).forEach((l, i) => text(l, mid, f.y0 + 6 + i * 9, PAL.r, 1, true));
+    else if (!gone && !ending && !AMMO_IDS.some((a) => ammoOf(st, a) > 0) && armed.every((a) => a === 'launcher')) wrap('NO MISSILES! WARP OUT TO GET AWAY' + (touch.on ? '' : ' (X)'), f.x1 - f.x0 - 12).forEach((l, i) => text(l, mid, f.y0 + 6 + i * 9, PAL.r, 1, true));
     // the fight opens with a quick blink of the view, like a shutter
     if (time < 0.3) { const k = R((H / 2) * Math.cos((time / 0.3) * Math.PI * 0.5)); rect(0, 0, W, k, '#0c0d18'); rect(0, H - k, W, k, '#0c0d18'); }
     // the few buttons a touch screen needs: everything else is a gesture

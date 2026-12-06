@@ -974,10 +974,10 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
           text(`SPEED ${sp}`, 66, 3, sp <= SOFT ? PAL.l : sp <= HARD ? PAL.y : PAL.r);
           text(`ALT ${alt}M`, W - 3, 3, PAL.w, 2);
           const how = touch.on ? ['HOLD A FINGER DOWN: ENGINE', 'SLIDE IT SIDEWAYS: SIDE JETS'] : [];
-          const tips = (ld.sat ? [touch.on ? 'HOLD A FINGER DOWN TO TAKE OFF' : 'FIRE THE ENGINE TO TAKE OFF'] : ld.up ? how.concat('CLIMB TO THE TOP OF THE SKY') : how.concat('SET DOWN GENTLY ON LEVEL GROUND')).flatMap((l) => wrap(l, W - 8));
+          const tips = (ld.sat ? [touch.on ? 'HOLD A FINGER DOWN TO TAKE OFF' : 'HOLD W TO TAKE OFF'] : ld.up ? how.concat('CLIMB TO THE TOP OF THE SKY') : how.concat('SET DOWN GENTLY ON LEVEL GROUND')).flatMap((l) => wrap(l, W - 8));
           tips.forEach((l, i) => text(l, W / 2, H - 4 - (tips.length - i) * 10, PAL.w, 1, true));
           // (still on the ground: the explorer can get back out)
-          if (ld.sat) { const label = 'STEP OUT', bw = textW(label) + 10; if (button(W / 2 - bw / 2, H / 2 + 20, bw, 13, label)) wantUse = true; }
+          if (ld.sat) { const label = touch.on ? 'STEP OUT' : 'E: STEP OUT', bw = textW(label) + 10; if (button(W / 2 - bw / 2, H / 2 + 20, bw, 13, label)) wantUse = true; }
         } else text(who.name + ' STEPS OUT', W / 2, 3, PAL.w, 1);
         pauseButton(2, 14);
         setTouchBtns([]);
@@ -1034,7 +1034,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         const here = tileAt(Math.floor((pl.x + 3) / 8), Math.floor((pl.y + 4) / 8));
         const hint = nearShip() ? 'BOARD THE LANDER' : here === T.PLANT ? 'PICK PLANT' : here === T.WATER && def.type !== 'toxic' ? 'COLLECT WATER' : petTarget() ? 'SAY HELLO' : atStruct() ? 'OPEN BASE' : '';
         // the prompt is a real button: click or tap it, or press E
-        if (hint) { const label = hint, w = textW(label) + 10; if (button(W / 2 - w / 2, H / 2 + 20, w, 13, label)) wantUse = true; }
+        if (hint) { const label = (touch.on ? '' : 'E: ') + hint, w = textW(label) + 10; if (button(W / 2 - w / 2, H / 2 + 20, w, 13, label)) wantUse = true; }
       }
 
       if (ui === 'build') {
@@ -1181,7 +1181,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
     gui.nav = true; // the base panel freezes the astronaut, so the arrows are free to pick buttons
     if (button(x + w - 44, y + 2, 42, 11, 'CLOSE')) ui = 'none';
     if (!ps.structs.length) {
-      wrap('NO BUILDINGS YET. BUILD A HABITAT FIRST.', inner).forEach((l, i) => text(l, x + 8, y + 22 + i * 9, PAL.w));
+      wrap(touch.on ? 'NO BUILDINGS YET. BUILD A HABITAT FIRST.' : 'NO BUILDINGS YET. PRESS B AND BUILD A HABITAT.', inner).forEach((l, i) => text(l, x + 8, y + 22 + i * 9, PAL.w));
       return;
     }
     let ry = y + 17;

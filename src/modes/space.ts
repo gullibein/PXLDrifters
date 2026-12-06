@@ -307,7 +307,7 @@ export const spaceMode: Mode = {
       const dC = Math.hypot(sh.x, sh.y);
       if (dC > sys.radius) {
         sh.vx -= (sh.x / dC) * 120 * dt; sh.vy -= (sh.y / dC) * 120 * dt;
-        if (edgeWarn <= 0) { toast('EDGE OF THE SYSTEM - OPEN THE MAP TO JUMP AWAY', PAL.y); edgeWarn = 8; }
+        if (edgeWarn <= 0) { toast(touch.on ? 'EDGE OF THE SYSTEM - OPEN THE MAP TO JUMP AWAY' : 'EDGE OF THE SYSTEM - PRESS M TO JUMP AWAY', PAL.y); edgeWarn = 8; }
       }
       if (dC < sys.star.r + 30) {
         sh.hull -= 3 * dt;
@@ -673,7 +673,7 @@ export const spaceMode: Mode = {
     const py = orbNow ? Math.min(Math.round(H / 2 + orbR + 9), H - 18) : H / 2 + 22;
     if (orbNow && banner <= 0) text('ORBITING ' + (orbNow.kind === 'station' ? sys.station!.name : sys.planets[orbNow.i].name), W / 2, Math.max(bannerY, Math.round(H / 2 - orbR - 16)), PAL.w, 1, true);
     if (prompt) {
-      const label = prompt.label, w = Math.min(W - 8, textW(label) + 10);
+      const label = (touch.on ? '' : 'E: ') + prompt.label, w = Math.min(W - 8, textW(label) + 10);
       if (button(W / 2 - w / 2, py, w, 13, label)) prompt.act();
     }
     if (tooFast && Math.floor(st.time * 3) % 2) text('TOO FAST TO ORBIT - SLOW DOWN', W / 2, bannerY + (banner > 0 ? 32 : 0), PAL.y, 1, true);

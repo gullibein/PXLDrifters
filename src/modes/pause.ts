@@ -1,6 +1,6 @@
 // The pause screen. ESC (or the small pause button every flying, fighting and walking screen carries) stops the
 // game where it stands. From here the sound and the music go on and off, and the help and the tips are a button
-// away. Nothing on the playing screens themselves says which key does what: all of that lives in the help.
+// away. The playing screens no longer spell out the controls line by line (a prompt still shows its own key): all of that lives in the help.
 import { view, rect, text, textW, panel, button, wrap, PAL, ui } from '../core/gfx';
 import { pressed, touch, setTouchBtns } from '../core/input';
 import { audio, saveSettings, sfx } from '../core/audio';

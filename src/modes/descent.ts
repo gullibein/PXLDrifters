@@ -158,8 +158,8 @@ export function descentMode(planet: PlanetDef): Mode {
         if (site.city) info = 'THE REMAINS OF AN ALIEN CITY ARE HERE'; // (standing on the surface, or down under the ground)
       }
       wrap(info, W - 12).slice(0, narrow ? 2 : 1).forEach((l, i) => text(l, 6, H - PH + 15 + i * 9, site?.city && !base ? PAL.P : PAL.s));
-      if (button(W - 152, H - 17, 72, 13, 'LAND', { off: !ok })) land();
-      if (button(W - 76, H - 17, 72, 13, 'ORBIT')) backToOrbit();
+      if (button(W - 152, H - 17, 72, 13, touch.on ? 'LAND' : 'LAND [E]', { off: !ok })) land();
+      if (button(W - 76, H - 17, 72, 13, touch.on ? 'ORBIT' : 'ORBIT [Q]')) backToOrbit();
       pauseButton(4, H - 15);
       setTouchBtns([]);
     },
