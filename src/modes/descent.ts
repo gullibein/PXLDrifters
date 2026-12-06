@@ -5,7 +5,7 @@ import { g, view, rect, text, wrap, panel, button, draw, outline, PAL } from '..
 import { down, pressed, setTouchBtns, touch, gest } from '../core/input';
 import { sfx } from '../core/audio';
 import { game, Mode, push, removeMode, toast } from '../game';
-import { PlanetDef, MW, MH, Site, siteAt, siteDef, siteKey, siteFromKey, planetPos } from '../gen';
+import { PlanetDef, MW, MH, Site, siteAt, siteDef, siteKey, siteFromKey, planetPos, cityAt } from '../gen';
 import { RES, ResId } from '../data';
 import { suitRange, postedExplorer, shipCrew, Crew } from '../state';
 import { dialog } from './screens';
@@ -25,7 +25,11 @@ export function descentMode(planet: PlanetDef): Mode {
   const sh = { x: (bases[0]?.cx ?? MW / 2) * C + 3, y: (bases[0]?.cy ?? MH / 2) * C + 3, vx: 0, vy: 0, a: Math.PI / 2 };
   sh.y = Math.max(10, sh.y);
   let t = 0, cellKey = '', site: Site | null = null, base: (typeof bases)[number] | null = null;
+  // the ship's scanner picks up the remains of an alien city from a few cells off: which way it lies, and what it is
+  let scan: { dx: number; dy: number; kind: number } | null = null;
+  const SCAN = 6;
   game.dbg.lander = sh;
+  game.dbg.cityAt = (cx: number, cy: number) => cityAt(planet, cx, cy);
   game.dbg.siteAt = (cx: number, cy: number) => siteAt(planet, cx, cy);
 
   const backToOrbit = () => {
@@ -75,6 +79,11 @@ export function descentMode(planet: PlanetDef): Mode {
       if (cx + ',' + cy !== cellKey) {
         cellKey = cx + ',' + cy;
         site = siteAt(planet, cx, cy);
+        scan = null;
+        for (let dy = -SCAN, best = SCAN + 0.5; dy <= SCAN; dy++) for (let dx = -SCAN; dx <= SCAN; dx++) {
+          const d = Math.hypot(dx, dy), kind = d < best ? cityAt(planet, cx + dx, cy + dy) : 0;
+          if (kind) { best = d; scan = { dx, dy, kind }; }
+        }
         base = bases.find((b) => Math.min(Math.abs(b.cx - cx), MW - Math.abs(b.cx - cx)) <= 2 && Math.abs(b.cy - cy) <= 2) ?? null;
       }
       if (pressed('KeyE', 'Enter')) land();
@@ -104,6 +113,11 @@ export function descentMode(planet: PlanetDef): Mode {
       g.fillStyle = 'rgba(12,13,24,0.35)';
       g.fillRect(Math.round(sx) - 4, sy - 2, 9, 5);
       { const me = shipFacing(sh.a); draw(me, Math.round(sx - me.width / 2), Math.round(sy - 14 + Math.sin(t * 3) - me.height / 2)); }
+      if (scan && (scan.dx || scan.dy) && Math.hypot(scan.dx, scan.dy) <= 2.5 && Math.floor(t * 4) % 2) {
+        // close by: its place on the map shows
+        const mx = Math.round(sx + (Math.floor(sh.x / C) + scan.dx) * C + C / 2 - sh.x), my = Math.round(sy + (Math.floor(sh.y / C) + scan.dy) * C + C / 2 - sh.y);
+        rect(mx, my - 2, 1, 5, PAL.P); rect(mx - 2, my, 5, 1, PAL.P);
+      }
       g.restore();
 
       const head = wrap('CHOOSE WHERE TO LAND ON ' + planet.name, W - 8);
@@ -114,7 +128,12 @@ export function descentMode(planet: PlanetDef): Mode {
       draw(mini, mx, my);
       if (Math.floor(t * 3) % 2) rect(mx + Math.floor(sh.x / C / 2) - 1, my + Math.floor(sh.y / C / 2) - 1, 3, 3, PAL.w);
       for (const b of bases) rect(mx + Math.floor(b.cx / 2), my + Math.floor(b.cy / 2), 1, 1, PAL.o);
-      if (t < 12 && touch.on) ['SWIPE SIDEWAYS TO TURN', 'HOLD TWO FINGERS TO THRUST'].forEach((l, i) => text(l, W / 2, H - PH - 24 + i * 10, PAL.w, 1, true));
+      const far = !!scan && (scan.dx !== 0 || scan.dy !== 0);
+      if (far && scan) {
+        const a = Math.atan2(scan.dy, scan.dx), way = ['EAST', 'SOUTH-EAST', 'SOUTH', 'SOUTH-WEST', 'WEST', 'NORTH-WEST', 'NORTH', 'NORTH-EAST'][((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8];
+        text('SCANNER: OLD WALLS TO THE ' + way, W / 2, H - PH - 12, Math.floor(t * 2) % 2 ? PAL.P : PAL.w, 1, true);
+      }
+      if (t < 12 && touch.on) ['SWIPE SIDEWAYS TO TURN', 'HOLD TWO FINGERS TO THRUST'].forEach((l, i) => text(l, W / 2, H - PH - (far ? 36 : 24) + i * 10, PAL.w, 1, true));
 
       panel(0, H - PH, W, PH);
       const label = base ? 'YOUR BASE' : site ? site.label : planet.type === 'lava' ? 'LAVA SEA' : 'OPEN SEA';
@@ -131,8 +150,9 @@ export function descentMode(planet: PlanetDef): Mode {
         info = good.length ? 'MORE ' + good.slice(0, 3).map((k) => RES[k].short).join(', ') : 'ORDINARY GROUND';
         if (site.sea) info += '. BY THE ' + (planet.type === 'lava' ? 'LAVA' : 'SEA');
         if (site.vents) info += '. ACTIVE VOLCANO';
+        if (site.city) info = 'THE REMAINS OF AN ALIEN CITY ARE HERE'; // (standing on the surface, or down under the ground)
       }
-      wrap(info, W - 12).slice(0, narrow ? 2 : 1).forEach((l, i) => text(l, 6, H - PH + 15 + i * 9, PAL.s));
+      wrap(info, W - 12).slice(0, narrow ? 2 : 1).forEach((l, i) => text(l, 6, H - PH + 15 + i * 9, site?.city && !base ? PAL.P : PAL.s));
       if (button(W - 152, H - 17, 72, 13, touch.on ? 'LAND' : 'LAND [E]', { off: !ok })) land();
       if (button(W - 76, H - 17, 72, 13, touch.on ? 'ORBIT' : 'ORBIT [Q]')) backToOrbit();
       if (!touch.on && !narrow) text('STEER: A/D   THRUST: W', 6, H - 13, PAL.d);

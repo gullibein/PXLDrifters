@@ -88,6 +88,7 @@ export interface PlanetDef {
   light: number; // solar power multiplier
   rich: Partial<Record<ResId, number>>;
   ruins: boolean; fauna: Lifeform[];
+  worms: number; // giant worms in the ground (0 on most worlds)
   tempC: number; // typical surface air temperature, in Celsius
   volcanic: number; // 0 = geologically quiet .. 1 = very active
   site?: Site; // set once a landing site has been chosen
@@ -173,6 +174,9 @@ function genLife(r: RNG, type: PlanetType, atmo: Atmo, chance: number, flora: nu
   return out;
 }
 
+/** How likely each kind of harsh world is to have giant worms in its ground. */
+const WORM_CHANCE: Partial<Record<PlanetType, number>> = { desert: 0.4, barren: 0.3, ice: 0.25, lava: 0.25 };
+
 export function genPlanet(sysSeed: number, sysId: number, index: number, orbitR: number, heatHere: number, forced?: PlanetType): PlanetDef {
   const seed = hashStr(sysSeed + ':planet:' + index);
   const r = new RNG(seed);
@@ -187,7 +191,7 @@ export function genPlanet(sysSeed: number, sysId: number, index: number, orbitR:
     phase: r.range(0, Math.PI * 2), speed: 0.0012 * (700 / orbitR),
   };
   if (type === 'gas')
-    return { ...base, radius: r.int(48, 62), landable: false, gravity: 2.5, tempC: -140, volcanic: 0, atmo: 'toxic', temp: 'COLD', weather: 'SUPERSTORMS', storm: 1, flora: 0, water: 0, light: 0, rich: { gas: 2 }, ruins: false, fauna: [] };
+    return { ...base, radius: r.int(48, 62), landable: false, gravity: 2.5, tempC: -140, volcanic: 0, atmo: 'toxic', temp: 'COLD', weather: 'SUPERSTORMS', storm: 1, flora: 0, water: 0, light: 0, rich: { gas: 2 }, ruins: false, fauna: [], worms: 0 };
   const rule = TYPE_RULES[type];
   const radius = r.int(20, 34);
   const atmo = r.weighted(rule.atmo);
@@ -207,6 +211,8 @@ export function genPlanet(sysSeed: number, sysId: number, index: number, orbitR:
     tempC: Math.round(TEMP_RANGE[type][0] + (TEMP_RANGE[type][1] - TEMP_RANGE[type][0]) * Math.max(0, Math.min(1, heatHere / 1.2))),
     volcanic: type === 'lava' ? 0.6 + 0.4 * hash2(seed, 91, 17) : hash2(seed, 91, 17) < VOLCANIC_CHANCE[type] ? 0.35 + 0.5 * hash2(seed, 92, 17) : 0,
     fauna: [], // filled in below, once flora and volcanism are known
+    // giant worms live in the ground of some harsh worlds (never in the home system)
+    worms: sysId !== 0 && hash2(seed, 93, 17) < (WORM_CHANCE[type] ?? 0) ? (hash2(seed, 94, 17) < 0.3 ? 2 : 1) : 0,
   };
   planet.fauna = genLife(r, type, atmo, rule.life, planet.flora, planet.volcanic);
   return planet;
@@ -390,6 +396,7 @@ export interface Site {
   cap: boolean; trees: boolean; ruins: boolean; lava: number;
   freq: number; // how tightly packed the ups and downs are
   vents: number; // active volcanic vents at this site
+  city: 0 | 1 | 2; // the remains of an alien city: 0 none, 1 standing on the surface, 2 under the ground
 }
 // amp/freq shape the skyline: hills are tall and tightly packed, mountains taller and broader, plains nearly flat.
 // dT is how much warmer or colder the region is than the planet's average.
@@ -407,6 +414,19 @@ const REGION_FX: Record<number, { amp: number; freq: number; dT: number; soil: n
 
 export const siteKey = (planetId: string, cx: number, cy: number) => `${planetId}@${cx},${cy}`;
 const wrapX = (x: number) => ((x % MW) + MW) % MW;
+
+/**
+ * Is there an old alien city at map cell (cx, cy)? They are rare (less so on worlds known for their ruins):
+ * 0 = no, 1 = its remains stand on the surface, 2 = they lie under the ground.
+ */
+export function cityAt(p: PlanetDef, cx: number, cy: number): 0 | 1 | 2 {
+  cx = wrapX(cx);
+  if (cy < 0 || cy >= MH || !p.landable) return 0;
+  const s = hashStr(p.world + ':site:' + cx + ',' + cy);
+  if (hash2(s, 5, 9) >= (p.ruins ? 0.0025 : 0.0008)) return 0;
+  if (genPlanetMap(p).cells[cy * MW + cx] === REGION.SEA) return 0;
+  return hash2(s, 6, 9) < 0.5 ? 1 : 2;
+}
 
 /** What you would get by landing on map cell (cx, cy). null = open sea, cannot land. */
 export function siteAt(p: PlanetDef, cx: number, cy: number): Site | null {
@@ -439,7 +459,7 @@ export function siteAt(p: PlanetDef, cx: number, cy: number): Site | null {
     trees: region === REGION.FOREST,
     ruins: hash2(s, 1, 1) < (p.ruins ? 0.45 : 0.08) + (region === REGION.CRATER ? 0.3 : 0),
     lava: p.type === 'lava' && (region === REGION.MOUNTAIN || region === REGION.SHORE) ? 0.05 : 0,
-    freq: fx.freq, vents,
+    freq: fx.freq, vents, city: cityAt(p, cx, cy),
   };
 }
 
@@ -478,7 +498,7 @@ export function defaultCell(p: PlanetDef): [number, number] {
 export const TW = 160, TH = 110, TILE = 8, SURFACE_Y = 26, SEA_ROW = SURFACE_Y + 2;
 export const T = {
   AIR: 0, SOIL: 1, ROCK: 2, HARD: 3, BEDROCK: 4, IRON: 5, COPPER: 6, TITANIUM: 7, URANIUM: 8, CRYSTAL: 9,
-  ICE: 10, OIL: 11, GAS: 12, RELIC: 13, LAVA: 14, RUIN: 15, PLANT: 16, BIO: 17, WATER: 18,
+  ICE: 10, OIL: 11, GAS: 12, RELIC: 13, LAVA: 14, RUIN: 15, PLANT: 16, BIO: 17, WATER: 18, VAULT: 19,
 } as const;
 /** seconds to dig with a level-1 drill; minDrill = drill level needed */
 export const TILE_INFO: Record<number, { hard: number; minDrill: number; yields?: ResId }> = {
@@ -489,6 +509,7 @@ export const TILE_INFO: Record<number, { hard: number; minDrill: number; yields?
   [T.ICE]: { hard: 0.3, minDrill: 1, yields: 'water' }, [T.OIL]: { hard: 0.5, minDrill: 1, yields: 'oil' },
   [T.GAS]: { hard: 0.5, minDrill: 1, yields: 'gas' }, [T.RELIC]: { hard: 1.0, minDrill: 1, yields: 'relic' },
   [T.RUIN]: { hard: 1.3, minDrill: 2 }, [T.BIO]: { hard: 0.3, minDrill: 1, yields: 'bio' },
+  [T.VAULT]: { hard: 2.4, minDrill: 1 }, // (a sealed alien vault: slow to cut open, but any drill will do it)
 };
 // ore, tile, depth band (fraction of underground), noise scale
 const ORE_BANDS: [ResId, number, number, number, number][] = [
@@ -503,10 +524,12 @@ export function isSolid(t: number): boolean {
   return t !== T.AIR && t !== T.PLANT && t !== T.LAVA && t !== T.WATER;
 }
 
-export function genTerrain(p: PlanetDef): { tiles: Uint8Array; surface: Int16Array; vents: number[] } {
+/** `indoor` marks the squares inside the walls of an old city's buildings (they are drawn dark, like a cave). */
+export function genTerrain(p: PlanetDef): { tiles: Uint8Array; surface: Int16Array; vents: number[]; indoor: Uint8Array } {
   const seed = p.seed, site = p.site;
   const tiles = new Uint8Array(TW * TH);
   const surface = new Int16Array(TW);
+  const indoor = new Uint8Array(TW * TH);
   const baseAmp = ({ garden: 5, desert: 4, ice: 6, lava: 8, toxic: 5, barren: 7 } as Record<string, number>)[p.type] ?? 5;
   const amp = site ? Math.min(19, baseAmp * site.amp) : baseAmp;
   const cx = TW / 2;
@@ -587,13 +610,115 @@ export function genTerrain(p: PlanetDef): { tiles: Uint8Array; surface: Int16Arr
       for (let q = 0; q < relics; q++) tiles[(ry + h - 2) * TW + rx + r.int(1, w - 2)] = T.RELIC;
     }
   }
+  if (site?.city) genCity(p, tiles, surface, indoor, vents, site.sea === 1 ? (seaLeft ? 1 : -1) : 0);
   const flora = p.flora * (site?.flora ?? 1);
   if (flora > 0)
     for (let x = 2; x < TW - 2; x++) {
       if (Math.abs(x - cx) < 7 || tiles[(surface[x] - 1) * TW + x] !== T.AIR) continue;
       if (hash2(seed + 23, x, 0) < 0.08 * flora && isSolid(tiles[surface[x] * TW + x])) tiles[(surface[x] - 1) * TW + x] = T.PLANT;
     }
-  return { tiles, surface, vents };
+  return { tiles, surface, vents, indoor };
+}
+
+/**
+ * The remains of an alien city (rare). On the surface: a row of broken buildings off to one side of the landing
+ * ground, up to three storeys each, with stairs of fallen blocks inside. Under the ground: two levels of halls,
+ * reached by a stairway that comes up by two old pillars. Relics lie about in both, and each city has one sealed
+ * VAULT, in the place furthest from the way in. `inland` = the side away from the sea (0: no sea, either will do).
+ *
+ * (This is a side view, so a flight of stairs is also a wall: every flight is solid underneath, climbs to the
+ * right in a building, and has open floor at its foot and a clear way on at its head.)
+ */
+function genCity(p: PlanetDef, tiles: Uint8Array, surface: Int16Array, indoor: Uint8Array, vents: number[], inland: number) {
+  const r = new RNG(p.seed + 4242), cx = TW / 2, site = p.site!;
+  const at = (x: number, y: number) => y * TW + x;
+  const ok = (x: number, y: number) => x > 1 && x < TW - 2 && y > 1 && y < TH - 3;
+  const set = (x: number, y: number, t: number) => { if (ok(x, y)) tiles[at(x, y)] = t; };
+  const side = inland || (vents.length === 1 ? (vents[0] > cx ? -1 : 1) : r.chance(0.5) ? 1 : -1);
+  const nearVent = (x0: number, x1: number) => vents.some((v) => v > x0 - 13 && v < x1 + 13);
+  let built = 0;
+  if (site.city === 1) {
+    // ---- on the surface
+    const room = (x: number, y: number) => { if (ok(x, y)) { tiles[at(x, y)] = T.AIR; indoor[at(x, y)] = 1; } };
+    let x = cx + side * r.int(15, 20), vault: [number, number] | null = null;
+    for (let k = 0, n = r.int(4, 6); k < n; k++) {
+      const floors = r.int(1, 3), w = floors === 3 ? 11 : floors === 2 ? r.int(7, 9) : r.int(5, 7), h = floors * 4;
+      const x0 = side > 0 ? x : x - w + 1, x1 = x0 + w - 1;
+      x += side * (w + r.int(2, 5));
+      if (x0 < 5 || x1 > TW - 6) break;
+      if (nearVent(x0, x1)) continue;
+      // it stands on the lowest ground under it (higher ground is cut away), on a paved floor
+      let base = 0, high = TH, wet = false;
+      for (let c = x0; c <= x1; c++) { base = Math.max(base, surface[c]); high = Math.min(high, surface[c]); if (!isSolid(tiles[at(c, surface[c])]) || tiles[at(c, surface[c] - 1)] !== T.AIR) wet = true; }
+      if (wet || base - high > 3 || base - h < 4) continue; // (not in the sea, not on a steep slope, not through the top of the sky)
+      const roof = base - h;
+      for (let c = x0; c <= x1; c++) {
+        for (let y = roof; y < base; y++) {
+          if (c === x0 || c === x1 || (base - y) % 4 === 0) set(c, y, T.RUIN); else room(c, y); // (walls, and a slab for the roof and each floor)
+        }
+        set(c, base, T.RUIN);
+      }
+      for (const c of [x0, x1]) { room(c, base - 1); room(c, base - 2); } // doorways at street level
+      for (let f = 1; f < floors; f++) {
+        // a flight up from floor f-1: three blocks, solid below, with the slab above them opened
+        const fl = base - (f - 1) * 4, xs = x0 + 1 + (f - 1) * 4;
+        for (let i = 0; i < 3; i++) { for (let y = fl - 1 - i; y < fl; y++) set(xs + i, y, T.RUIN); room(xs + i, fl - 4); }
+      }
+      // a relic here and there: on the ground floor, or up on the top one
+      const topRow = base - (floors - 1) * 4 - 1, clear = x0 + 1 + (floors - 1) * 4 + 1;
+      if (r.chance(0.5) && clear <= x1 - 2) set(r.int(clear, x1 - 2), topRow, T.RELIC);
+      if (floors > 1 && r.chance(0.4)) set(r.int(x0 + 4, x1 - 1), base - 1, T.RELIC);
+      vault = [x1 - 1, topRow]; // (the last building that got built keeps the vault, at the far end of its top floor)
+      // time has been at the roof and the top of the walls
+      for (let c = x0; c <= x1; c++) if (r.chance(0.3)) { tiles[at(c, roof)] = T.AIR; if ((c === x0 || c === x1) && r.chance(0.6)) tiles[at(c, roof + 1)] = T.AIR; }
+      for (let c = x0; c <= x1; c++) { let y = roof; while (y < base && tiles[at(c, y)] === T.AIR) y++; surface[c] = y; }
+      built++;
+    }
+    if (vault) set(vault[0], vault[1], T.VAULT);
+    if (built) return;
+  }
+  // ---- under the ground (or where the ground was no good for building on): two levels of three halls
+  const widths = [r.int(9, 11), r.int(9, 11), r.int(9, 11)], total = widths[0] + widths[1] + widths[2] - 2;
+  let xa = side > 0 ? cx + r.int(26, 32) : cx - r.int(26, 32) - total + 1;
+  xa = Math.max(6, Math.min(TW - 7 - total, xa));
+  let top = 0;
+  for (let c = xa; c < xa + total; c++) top = Math.max(top, surface[c]);
+  const y0 = Math.min(TH - 16, top + r.int(7, 10)); // the ceiling of the upper level
+  const xs = [xa, xa + widths[0] - 1, xa + widths[0] + widths[1] - 2, xa + total - 1]; // the walls
+  for (let lv = 0; lv < 2; lv++) {
+    const yt = y0 + lv * 4;
+    for (let c = xa; c < xa + total; c++) for (let y = yt; y <= yt + 4; y++) set(c, y, y === yt || y === yt + 4 || xs.includes(c) ? T.RUIN : T.AIR);
+  }
+  // near = toward the landing ground. The halls of the upper level open into each other; below, only the far two do
+  const N = side > 0 ? xs[0] : xs[3], wn = side > 0 ? xs[1] : xs[2], wf = side > 0 ? xs[2] : xs[1], F = side > 0 ? xs[3] : xs[0];
+  for (const c of [wn, wf]) { set(c, y0 + 3, T.AIR); set(c, y0 + 2, T.AIR); }
+  set(wf, y0 + 7, T.AIR); set(wf, y0 + 6, T.AIR);
+  // the way in: a stairway from the floor of the near hall up through its roof and the ground, toward the lander
+  let mouth = N;
+  for (let k = 0; k < 40; k++) {
+    const c = N + side * (4 - k), y = y0 + 3 - k;
+    if (!ok(c, y - 3) || y < surface[c]) break;
+    for (let q = y; q <= Math.max(y, Math.min(y0 + 3, y + 3)); q++) set(c, q, T.RUIN); // (solid underneath)
+    for (let q = 1; q <= 3; q++) set(c, y - q, T.AIR);
+    mouth = c;
+  }
+  // two old pillars stand by where it comes up
+  for (const [d, tall] of [[5, 3], [8, 2]]) {
+    const c = mouth + side * d, g = surface[c];
+    if (!isSolid(tiles[at(c, g)]) || tiles[at(c, g - 1)] !== T.AIR) continue;
+    for (let q = 1; q <= tall; q++) set(c, g - q, T.RUIN);
+    surface[c] = g - tall;
+  }
+  // down to the lower level: a flight in the middle hall, coming up at the doorway from the near hall
+  for (let i = 0; i < 3; i++) { const c = wn + side * (3 - i); for (let y = y0 + 7 - i; y <= y0 + 7; y++) set(c, y, T.RUIN); set(c, y0 + 4, T.AIR); }
+  // relics about the place (one in the lower near hall, which is walled off), and the vault in the far corner below
+  const spot = (c: number, y: number) => { if (tiles[at(c, y)] === T.AIR && tiles[at(c, y + 1)] === T.RUIN) set(c, y, T.RELIC); };
+  spot(N + side * r.int(2, widths[side > 0 ? 0 : 2] - 3), y0 + 7);
+  if (r.chance(0.7)) spot(wn + side * r.int(5, widths[1] - 3), y0 + 3);
+  if (r.chance(0.6)) spot(wn + side * r.int(5, widths[1] - 3), y0 + 7);
+  if (r.chance(0.7)) spot(F - side * r.int(2, widths[side > 0 ? 2 : 0] - 3), y0 + 3);
+  if (r.chance(0.6)) spot(F - side * r.int(3, widths[side > 0 ? 2 : 0] - 3), y0 + 7);
+  set(F - side, y0 + 7, T.VAULT);
 }
 
 // ---------------------------------------------------------------- temperature

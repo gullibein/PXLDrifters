@@ -58,9 +58,9 @@ export const SHIP_PARTS: PartId[] = PART_IDS.filter((p) => !SUIT_PARTS.includes(
 // ---------------------------------------------------------------- ship weapons and shield augments
 /** What a weapon's damage is made of. A plain shield stops kinetic shots; an augment makes it stop another kind. */
 export type DmgType = 'kinetic' | 'laser' | 'fire' | 'emp' | 'ion' | 'blast';
-export type WeaponId = 'launcher' | 'cannon' | 'scatter' | 'flame' | 'missile' | 'mine' | 'laser' | 'ion' | 'homing' | 'scrap' | 'cluster' | 'emp' | 'torpedo' | 'rail' | 'arc';
+export type WeaponId = 'launcher' | 'cannon' | 'scatter' | 'flame' | 'missile' | 'mine' | 'laser' | 'ion' | 'homing' | 'scrap' | 'cluster' | 'emp' | 'torpedo' | 'rail' | 'arc' | 'lance' | 'swarm';
 /**
- * kind = how it flies. tier = how far from home it is first sold (0 = everywhere). cd = seconds between shots.
+ * kind = how it flies. tier = how far from home it is first sold (0 = everywhere; ALIEN = nowhere: it has to be found). cd = seconds between shots.
  * speed = pixels a second across the battle screen; life = seconds it flies.
  * heat = how much of the barrel's heat limit one shot uses (the cannon overheats after five).
  * ammo = it is not a weapon of its own but a missile for the MISSILE CANNON, sold `pack` at a time for `price`.
@@ -70,6 +70,8 @@ export interface Weapon {
   tier: number; price: number; dmg: number; cd: number; speed: number; life: number; color: string; heat?: number;
   ammo?: { pack: number; price: number };
 }
+/** The tier of things no station sells: old alien technology, found in the vaults of their abandoned cities. */
+export const ALIEN = 9;
 export const WEAPONS: Record<WeaponId, Weapon> = {
   // the ship's own gun: it fires whichever kind of missile is loaded, and takes its time charging between shots
   launcher: { name: 'MISSILE CANNON', desc: 'FIRES THE MISSILE THAT IS LOADED', type: 'blast', kind: 'launcher', tier: 0, price: 0, dmg: 0, cd: 0, speed: 0, life: 0, color: '#ffcd75' },
@@ -83,10 +85,13 @@ export const WEAPONS: Record<WeaponId, Weapon> = {
   scatter: { name: 'SCATTER GUN', desc: 'FIVE PELLETS IN A FAN. SHORT RANGE', type: 'kinetic', kind: 'spread', tier: 0, price: 220, dmg: 0.8, cd: 1.1, speed: 120, life: 0.6, color: '#f4f4f4' },
   flame: { name: 'FIRE CANNON', desc: 'SETS SHIPS ON FIRE FOR A WHILE', type: 'fire', kind: 'shot', tier: 0, price: 260, dmg: 0.5, cd: 0.9, speed: 75, life: 1.6, color: '#ef7d57' },
   mine: { name: 'MINES', desc: 'DROPPED BEHIND YOU. WAITS FOR A SHIP', type: 'blast', kind: 'mine', tier: 0, price: 240, dmg: 5, cd: 3, speed: 0, life: 20, color: '#b13e53' },
-  laser: { name: 'LASER CANNON', desc: 'FAST BEAM, GREAT HULL DAMAGE', type: 'laser', kind: 'shot', tier: 1, price: 520, dmg: 3, cd: 0.9, speed: 220, life: 0.9, color: '#ff77a8' },
+  laser: { name: 'LASER CANNON', desc: 'FAST BEAM, GREAT HULL DAMAGE. CUTS ROCKS FOR ORE TOO, FOR FREE', type: 'laser', kind: 'shot', tier: 1, price: 520, dmg: 3, cd: 0.9, speed: 220, life: 0.9, color: '#ff77a8' },
   ion: { name: 'ION BLASTER', desc: 'SLOWS ENGINES AND DRAINS SHIELDS', type: 'ion', kind: 'shot', tier: 1, price: 480, dmg: 1, cd: 0.7, speed: 110, life: 1.4, color: '#73eff7' },
   emp: { name: 'EMP CANNON', desc: 'KNOCKS OUT WEAPONS, SHIELD, RADAR', type: 'emp', kind: 'shot', tier: 2, price: 800, dmg: 0, cd: 2.5, speed: 85, life: 1.8, color: '#41a6f6' },
   rail: { name: 'RAILGUN', desc: 'HITS AT ONCE, A LONG WAY OFF', type: 'kinetic', kind: 'rail', tier: 2, price: 1100, dmg: 5, cd: 3, speed: 0, life: 0.15, color: '#a7f070' },
+  // old alien weapons
+  lance: { name: 'ELDER LANCE', desc: 'ALIEN. A BEAM OF OLD LIGHT THAT HITS AT ONCE, AND HARD', type: 'laser', kind: 'rail', tier: ALIEN, price: 1800, dmg: 6, cd: 2.4, speed: 0, life: 0.18, color: '#ffcd75' },
+  swarm: { name: 'SPARK SWARM', desc: 'ALIEN. FIVE SPARKS IN A FAN THAT DRAIN SHIELDS AND SLOW ENGINES', type: 'ion', kind: 'spread', tier: ALIEN, price: 1500, dmg: 1, cd: 1, speed: 135, life: 0.8, color: '#ff77a8' },
   arc: { name: 'ARC CASTER', desc: 'LIGHTNING THAT JUMPS BETWEEN SHIPS', type: 'ion', kind: 'arc', tier: 3, price: 1400, dmg: 2, cd: 1.6, speed: 0, life: 0.15, color: '#73eff7' },
 };
 export const WEAPON_IDS = Object.keys(WEAPONS) as WeaponId[];
@@ -95,13 +100,14 @@ export const AMMO_IDS = WEAPON_IDS.filter((id) => !!WEAPONS[id].ammo);
 export const GUN_IDS = WEAPON_IDS.filter((id) => !WEAPONS[id].ammo && id !== 'launcher');
 /** The most weapons a ship can own (armed in its bays, or stowed), and the most of one kind of missile it can carry. */
 export const MAX_WEAPONS = 6, MAX_AMMO = 30;
-export type AugId = 'plate' | 'sink' | 'mirror' | 'ground';
+export type AugId = 'plate' | 'sink' | 'mirror' | 'ground' | 'ward';
 /** Shield augments: with one fitted, a raised shield stops that kind of damage outright instead of only halving it. */
 export const AUGMENTS: Record<AugId, { name: string; desc: string; stops: DmgType[]; tier: number; price: number }> = {
   plate: { name: 'BLAST PLATING', desc: 'SHIELD STOPS MISSILES, MINES, BOMBS', stops: ['blast'], tier: 0, price: 350 },
   sink: { name: 'HEAT SINK', desc: 'SHIELD STOPS FIRE', stops: ['fire'], tier: 0, price: 300 },
   mirror: { name: 'LASER MIRROR', desc: 'SHIELD STOPS LASERS', stops: ['laser'], tier: 1, price: 400 },
   ground: { name: 'EMP GROUNDING', desc: 'SHIELD STOPS EMP AND ION', stops: ['emp', 'ion'], tier: 1, price: 450 },
+  ward: { name: 'ELDER WARD', desc: 'ALIEN. SHIELD STOPS LASERS, FIRE, EMP AND ION', stops: ['laser', 'fire', 'emp', 'ion'], tier: ALIEN, price: 1400 },
 };
 export const AUG_IDS = Object.keys(AUGMENTS) as AugId[];
 
@@ -109,7 +115,7 @@ export const AUG_IDS = Object.keys(AUGMENTS) as AugId[];
  * Maneuver devices. The ship has one slot for a device that does something sudden in a fight, set off by tapping
  * thrust twice (or its button). cd = seconds to recharge; short = the name on its gauge and its button.
  */
-export type GadgetId = 'burner' | 'blink' | 'pulse' | 'decoy' | 'repel' | 'cloak';
+export type GadgetId = 'burner' | 'blink' | 'pulse' | 'decoy' | 'repel' | 'cloak' | 'phase';
 export interface Gadget { name: string; short: string; desc: string; tier: number; price: number; cd: number }
 export const GADGETS: Record<GadgetId, Gadget> = {
   burner: { name: 'AFTERBURNER', short: 'BOOST', desc: 'A HARD KICK ALONG YOUR NOSE. WORKS OUT IN SPACE TOO', tier: 0, price: 180, cd: 4 },
@@ -118,7 +124,13 @@ export const GADGETS: Record<GadgetId, Gadget> = {
   decoy: { name: 'DECOY', short: 'DECOY', desc: 'LEAVES A FALSE SHIP BEHIND FOR THE ENEMY TO AIM AT', tier: 1, price: 420, cd: 10 },
   repel: { name: 'REPULSOR', short: 'REPEL', desc: 'THROWS SHIPS, SHOTS AND SCRAP AWAY FROM YOU', tier: 1, price: 480, cd: 7 },
   cloak: { name: 'CLOAK DEVICE', short: 'CLOAK', desc: 'UNSEEN FOR A FEW SECONDS: THE ENEMY CANNOT AIM AT YOU. FIRING ENDS IT', tier: 2, price: 700, cd: 11 },
+  // (an old alien device)
+  phase: { name: 'PHASE SHIFTER', short: 'PHASE', desc: 'ALIEN. FOR TWO SECONDS EVERY SHOT GOES STRAIGHT THROUGH YOU', tier: ALIEN, price: 1600, cd: 12 },
 };
+/** The old alien technology that can turn up in a vault. */
+export const ALIEN_TECH: ({ kind: 'weapon'; id: WeaponId } | { kind: 'gadget'; id: GadgetId } | { kind: 'augment'; id: AugId })[] = [
+  { kind: 'weapon', id: 'lance' }, { kind: 'gadget', id: 'phase' }, { kind: 'augment', id: 'ward' }, { kind: 'weapon', id: 'swarm' },
+];
 export const GADGET_IDS = Object.keys(GADGETS) as GadgetId[];
 
 export type StructId = 'habitat' | 'solar' | 'o2gen' | 'extractor' | 'greenhouse' | 'rig' | 'depot';
@@ -150,7 +162,7 @@ export function placeName(r: RNG): string {
 
 /** Tutorial-ish objective chain that walks the player round the core loop. */
 export const OBJECTIVES: string[] = [
-  'FLY TO THE ASTEROID BELT AND SHOOT ROCKS FOR ORE',
+  'FLY TO THE ASTEROID BELT AND BLOW UP ROCKS FOR ORE',
   'DOCK AT THE STATION AND SELL SOMETHING',
   'LAND ON A PLANET',
   'DIG DOWN AND FILL YOUR BACKPACK',

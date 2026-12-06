@@ -3,7 +3,7 @@
 import { RNG } from './core/rng';
 import { sfx } from './core/audio';
 import { game, push, setRoot, save } from './game';
-import { Skill, SKILLS, SKILL_NAME, ResId, RES, RES_IDS, crewName } from './data';
+import { Skill, SKILLS, SKILL_NAME, ResId, RES, RES_IDS, crewName, ALIEN_TECH, WEAPONS, GADGETS, AUGMENTS, MAX_WEAPONS } from './data';
 import { addCargo, bestSkill, giveXp, maxFuel, maxHull, shipCrew } from './state';
 import { planetPos } from './gen';
 import { spaceMode, orbitBody, ambush } from './modes/space';
@@ -169,6 +169,39 @@ export function relicEvent(consume: () => void): EvNode {
       } },
       { label: 'KEEP IT TO SELL', cancel: true, go: () => null },
     ],
+  };
+}
+
+/**
+ * A sealed vault in the remains of an alien city has been cut open. Sometimes there is old technology in it
+ * that no station sells (which one is settled by the place, and it is never one the ship already has);
+ * otherwise a hoard of relics. `relics(n)` puts that many in the explorer's backpack.
+ */
+export function vaultEvent(seed: number, relics: (n: number) => void): EvNode {
+  const st = game.st, r = new RNG(seed + 777);
+  const fresh = ALIEN_TECH.filter((t) => t.kind === 'weapon' ? !st.weapons.includes(t.id) && st.weapons.length < MAX_WEAPONS : t.kind === 'gadget' ? !st.gadgets.includes(t.id) : !st.augments.includes(t.id));
+  const tech = fresh.length && r.chance(0.6) ? fresh[r.int(0, fresh.length - 1)] : null;
+  sfx('good');
+  if (!tech) {
+    const n = r.int(2, 4);
+    return {
+      title: 'ALIEN VAULT',
+      text: `The seal gives way. Whatever machine stood in here went to dust long ago, but the niches along the walls still hold ${n} golden relics.`,
+      choices: [{ label: 'TAKE THE RELICS', go: () => { relics(n); save(); return null; } }],
+    };
+  }
+  const item = tech.kind === 'weapon' ? WEAPONS[tech.id] : tech.kind === 'gadget' ? GADGETS[tech.id] : AUGMENTS[tech.id];
+  const what = tech.kind === 'weapon' ? 'A weapon for the ship: arm it on the Ship Control Panel.' : tech.kind === 'gadget' ? 'A maneuver device for the ship: fit it on the Ship Control Panel.' : 'A shield augment. It is fitted as soon as it is aboard.';
+  return {
+    title: 'ALIEN VAULT',
+    text: `The seal gives way. Inside, still humming after all this time, is a machine nobody makes any more: the ${item.name}. ${what}`,
+    choices: [{ label: 'SEND IT UP TO THE SHIP', go: () => {
+      if (tech.kind === 'weapon') st.weapons.push(tech.id);
+      else if (tech.kind === 'gadget') { st.gadgets.push(tech.id); st.gadget ??= tech.id; }
+      else st.augments.push(tech.id);
+      save();
+      return end('OLD TECHNOLOGY: ' + item.name, item.desc.replace(/^ALIEN\. /, '') + '. No station sells these.');
+    } }],
   };
 }
 

@@ -53,7 +53,7 @@ export function stationMode(): Mode {
       ui.nav = true;
       // tabs: on their own row in a narrow view, in the title bar otherwise
       // (market, shipyard, armoury, cantina - short names so that four fit across a phone)
-      const TABS = ['MARKET', 'YARD', 'ARMS', 'CREW'], tabW = Math.floor((inner - 6) / 4), wideW = [44, 32, 32, 32];
+      const TABS = ['MARKET', 'SHIP', 'ARMS', 'CREW'], tabW = Math.floor((inner - 6) / 4), wideW = [44, 32, 32, 32];
       let tx = x + w - 50 - (wideW[0] + wideW[1] + wideW[2] + wideW[3] + 6);
       TABS.forEach((t, i) => {
         const hit = slim ? button(x + 6 + i * (tabW + 2), y + 16, tabW, 12, t, { on: tab === i }) : button(tx, y + 2, wideW[i], 11, t, { on: tab === i });

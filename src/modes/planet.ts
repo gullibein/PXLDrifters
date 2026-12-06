@@ -13,7 +13,8 @@ import { astronaut, BIOMES, AIRLESS, hills, landerSprite, LANDER_W, LANDER_H, LA
 import { dialog, crewRow, shipScreen } from './screens';
 import { SKILL_SHORT } from '../data';
 import { portrait } from '../art';
-import { relicEvent } from '../events';
+import { relicEvent, vaultEvent } from '../events';
+import { makeWorms } from './worm';
 import { placeShipNear, orbitBody } from './space';
 import { makeWildlife } from './wildlife';
 import { ALIENS } from '../aliens';
@@ -53,7 +54,7 @@ const WEATHER: Record<string, { n: number; vx: [number, number]; vy: [number, nu
 /** `drop`: the lander has just been let go above the ground and has to be flown down (otherwise it already stands there). */
 export function planetMode(def: PlanetDef, drop = false): Mode {
   const st = game.st, ps = planetSave(st, def.id);
-  const { tiles, surface, vents } = genTerrain(def);
+  const { tiles, surface, vents, indoor } = genTerrain(def);
   for (const k in ps.tiles) tiles[+k] = ps.tiles[k]; // layer the player's changes over the generated world
   colonyCatchUp(st, def, ps);
   const tset = tileSet(def.type), biome = BIOMES[def.type as keyof typeof BIOMES];
@@ -103,7 +104,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   let bombs: { x: number; y: number; vx: number; vy: number }[] = [], smoke: Part[] = [];
   const wx: Wx[] = [], wxCam = { x: 0, y: 0 };
   let wxRamp = 0, wxTime = 0, flash = 0;
-  game.dbg.astro = () => ({ jet: pl.jet, temp, hp: pl.hp, erupting, bombs: bombs.length, vents, x: pl.x, y: pl.y });
+  game.dbg.astro = () => ({ jet: pl.jet, o2: pl.o2, ground: pl.ground, pack, temp, hp: pl.hp, erupting, bombs: bombs.length, vents, x: pl.x, y: pl.y });
   game.dbg.hurt = (n: number) => { pl.hp -= n; };
   game.dbg.flash = () => flashT;
   game.dbg.erupt = () => { eruptT = 4.5; };
@@ -147,6 +148,14 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
     safe: () => nearShip() || !!inStruct(['habitat']),
     noDig: (tx, ty) => protectedTile(tx, ty) || Math.abs(tx - shipTx) < 8 || ps.structs.some((s) => tx >= s.x - 1 && tx <= s.x + 3 && ty >= s.y - 2 && ty <= s.y + 2),
   });
+  // ---- giant worms (some harsh worlds): see worm.ts
+  const worms = makeWorms({
+    def, surface, get shipTx() { return shipTx; }, tileAt, pl, puff,
+    safe: () => nearShip() || !!inStruct(['habitat']),
+    warn: () => toast('THE GROUND SHAKES. SOMETHING BIG IS COMING: RUN!', PAL.r, 12),
+    swallow: () => { toast('SWALLOWED WHOLE BY A GIANT WORM!', PAL.r); rescue(); },
+  });
+  game.dbg.worms = worms;
   const crits = wild.crits;
   game.dbg.wild = wild;
   game.dbg.tileAt = tileAt;
@@ -218,7 +227,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
     for (let dx = 0; dx < 3; dx++) {
       for (let dy = 0; dy < 2; dy++) {
         const t = tileAt(gx + dx, gy - dy);
-        if (t === T.BEDROCK || t === T.LAVA || t === T.WATER || t === T.RUIN || t === T.RELIC || protectedTile(gx + dx, gy - dy)) return false;
+        if (t === T.BEDROCK || t === T.LAVA || t === T.WATER || t === T.RUIN || t === T.RELIC || t === T.VAULT || protectedTile(gx + dx, gy - dy)) return false;
       }
       if (tileAt(gx + dx, gy + 1) === T.LAVA) return false;
     }
@@ -270,6 +279,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
     if (tileAt(tx, ty - 1) === T.PLANT) setTile(tx, ty - 1, T.AIR);
     st.stats.dug++;
     progress();
+    if (t === T.VAULT) push(dialog(vaultEvent(def.seed, (n) => { pack.relic = (pack.relic ?? 0) + n; })));
     if (t === T.RELIC) push(dialog(relicEvent(() => { pack.relic = Math.max(0, (pack.relic ?? 0) - 1); })));
     return true;
   }
@@ -575,6 +585,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       }
       for (const z of zaps) {
         z.x += z.vx * dt; z.t -= dt;
+        if (worms.hit(z.x, z.y, z.dmg)) { z.t = 0; puff(z.x, z.y, 5, PAL.w); sfx('hit'); continue; } // (a worm is hit through the ground it is in)
         if (solidPx(z.x, z.y)) z.t = 0;
         for (const c of crits) if (c.hp > 0 && Math.abs(c.x + c.w / 2 - z.x) < c.w / 2 + 2 && Math.abs(c.y + c.h / 2 - z.y) < c.h / 2 + 2) {
           z.t = 0; c.hp -= z.dmg; c.stun = 0.6;
@@ -586,6 +597,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       zaps = zaps.filter((z) => z.t > 0);
 
       wild.update(dt);
+      worms.update(dt);
       // standing close to a creature logs its kind (the LIFE tab of the INFO panel lists what has been logged)
       for (const c of crits) {
         if (c.hp <= 0 || st.lifeLog.includes(lifeKey(c.lf)) || Math.hypot(c.x + c.w / 2 - pl.x - 3, c.y + c.h / 2 - pl.y - 4) > LOG_RANGE) continue;
@@ -619,7 +631,11 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         else if (habitat && ps.air > 1) { const n = Math.min(o2Cap(st) - pl.o2, 40 * dt); pl.o2 += n; ps.air -= n * 0.15; }
         else pl.o2 -= dt * (jet ? 1.8 : 1);
         if (pl.o2 <= 0) { pl.o2 = 0; pl.hp -= 12 * dt; toast('OUT OF OXYGEN!', PAL.r, 5); }
-      }
+      } else if (tileAt(cx, Math.floor((pl.y + 1) / 8)) === T.WATER) {
+        // good air is no use with your head under water: a dive runs on the suit's own supply
+        pl.o2 -= dt;
+        if (pl.o2 <= 0) { pl.o2 = 0; pl.hp -= 12 * dt; toast('OUT OF AIR! SWIM UP', PAL.r, 5); }
+      } else pl.o2 = Math.min(o2Cap(st), pl.o2 + 45 * dt); // and fills again at the first breath
       if (here === T.LAVA || tileAt(cx, Math.floor((pl.y + PH - 1) / 8)) === T.LAVA) { pl.hp -= 45 * dt; pl.hurt = 0.2; }
       if (here === T.WATER && def.type === 'toxic') { pl.hp -= 7 * dt; toast('THE SLUDGE BURNS! GET OUT', PAL.o, 8); }
       // out in the weather: what falls from the sky reaches anyone with nothing solid over their head, however deep
@@ -699,7 +715,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
 
     draw() {
       const W = view.w, H = view.h;
-      const quake = erupting > 0 ? 1.5 : rumbled ? 0.6 : 0; // the screen shakes with the volcano
+      const quake = Math.max(erupting > 0 ? 1.5 : rumbled ? 0.6 : 0, worms.near > 0 ? 0.8 + 1.6 * worms.near : 0); // the screen shakes with the volcano, and with a worm on its way
       const camX = Math.round(Math.max(0, Math.min(TW * 8 - W, pl.x + 3 - W / 2)) + (Math.random() - 0.5) * quake);
       // (on the way down the lander rides high in the view, so the ground it is heading for shows; on the way up it rides low; `camFrac` slides between)
       const camY = Math.round(Math.max(-70, Math.min(TH * 8 - H, pl.y + 4 - H * camFrac)) + (Math.random() - 0.5) * quake);
@@ -739,7 +755,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
           const t = tiles[ty * TW + tx], sx = tx * 8 - camX, sy = ty * 8 - camY;
           if (t === T.AIR || t === T.PLANT) {
             // holes above the ground line open onto the backdrop; from there down they are dark rock
-            if (ty >= surface[tx] && ty >= darkRow[tx]) { rect(sx, sy, 8, 8, biome.back); if (hash2(def.seed, tx, ty) > 0.86) rect(sx + 2, sy + 3, 2, 1, biome.hard[0]); }
+            if ((ty >= surface[tx] && ty >= darkRow[tx]) || indoor[ty * TW + tx]) { rect(sx, sy, 8, 8, biome.back); if (hash2(def.seed, tx, ty) > 0.86) rect(sx + 2, sy + 3, 2, 1, biome.hard[0]); }
             if (t === T.PLANT) draw(tset[T.PLANT], sx, sy);
             continue;
           }
@@ -810,6 +826,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       }
       // creatures, player
       wild.draw(camX, camY, time);
+      worms.draw(camX, camY, time, W, H);
       const stepping = outT > 0 && outT <= 0.8 && pl.x !== outX();
       if (!ld && outT <= 0.8 && (pl.hurt <= 0 || Math.floor(time * 14) % 2)) draw(astronaut((pl.ground && pl.vx) || stepping ? 1 + (Math.floor(pl.walk) % 2) : 0, pl.face < 0, suit), pl.x - camX - (pl.face < 0 ? 1 : 0), pl.y - camY);
       for (const z of zaps) rect(z.x - camX - 2, z.y - camY, 4, 1, PAL.a);
@@ -907,7 +924,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       // (shorter bars in a narrow view, so the row clears the BUILD and BASE buttons)
       const bw = slim ? 16 : 20, o2x = 15 + bw, jx = o2x + (slim ? 39 : 40);
       text('{', 3, 3, PAL.r); bar(11, 3, bw, 6, pl.hp / 100, pl.hp < 35 ? PAL.r : PAL.g);
-      if (breathable) text('AIR OK', o2x, 3, PAL.l);
+      if (breathable && pl.o2 >= o2Cap(st) - 0.01) text('AIR OK', o2x, 3, PAL.l);
       else { text('O2', o2x, 3, PAL.a); bar(o2x + 14, 3, bw, 6, pl.o2 / o2Cap(st), pl.o2 < o2Cap(st) * 0.25 ? PAL.r : PAL.a); }
       text('JET', jx, 3, pl.jet < 20 && Math.floor(time * 4) % 2 ? PAL.r : PAL.o); bar(jx + 20, 3, bw, 6, pl.jet / 100, pl.jet < 20 ? PAL.r : PAL.o);
       text(`PACK ${packN()}/${packCap(st)}`, slim ? 3 : 121, row2, packN() >= packCap(st) ? PAL.y : PAL.w);
@@ -1026,6 +1043,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         para(`NOW: ${Math.round(temp)}C. YOUR SUIT IS SAFE FROM ${coldLim}C TO ${hotLim}C`, tempCol);
       }
       if (def.volcanic > 0 && !vents.length) para('THIS WORLD IS VOLCANIC', PAL.o);
+      if (def.worms) para('TREMORS: SOMETHING VERY BIG LIVES IN THE GROUND HERE', PAL.r);
       const depth = Math.floor((pl.y + PH) / 8) - surface[Math.max(0, Math.min(TW - 1, Math.floor((pl.x + 3) / 8)))];
       para(depth > 0 ? `YOU ARE ${depth * 2}M UNDERGROUND` : 'YOU ARE ON THE SURFACE', PAL.s);
       para(ps.structs.length ? `YOUR BASE HERE: ${ps.structs.length} BUILDING${ps.structs.length > 1 ? 'S' : ''}, ${colonists(st, def.id).length} CREW` : 'NO BASE HERE YET', PAL.s);

@@ -5,9 +5,9 @@ import { sfx } from '../core/audio';
 import { hash2 } from '../core/rng';
 import { game, Mode, push, toast, save, progress } from '../game';
 import { planetPos, PlanetDef, AsteroidDef, PirateDef, siteFromKey } from '../gen';
-import { addCargo, cargoCap, cargoUsed, maxHull, maxFuel, sysSave, shipCrew, giveXp, ammoOf, gadgetCharge } from '../state';
+import { addCargo, cargoCap, cargoUsed, maxHull, maxFuel, sysSave, shipCrew, giveXp, ammoOf, gadgetCharge, launcherCharge, GameState } from '../state';
 import { ResId, OBJECTIVES, MAX_AMMO } from '../data';
-import { shipFacing, pirateFacing, wreckSprite, stationSprite, planetSprite, starSprite, asteroidSprite, resIcon } from '../art';
+import { shipFacing, pirateFacing, rocketFacing, wreckSprite, stationSprite, planetSprite, starSprite, asteroidSprite, resIcon } from '../art';
 import { galaxyMap, shipScreen, dialog } from './screens';
 import { stationMode } from './station';
 import { planetMode } from './planet';
@@ -26,9 +26,18 @@ interface Bolt { x: number; y: number; vx: number; vy: number; t: number }
 interface Pickup { x: number; y: number; vx: number; vy: number; res: ResId; t: number }
 interface Part { x: number; y: number; vx: number; vy: number; t: number; c: string }
 
-let asts: Ast[] = [], pirates: Pirate[] = [], pickups: Pickup[] = [], bolts: Bolt[] = [], parts: Part[] = [];
-// The mining laser: a tool, not a weapon. It is free to fire and cuts rocks, but a ship's hull shrugs it off.
-// Five shots heat its barrel right up, and then it has to cool.
+/** a missile on its way to a rock */
+interface Rocket { x: number; y: number; vx: number; vy: number; t: number }
+
+let asts: Ast[] = [], pirates: Pirate[] = [], pickups: Pickup[] = [], bolts: Bolt[] = [], parts: Part[] = [], rockets: Rocket[] = [];
+// Rocks are mined with what the ship has. It starts with only its missile cannon: one missile blows a rock
+// apart and shakes a piece or two extra out of it, but missiles cost money, so only the big rocks and the
+// good ores are worth one. A ship that has bought a LASER CANNON can cut rocks with that instead, for nothing:
+// five shots heat its barrel right up, and then it has to cool.
+/** Can the ship cut rocks with a laser? (It has to have bought the laser cannon.) */
+export const hasMiningLaser = (st: GameState) => st.weapons.includes('laser');
+let missileCd = 0; // seconds until the missile cannon has charged again
+let mapT = 0; // runs while the game does: times the crosshair that picks the ship out on the minimap
 let heat = 0, hot = false, idle = 9, laserCd = 0, wrecked = '';
 // the afterburner (a maneuver device, if that is the one fitted): a kick along the nose on a double tap of thrust
 let boostE = 1, boostT = 0, lastTap = -9;
@@ -72,7 +81,7 @@ function fightOver(p: Pirate | null, lv: number, res: BattleResult, why: string)
   progress();
   save();
 }
-game.dbg.spaceState = () => ({ heat, hot, boostE, bolts: bolts.length, asts: asts.map((a) => ({ x: a.x, y: a.y, hp: a.hp, size: a.def.size })), pickups: pickups.length, ending: ending ? ending.t : 0, pirates: pirates.map((p) => ({ x: p.x, y: p.y, calm: p.calm, hailed: p.hailed, lv: p.def.level })) });
+game.dbg.spaceState = () => ({ heat, hot, boostE, rockets: rockets.map((m) => ({ x: m.x, y: m.y })), missileCd, bolts: bolts.length, asts: asts.map((a) => ({ x: a.x, y: a.y, hp: a.hp, size: a.def.size })), pickups: pickups.length, ending: ending ? ending.t : 0, pirates: pirates.map((p) => ({ x: p.x, y: p.y, calm: p.calm, hailed: p.hailed, lv: p.def.level })) });
 let loadedSys = -1, fireCd = 0, bumpCd = 0, banner = 0, scoopCd = 0, autosave = 0, edgeWarn = 0;
 let prompt: { label: string; act: () => void } | null = null;
 
@@ -80,7 +89,7 @@ function loadSystem() {
   const sys = game.sys, ss = sysSave(game.st, sys.def.id);
   asts = sys.asteroids.filter((a) => !ss.ast.includes(a.i)).map((a) => ({ def: a, x: Math.cos(a.ang) * a.r, y: Math.sin(a.ang) * a.r, hp: a.size * 2, rot: a.rot }));
   pirates = sys.pirates.filter((p) => !ss.pirates.includes(p.i)).map((p) => mkPirate(p));
-  pickups = []; bolts = []; parts = [];
+  pickups = []; bolts = []; parts = []; rockets = []; missileCd = 0;
   heat = 0; hot = false; laserCd = 0; wrecked = '';
   boostE = 1; boostT = 0; booms = []; ending = null; pendingFight = null;
   loadedSys = sys.def.id;
@@ -111,7 +120,7 @@ const orbitBodyOf = (o: OrbitRef) => (o.kind === 'station' ? game.sys.station : 
 const orbitBand = (o: OrbitRef): [number, number] => { const lo = o.kind === 'station' ? 30 : game.sys.planets[o.i].radius + 10; return [lo, lo + 36]; };
 /** the size of the circle a ship is on (or, for one put straight into orbit, a middling one) */
 /** how far above the bottom of the band a settled orbit ends up, and how fast (px/s) a wider one draws in to that */
-const ORBIT_CLOSE = 12, ORBIT_TIGHTEN = 2.2;
+const ORBIT_CLOSE = 12, ORBIT_TIGHTEN = 5.4; // (the widest orbit is drawn right in within five seconds)
 const orbitRadius = (o: OrbitRef & { R?: number }) => o.R ?? orbitBand(o)[0] + ORBIT_CLOSE;
 let orbitPut: { x: number; y: number } | null = null; // where the orbit last put the ship (if it is elsewhere, something moved it)
 let camK = 0, camRef: OrbitRef | null = null; // the view slides from the ship to the body it orbits, and back
@@ -146,18 +155,20 @@ const FUEL_BURN = 0.07;
 let cargoFullShown = false; // the "cargo full" notice shows once each time the bay fills up
 
 const AST_R = [0, 5, 7, 10];
+/** how far outside a rock (in pixels) a passing missile still turns in to hit it */
+const MISSILE_NUDGE = 3;
 /** how far in front of the ship's middle its nose is */
 const NOSE = 10;
 
-/** An asteroid takes a hit; when it breaks it sheds its ore. */
-function hitAst(a: Ast, dmg: number) {
+/** An asteroid takes a hit; when it breaks it sheds its ore (`extra`: pieces a blast shakes out on top of that). */
+function hitAst(a: Ast, dmg: number, extra = 0) {
   if (dmg <= 0 || a.hp <= 0) return;
   a.hp -= dmg;
   if (a.hp > 0) return;
   sysSave(game.st, game.sys.def.id).ast.push(a.def.i);
   puff(a.x, a.y, 12, '#9a8c8c', 60);
   sfx('boom');
-  const n = a.def.size + (Math.random() < 0.4 ? 1 : 0);
+  const n = a.def.size + (Math.random() < 0.4 ? 1 : 0) + extra;
   for (let i = 0; i < n; i++) {
     const an = Math.random() * 6.28;
     pickups.push({ x: a.x, y: a.y, vx: Math.cos(an) * 25, vy: Math.sin(an) * 25, res: Math.random() < 0.75 ? a.def.ore : 'iron', t: 40 });
@@ -204,6 +215,7 @@ export const spaceMode: Mode = {
     st.time += dt;
     fireCd -= dt; bumpCd -= dt; banner -= dt; scoopCd -= dt; edgeWarn -= dt;
     if ((autosave += dt) > 20) { autosave = 0; save(); }
+    mapT += dt;
 
     // ---- orbit: the ship goes round the body it has been caught by, until it thrusts away
     // (a thrust key still held from before the ship was put in orbit - flying the lander up, say - does not count until it is let go)
@@ -219,11 +231,12 @@ export const spaceMode: Mode = {
       orb.w ??= wT;
       // a wide orbit does not stay wide: once the ship is on its circle, the circle slowly draws in to a close one
       const [lo, hi] = orbitBand(orb), close = lo + ORBIT_CLOSE;
-      if (R > close && Math.abs(orb.r - R) < 4) {
+      const drawIn = R > close && Math.abs(orb.r - R) < 6;
+      if (drawIn) {
         orb.R = Math.max(close, R - ORBIT_TIGHTEN * dt);
         if (orb.v !== undefined) orb.v = Math.min(orb.v, 24 + (20 * (orb.R - lo)) / (hi - lo));
       }
-      orb.r += (R - orb.r) * Math.min(1, 0.8 * dt);
+      orb.r += (R - orb.r) * Math.min(1, (drawIn ? 3 : 0.8) * dt);
       orb.w += (wT - orb.w) * Math.min(1, 1.2 * dt);
       orb.a += orb.w * dt;
       const px = sh.x, py = sh.y;
@@ -300,16 +313,42 @@ export const spaceMode: Mode = {
       }
     }
 
-    // ---- the mining laser: Space fires it (on a touch screen it fires by itself when a rock is lined up)
+    // ---- missiles: Space fires one (X once the ship has a laser, which takes Space over; MISSILE on a touch screen)
+    const laser = hasMiningLaser(st);
+    missileCd = Math.max(0, missileCd - dt);
+    if ((pressed('KeyX') || (!laser && pressed('Space'))) && !orbiting && !ending) {
+      if (ammoOf(st, 'missile') <= 0) { toast('NO MISSILES LEFT: BUY MORE AT A STATION', PAL.y, 6); sfx('bad'); }
+      else if (missileCd <= 0) {
+        st.ammo.missile = ammoOf(st, 'missile') - 1;
+        rockets.push({ x: sh.x + Math.cos(sh.angle) * NOSE, y: sh.y + Math.sin(sh.angle) * NOSE, vx: sh.vx + Math.cos(sh.angle) * 170, vy: sh.vy + Math.sin(sh.angle) * 170, t: 1.7 });
+        missileCd = launcherCharge(st);
+        sfx('shoot');
+      }
+    }
+    for (const m of rockets) {
+      m.x += m.vx * dt; m.y += m.vy * dt; m.t -= dt;
+      if (Math.random() < 0.7) parts.push({ x: m.x, y: m.y, vx: -m.vx * 0.1 + (Math.random() - 0.5) * 14, vy: -m.vy * 0.1 + (Math.random() - 0.5) * 14, t: 0.25, c: Math.random() < 0.5 ? PAL.y : PAL.o });
+      // a missile that would pass a rock by a pixel or two turns in to hit it (that is all the homing it has)
+      const close = asts.find((a) => Math.hypot(a.x - m.x, a.y - m.y) < AST_R[a.def.size] + MISSILE_NUDGE);
+      if (close) { const sp = Math.hypot(m.vx, m.vy), d = Math.hypot(close.x - m.x, close.y - m.y) || 1; m.vx = ((close.x - m.x) / d) * sp; m.vy = ((close.y - m.y) / d) * sp; }
+      const rock = asts.find((a) => Math.hypot(a.x - m.x, a.y - m.y) < AST_R[a.def.size]);
+      const p = rock ? undefined : pirates.find((q) => Math.hypot(q.x - m.x, q.y - m.y) < 10);
+      if (rock) hitAst(rock, 99, 1 + (Math.random() < 0.5 ? 1 : 0)); // one is enough for any rock, and the blast frees a piece or two more
+      else if (p && !pendingFight) { toast('THAT MADE THEM ANGRY!', PAL.r); pendingFight = { p, level: pirateLevel(p), first: false }; }
+      if (rock || p || m.t <= 0) { puff(m.x, m.y, 14, PAL.o, 60); puff(m.x, m.y, 8, PAL.y, 35); if (!rock) sfx('boom'); m.t = 0; }
+    }
+    rockets = rockets.filter((m) => m.t > 0);
+
+    // ---- the mining laser, on a ship that has one: Space fires it (on a touch screen it fires by itself when a rock is lined up)
     idle += dt; laserCd -= dt;
     if (hot) { heat -= dt / 3; if (heat <= 0) { heat = 0; hot = false; } }
     else if (idle > 0.6) heat = Math.max(0, heat - 0.5 * dt);
     let lined = false;
-    if (touch.on && !orbiting) {
+    if (touch.on && !orbiting && laser) {
       const inLine = (x: number, y: number, far: number) => { const dx = x - sh.x, dy = y - sh.y, d = Math.hypot(dx, dy), a = Math.atan2(dy, dx); return d < far && Math.abs(Math.atan2(Math.sin(a - sh.angle), Math.cos(a - sh.angle))) < 0.2 + 8 / d; };
       lined = asts.some((a) => inLine(a.x, a.y, 150));
     }
-    if ((down('Space') || lined) && !orbiting && !ending && laserCd <= 0 && !hot) {
+    if (laser && (down('Space') || lined) && !orbiting && !ending && laserCd <= 0 && !hot) {
       bolts.push({ x: sh.x + Math.cos(sh.angle) * NOSE, y: sh.y + Math.sin(sh.angle) * NOSE, vx: sh.vx + Math.cos(sh.angle) * 340, vy: sh.vy + Math.sin(sh.angle) * 340, t: 0.6 });
       laserCd = 0.28; idle = 0;
       heat += 0.2; if (heat >= 0.999) { heat = 1; hot = true; sfx('bad'); }
@@ -534,6 +573,7 @@ export const spaceMode: Mode = {
       for (let i = 0; i < n; i++) { const a = (i / n) * 6.2832 + st.time * 2; g.fillRect(Math.round(cx + Math.cos(a) * r), Math.round(cy + Math.sin(a) * r), 1, 1); }
     };
     const disc = (cx: number, cy: number, r: number, c: string) => { for (let dy = -r; dy <= r; dy++) { const hw = Math.round(Math.sqrt(r * r - dy * dy)); rect(cx - hw, cy + dy, hw * 2 + 1, 1, c); } };
+    for (const m of rockets) { const im = rocketFacing(Math.atan2(m.vy, m.vx), false); draw(im, Math.round(X(m.x) - im.width / 2), Math.round(Y(m.y) - im.height / 2)); }
     // the mining laser's bolts: a bright head with a streak behind it
     for (const b of bolts) {
       const x = X(b.x), y = Y(b.y), sp = Math.hypot(b.vx, b.vy) || 1;
@@ -613,7 +653,16 @@ export const spaceMode: Mode = {
       for (const p of sys.planets) { const pp = planetPos(p, st.time); rect(mx + pp.x * sc, my + pp.y * sc, p.landable ? 1 : 2, p.landable ? 1 : 2, p.landable ? PAL.c : PAL.o); }
       if (sys.station) { const sp = planetPos(sys.station, st.time); rect(mx + sp.x * sc - 1, my + sp.y * sc - 1, 2, 2, PAL.y); }
       for (const p of pirates) rect(mx + p.x * sc, my + p.y * sc, 1, 1, PAL.r);
-      if (Math.floor(st.time * 3) % 2) rect(Math.max(mx - mr, Math.min(mx + mr, mx + sh.x * sc)), Math.max(my - mr, Math.min(my + mr, my + sh.y * sc)), 1, 1, PAL.w);
+      const meX = Math.round(Math.max(mx - mr, Math.min(mx + mr, mx + sh.x * sc))), meY = Math.round(Math.max(my - mr, Math.min(my + mr, my + sh.y * sc)));
+      if (Math.floor(st.time * 3) % 2) rect(meX, meY, 1, 1, PAL.w);
+      // every five seconds a crosshair closes in on the ship, to show where on the map it is, and is gone again
+      const sweep = (mapT % 5) / 0.9;
+      if (sweep < 1) {
+        const d = Math.round(11 - 9 * sweep);
+        g.save(); g.beginPath(); g.rect(mx - mr, my - mr, mr * 2 + 1, mr * 2 + 1); g.clip(); // (kept inside the map's frame)
+        rect(meX - d - 2, meY, 3, 1, PAL.y); rect(meX + d, meY, 3, 1, PAL.y); rect(meX, meY - d - 2, 1, 3, PAL.y); rect(meX, meY + d, 1, 3, PAL.y);
+        g.restore();
+      }
     }
 
     // in orbit: what you can do here, and the way out - both under the ring
@@ -630,22 +679,31 @@ export const spaceMode: Mode = {
       text(sys.star.name, W / 2, bannerY + 10, PAL.s, 1, true);
       text(sys.def.danger ? 'DANGER ' + '!'.repeat(sys.def.danger) : 'SAFE SPACE', W / 2, bannerY + 20, sys.def.danger ? PAL.o : PAL.l, 1, true);
     }
-    // ---- the mining laser (and the afterburner, if one is fitted), bottom left, above the touch buttons
-    const burner = st.gadget === 'burner', low = H - (touch.on ? 28 : 4) - (burner ? 18 : 9);
-    if (burner) { text('BOOST', 3, low, boostE >= 1 ? PAL.l : PAL.d, 0, true); bar(42, low + 1, 30, 5, boostE, boostE >= 1 ? PAL.l : PAL.d, PAL.k); }
-    text('LASER', 3, low + (burner ? 9 : 0), hot ? PAL.r : PAL.s, 0, true);
-    bar(42, low + (burner ? 10 : 1), 30, 5, heat, hot ? PAL.r : PAL.o, PAL.k);
+    // ---- the gauges, bottom left, above the touch buttons: the afterburner (if one is fitted), the mining laser
+    // (if the ship has one) and the missile cannon, with how many missiles are left
+    const burner = st.gadget === 'burner', laser = hasMiningLaser(st), nMis = ammoOf(st, 'missile');
+    const low = H - (touch.on ? 28 : 4) - 9 * (1 + (burner ? 1 : 0) + (laser ? 1 : 0));
+    let gy = low;
+    if (burner) { text('BOOST', 3, gy, boostE >= 1 ? PAL.l : PAL.d, 0, true); bar(48, gy + 1, 24, 5, boostE, boostE >= 1 ? PAL.l : PAL.d, PAL.k); gy += 9; }
+    if (laser) { text('LASER', 3, gy, hot ? PAL.r : PAL.s, 0, true); bar(48, gy + 1, 24, 5, heat, hot ? PAL.r : PAL.o, PAL.k); gy += 9; }
+    const ready = missileCd <= 0 && nMis > 0;
+    text('MISSILE', 3, gy, !nMis ? PAL.r : ready ? PAL.s : PAL.d, 0, true);
+    bar(48, gy + 1, 24, 5, nMis ? 1 - missileCd / launcherCharge(st) : 0, ready ? PAL.y : PAL.d, PAL.k);
+    text(String(nMis), 75, gy, !nMis ? PAL.r : PAL.w, 0, true);
     if (flownT < 25 && st.time < 900 && !orbNow && !ending && !game.toasts.length) {
       // how to fly: under the ship, clear of the gauges, the minimap and the touch buttons
       const tips = touch.on
-        ? ['SWIPE SIDEWAYS TO TURN', 'HOLD TWO FINGERS TO THRUST', 'THE MINING LASER CUTS ROCKS BY ITSELF', 'DRIFT SLOWLY UP TO A PLANET OR STATION TO ORBIT IT']
-        : ['TURN: A/D   THRUST: W   BRAKE: S', 'MINING LASER: SPACE', 'M: STAR MAP   TAB: SHIP CONTROL', 'DRIFT SLOWLY UP TO A PLANET OR STATION TO ORBIT IT'];
-      const help = tips.flatMap((l) => wrap(l, W - 8));
-      const y0 = Math.max(H / 2 + 18, low - 4 - help.length * 10);
-      help.forEach((l, i) => text(l, W / 2, y0 + i * 10, PAL.s, 1, true));
+        ? ['SWIPE SIDEWAYS TO TURN', 'HOLD TWO FINGERS TO THRUST', laser ? 'THE MINING LASER CUTS ROCKS BY ITSELF' : 'MISSILE BLOWS UP A ROCK FOR ITS ORE', 'DRIFT SLOWLY UP TO A PLANET OR STATION TO ORBIT IT']
+        : ['TURN: A/D   THRUST: W   BRAKE: S', laser ? 'MINING LASER: SPACE   MISSILE: X' : 'SPACE: A MISSILE BLOWS A ROCK UP FOR ORE', 'M: STAR MAP   TAB: SHIP CONTROL', 'DRIFT SLOWLY UP TO A PLANET OR STATION TO ORBIT IT'];
+      // (the minimap takes the right-hand end of the bottom of the screen, so the lines keep to the left of it)
+      const help = tips.flatMap((l) => wrap(l, W - 62));
+      const y0 = Math.max(H / 2 + 14, low - 4 - help.length * 10);
+      help.forEach((l, i) => text(l, (W - 54) / 2, y0 + i * 10, PAL.s, 1, true));
     }
     // the few buttons a touch screen needs: everything else is a gesture
-    setTouchBtns([{ x: 4, y: H - 24, w: 34, h: 20, code: 'ArrowDown', label: 'BRAKE' }, ...(burner ? [{ x: 40, y: H - 24, w: 36, h: 20, code: 'KeyB', label: 'BOOST' }] : [])]);
+    // (no MISSILE button in orbit: nothing can be fired from there, and the orbit's own button needs the room)
+    const mx = burner ? 78 : 40;
+    setTouchBtns([{ x: 4, y: H - 24, w: 34, h: 20, code: 'ArrowDown', label: 'BRAKE' }, ...(burner ? [{ x: 40, y: H - 24, w: 36, h: 20, code: 'KeyB', label: 'BOOST' }] : []), ...(orbNow ? [] : [{ x: mx, y: H - 24, w: 46, h: 20, code: 'KeyX', label: 'MISSILE' }])]);
   },
 };
 

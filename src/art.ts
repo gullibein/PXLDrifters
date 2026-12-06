@@ -745,6 +745,8 @@ export function tileSet(type: PlanetType): Cv[] {
     x.fillStyle = PAL.t; x.fillRect(1, 5, 2, 1);
     return c;
   });
+  // a sealed vault door: dark metal with a ring of old light round its lock
+  out[T.VAULT] = memo(key('vault'), () => sprite(['dddddddd', 'dkkkkkkd', 'dkPPPPkd', 'dkPyyPkd', 'dkPyyPkd', 'dkPPPPkd', 'dkkkkkkd', 'dddddddd'], { d: PAL.d, k: PAL.k, P: PAL.P, y: PAL.y }));
   out[T.LAVA] = memo(key('lava'), () => texTile(['#ef7d57', '#b13e53', '#ffcd75'], 41));
   out[T.PLANT] = memo(key('plant'), () => {
     const leaf = type === 'toxic' ? PAL.P : type === 'ice' ? PAL.a : type === 'desert' ? PAL.g : PAL.l;

@@ -43,6 +43,8 @@ interface Part { x: number; y: number; vx: number; vy: number; t: number; c: str
 
 /** how far in front of a ship's middle its gun is, how close a shot must pass to hit you / the enemy, and how close two ships can get */
 const NOSE = 7, MY_R = 5, FOE_R = 6, SHIP_GAP = 12;
+/** how far outside a ship's hull (in pixels) a passing plain missile still turns in to hit it */
+const MISSILE_NUDGE = 3;
 /** Radians turned per screen point of sideways swipe. */
 const SWIPE_TURN = 0.012;
 const FUEL_BURN = 0.07;
@@ -52,7 +54,7 @@ const SCRAP_LIFE = 24, LOCK_TIME = 3;
 // first, so it cannot be had by hammering the key): it stops anything, costs nothing and staggers the attacker.
 const PERFECT = 0.3;
 /** how fast a coasting ship loses its speed (per second), how long a cloak lasts and how long a decoy does */
-const DRAG = 0.6, CLOAK_TIME = 3.5, DECOY_TIME = 4.5;
+const DRAG = 0.6, CLOAK_TIME = 3.5, DECOY_TIME = 4.5, PHASE_TIME = 2;
 /** how long the drive takes to charge for warping out of a fight */
 const WARP_TIME = 10;
 
@@ -64,7 +66,7 @@ let shots: Shot[] = [], parts: Part[] = [], rocks: Rock[] = [], scraps: Scrap[] 
 let sel = 0, cds: Partial<Record<WeaponId, number>> = {}, heat = 0, hot = false, idle = 9, shE = 1, shLock = false, shOn = false, pBurn = 0, pEmp = 0, pIon = 0, hurtT = 0, mfT = 0;
 let shUpT = 9, shDownT = 9, perfectOK = false, perfectT = 0, perfects = 0;
 // the maneuver device: its charge, and what it has going. (seenX, seenY) = where the enemy last saw you.
-let gadE = 1, boostT = 0, lastTap = -9, cloakT = 0, seenX = 0, seenY = 0, gadgetWas: GadgetId | null = null;
+let gadE = 1, boostT = 0, lastTap = -9, cloakT = 0, phaseT = 0, seenX = 0, seenY = 0, gadgetWas: GadgetId | null = null;
 let decoy: { x: number; y: number; angle: number; t: number } | null = null;
 let rings: { x: number; y: number; t: number; r: number; c: string }[] = [];
 // warpT = how long the drive has been charging to warp out (-1 = it is not)
@@ -107,7 +109,7 @@ export function startBattle(s: BattleSetup) {
   shots = []; parts = []; scraps = []; booms = []; ending = null;
   sel = 0; cds = {}; heat = 0; hot = false; idle = 9; shE = 1; shLock = shOn = false; pBurn = pEmp = pIon = 0; hurtT = 0; mfT = 0;
   shUpT = shDownT = 9; perfectOK = false; perfectT = 0; perfects = 0;
-  gadE = 1; boostT = 0; lastTap = -9; cloakT = 0; decoy = null; rings = []; seenX = me.x; seenY = me.y; gadgetWas = game.st.gadget; lockT = 0; warpT = -1; time = 0; intro = 1.3; bumpCd = 0; noAmmoT = 0;
+  gadE = 1; boostT = 0; lastTap = -9; cloakT = 0; phaseT = 0; decoy = null; rings = []; seenX = me.x; seenY = me.y; gadgetWas = game.st.gadget; lockT = 0; warpT = -1; time = 0; intro = 1.3; bumpCd = 0; noAmmoT = 0;
   cds.launcher = launcherCharge(game.st) * 0.5; // (the cannon comes into a fight half charged)
   armedWas = game.st.armed.join(); loadedWas = game.st.loaded;
   push(battleMode);
@@ -222,7 +224,7 @@ function blast(x: number, y: number, r: number, id: WeaponId, dmg: number, fromP
   for (const q of [...rocks]) if (Math.hypot(q.x - x, q.y - y) < r + q.r) hitRock(q, dmg);
   for (const q of [...scraps]) if (Math.hypot(q.x - x, q.y - y) < r + 2) hitScrap(q);
   if (fromP) { if (foe && Math.hypot(foe.x - x, foe.y - y) < r + FOE_R) strike(true, id, dmg); }
-  else if (Math.hypot(me.x - x, me.y - y) < r + MY_R) strike(false, id, dmg);
+  else if (phaseT <= 0 && Math.hypot(me.x - x, me.y - y) < r + MY_R) strike(false, id, dmg);
 }
 
 /** Fire a weapon from (x, y) along `ang`. (vx, vy) = how fast whoever fired it is moving. */
@@ -242,7 +244,7 @@ function launch(id: WeaponId, x: number, y: number, ang: number, fromP: boolean,
       const scrap = d > 4 ? scrapAt(ex, ey, 0.5) : null;
       if (scrap) { hitScrap(scrap); break; }
       if (fromP) { if (foe && Math.hypot(foe.x - ex, foe.y - ey) < FOE_R) { strike(true, id, w.dmg); break; } }
-      else if (Math.hypot(me.x - ex, me.y - ey) < MY_R) { strike(false, id, w.dmg); break; }
+      else if (phaseT <= 0 && Math.hypot(me.x - ex, me.y - ey) < MY_R) { strike(false, id, w.dmg); break; }
     }
     beam(x, y, ex, ey, true, true);
   } else if (w.kind === 'arc') {
@@ -307,6 +309,11 @@ function useGadget(id: GadgetId) {
       s.vx = ((s.x - me.x) / d) * sp; s.vy = ((s.y - me.y) / d) * sp;
     }
     for (const q of scraps) { const d = Math.hypot(q.x - me.x, q.y - me.y) || 1; if (d < r) { q.vx += ((q.x - me.x) / d) * 80; q.vy += ((q.y - me.y) / d) * 80; } }
+  } else if (id === 'phase') {
+    // out of step with everything for a moment: shots and blasts go straight through
+    phaseT = PHASE_TIME;
+    rings.push({ x: me.x, y: me.y, t: 0, r: 12, c: PAL.y });
+    puff(me.x, me.y, 12, PAL.y, 30);
   } else {
     // cloaked: the enemy cannot see you, so it cannot aim - until the cloak runs down, or you fire
     cloakT = CLOAK_TIME;
@@ -351,7 +358,12 @@ function stepShots(dt: number) {
         const cur = Math.atan2(s.vy, s.vx), want = Math.atan2(t.y - s.y, t.x - s.x), turn = Math.max(-4.2 * dt, Math.min(4.2 * dt, Math.atan2(Math.sin(want - cur), Math.cos(want - cur))));
         const sp = Math.hypot(s.vx, s.vy); s.vx = Math.cos(cur + turn) * sp; s.vy = Math.sin(cur + turn) * sp;
       }
-    } else if (s.kind === 'missile' || s.kind === 'torpedo') { s.vx *= 1 + 0.6 * dt; s.vy *= 1 + 0.6 * dt; }
+    } else if (s.kind === 'missile' || s.kind === 'torpedo') {
+      s.vx *= 1 + 0.6 * dt; s.vy *= 1 + 0.6 * dt;
+      // a plain missile has just enough of a seeker to turn in on a ship it would miss by a pixel or two
+      const t = s.kind !== 'missile' ? null : s.fromP ? foe : decoy ?? (cloakT > 0 ? null : me);
+      if (t) { const d = Math.hypot(t.x - s.x, t.y - s.y) || 1, sp = Math.hypot(s.vx, s.vy); if (d < (s.fromP ? FOE_R : MY_R) + MISSILE_NUDGE) { s.vx = ((t.x - s.x) / d) * sp; s.vy = ((t.y - s.y) / d) * sp; } }
+    }
     else if (s.kind === 'mine') { s.vx *= 1 - 2 * dt; s.vy *= 1 - 2 * dt; }
     else if (s.kind === 'cluster' && s.t >= s.life) {
       const a0 = Math.atan2(s.vy, s.vx);
@@ -389,7 +401,7 @@ function stepShots(dt: number) {
     if (!s.fromP && decoy && Math.hypot(decoy.x - s.x, decoy.y - s.y) < MY_R) { popDecoy(); if (boom) hit(); else { puff(s.x, s.y, 4, w.color); end(); } continue; }
     if (s.fromP) {
       if (foe && Math.hypot(foe.x - s.x, foe.y - s.y) < FOE_R) { if (boom) hit(); else { strike(true, s.w, s.dmg); puff(s.x, s.y, 4, w.color); end(); } }
-    } else if (!ending && Math.hypot(me.x - s.x, me.y - s.y) < MY_R) { if (boom) hit(); else { strike(false, s.w, s.dmg); puff(s.x, s.y, 4, w.color); end(); } }
+    } else if (!ending && phaseT <= 0 && Math.hypot(me.x - s.x, me.y - s.y) < MY_R) { if (boom) hit(); else { strike(false, s.w, s.dmg); puff(s.x, s.y, 4, w.color); end(); } }
   }
   // (a missile that runs out of fuel goes off where it is)
   for (const s of shots) if (s.t >= s.life && s.t < s.life + 1 && (s.kind === 'missile' || s.kind === 'homing' || s.kind === 'torpedo')) puff(s.x, s.y, 5, PAL.s, 25);
@@ -548,8 +560,8 @@ export const battleMode: Mode = {
     if (shOn) { shUpT += dt; shDownT = 0; } else shDownT += dt;
     perfectT -= dt;
     // the maneuver device recharges (a cloak only once it is off again); a decoy fades; the enemy keeps track of you
-    boostT -= dt; cloakT -= dt;
-    if (st.gadget && cloakT <= 0) gadE = Math.min(1, gadE + dt / gadgetCharge(st, st.gadget));
+    boostT -= dt; cloakT -= dt; phaseT -= dt;
+    if (st.gadget && cloakT <= 0 && phaseT <= 0) gadE = Math.min(1, gadE + dt / gadgetCharge(st, st.gadget));
     if (decoy && (decoy.t -= dt) <= 0) decoy = null;
     for (const q of rings) q.t += dt;
     rings = rings.filter((q) => q.t < 0.35);
@@ -775,7 +787,7 @@ export const battleMode: Mode = {
       const mx = R(me.x), my = R(me.y);
       // the drive charging to warp out: a ring that closes on the ship, over and over, quicker each time
       if (warpT >= 0) { const beat = 1.2 - 0.08 * warpT, ph = (warpT % beat) / beat; ring(mx, my, R(16 - 9 * ph), ph > 0.8 ? PAL.w : PAL.a); }
-      icon(cloakT > 0 ? ghost(shipFacingSmall(me.angle)) : shipFacingSmall(me.angle), me.x, me.y);
+      icon(cloakT > 0 || (phaseT > 0 && Math.floor(time * 14) % 2) ? ghost(shipFacingSmall(me.angle)) : shipFacingSmall(me.angle), me.x, me.y);
       if (shOn) ring(mx, my, 9, shUpT <= PERFECT && perfectOK ? PAL.w : PAL.a);
       if (perfectT > 0) { ring(mx, my, R(9 + (0.7 - perfectT) * 24), PAL.w); text('PERFECT!', Math.max(f.x0 + 26, Math.min(f.x1 - 26, mx)), Math.max(f.y0 + 1, my - 18), PAL.w, 1, true); }
       if (pBurn > 0) for (let i = 0; i < 4; i++) rect(mx + (Math.random() - 0.5) * 9, my + (Math.random() - 0.5) * 9, 1, 2, Math.random() < 0.5 ? PAL.o : PAL.y);
@@ -798,7 +810,7 @@ export const battleMode: Mode = {
     { const sx = slim ? 3 : 75, sy = slim ? 13 : 3;
       text('SHIELD', sx, sy, shOn ? PAL.a : shLock ? PAL.d : PAL.s); bar(sx + 38, sy, 26, 6, shE, shLock ? PAL.d : PAL.a, PAL.k);
       // the maneuver device, if one is fitted: its charge (or, cloaked, how much longer the cloak holds)
-      if (st.gadget) { const on = cloakT > 0, lit = on || gadE >= 1; text(GADGETS[st.gadget].short, sx + 70, sy, on ? PAL.w : lit ? PAL.l : PAL.d); bar(sx + 102, sy, 20, 6, on ? cloakT / CLOAK_TIME : gadE, on ? PAL.w : lit ? PAL.l : PAL.d, PAL.k); } }
+      if (st.gadget) { const on = cloakT > 0 || phaseT > 0, lit = on || gadE >= 1; text(GADGETS[st.gadget].short, sx + 70, sy, on ? PAL.w : lit ? PAL.l : PAL.d); bar(sx + 102, sy, 20, 6, phaseT > 0 ? phaseT / PHASE_TIME : on ? cloakT / CLOAK_TIME : gadE, on ? PAL.w : lit ? PAL.l : PAL.d, PAL.k); } }
     if (button(W - 30, 1, 28, 10, 'SHIP')) push(shipScreen());
     { const bw = slim ? 34 : 40, bx = W - 34 - bw;
       text('ENEMY', bx - 33, 3, PAL.o); bar(bx, 3, bw, 6, p ? p.hp / p.full : 0, PAL.r, PAL.k); }

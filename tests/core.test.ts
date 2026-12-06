@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { genGalaxy, genSystem, genTerrain, genPlanetMap, siteAt, siteDef, siteFromKey, defaultCell, BASE_JUMP, JUMP_PER_ENGINE, T, TW, TH, MW, MH, REGION, SEA_ROW, SURFACE_Y, tempAt, isSolid, stationPrices, PlanetDef, Site } from '../src/gen';
+import { genGalaxy, genSystem, genTerrain, genPlanetMap, siteAt, siteDef, cityAt, siteFromKey, defaultCell, BASE_JUMP, JUMP_PER_ENGINE, T, TW, TH, MW, MH, REGION, SEA_ROW, SURFACE_Y, tempAt, isSolid, stationPrices, PlanetDef, Site } from '../src/gen';
 import { newGame, addCargo, cargoCap, cargoUsed, planetSave, checkObjective, upgradeCost, suitRange, jetBurn, maxFuel, o2Cap, drillSpeed, zapper, weaponBays, shieldTime, shieldRecharge, launcherCharge, ammoOf, fixLoadout, gadgetCharge, launcherRecoil , SHIP_JOBS, postedExplorer, explorerOf } from '../src/state';
 import { PartId, WEAPONS, WEAPON_IDS, GUN_IDS, AMMO_IDS, AUGMENTS, AUG_IDS, GADGETS, GADGET_IDS } from '../src/data';
 import { colonyInfo, colonyStep, colonyCatchUp } from '../src/colony';
@@ -537,5 +537,34 @@ describe('the explorer', () => {
     expect(explorerOf(st)).toBe(st.crew[0]);
     st.explorer = undefined;
     expect(explorerOf(st)).toBe(st.crew[1]);
+  });
+});
+
+describe('rare finds', () => {
+  const gal = genGalaxy('TEST-1');
+  const worlds = gal.slice(0, 12).flatMap((d) => genSystem(d).planets.filter((p) => p.landable));
+  test('alien cities are rare, and each has exactly one vault', () => {
+    let seen = 0;
+    for (const p of worlds.slice(0, 6)) {
+      const found: [number, number][] = [];
+      for (let cy = 0; cy < MH; cy++) for (let cx = 0; cx < MW; cx++) if (cityAt(p, cx, cy)) found.push([cx, cy]);
+      expect(found.length).toBeLessThan(MW * MH * 0.006);
+      for (const [cx, cy] of found.slice(0, 4)) {
+        const site = siteAt(p, cx, cy)!;
+        expect(site.city).toBe(cityAt(p, cx, cy));
+        const { tiles } = genTerrain(siteDef(p, site));
+        expect(Array.from(tiles).filter((t) => t === T.VAULT).length).toBe(1);
+        seen++;
+      }
+    }
+    expect(seen).toBeGreaterThan(3);
+    // and nowhere else
+    const p = worlds[0], plain = siteAt(p, 5, 30) ?? siteAt(p, 60, 30)!;
+    if (!plain.city) expect(Array.from(genTerrain(siteDef(p, plain)).tiles).includes(T.VAULT)).toBe(false);
+  });
+  test('giant worms live only in harsh worlds, and never in the home system', () => {
+    expect(genSystem(gal[0]).planets.every((p) => !p.worms)).toBe(true);
+    expect(worlds.filter((p) => p.type === 'garden' || p.type === 'toxic').every((p) => !p.worms)).toBe(true);
+    expect(worlds.some((p) => p.worms > 0)).toBe(true);
   });
 });
