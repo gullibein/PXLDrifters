@@ -40,7 +40,7 @@ const remember = () => { try { localStorage.setItem(KEY, JSON.stringify({ index,
 
 function sound(): AudioContext {
   if (!ctx) {
-    ctx = new AudioContext();
+    ctx = new AudioContext({ latencyHint: 'playback' }); // (unbroken sound matters here, a quick answer does not)
     // (the game keeps its music under its sound effects; here it is all there is, so it is turned up, with a
     // limiter after it so that the loudest moment of the loudest piece cannot clip)
     const limit = ctx.createDynamicsCompressor();

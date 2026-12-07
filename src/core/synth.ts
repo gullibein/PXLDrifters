@@ -177,8 +177,7 @@ function driveCurve(drive: number): Float32Array<ArrayBuffer> | null {
 }
 
 /**
- * Play a song. `live` is for the studio: every track gets every effect and a level meter, so that anything can be
- * turned up while it plays.
+ * Play a song. `live` is for the studio: every track gets a level meter, and the music keeps note of where it is.
  */
 export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, live = false) {
   const master = ctx.createGain();
@@ -202,50 +201,60 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
   const set = (p: AudioParam, v: number, now: number, first: boolean) => { if (first) p.value = v; else p.setTargetAtTime(v, now, 0.03); };
 
   // ---- a track's channel strip
-  // (In the game and the jukebox a strip is made of only the effects its track uses, to spare the machine; in the
-  // studio every strip has all of them, so that any knob can be turned up while the music plays. Either way the
-  // sound is the same.)
-  function makeStrip(m0: Strip) {
-    const need = (used: boolean) => live || used;
-    const input = ctx.createGain(), running: OscillatorNode[] = [];
+  // (A strip is made of only the effects its track uses, to spare the machine: each one is added to the chain the
+  // first time its knob is turned up, and then stays.)
+  function makeStrip() {
+    const input = ctx.createGain(), fader = ctx.createGain(), running: OscillatorNode[] = [];
     // (everything in a strip is in stereo, so that a note sounds as loud whether or not it has been moved to one side)
     input.channelCount = 2; input.channelCountMode = 'explicit';
-    let last: AudioNode = input;
-    const link = <T extends AudioNode>(n: T): T => { last.connect(n); last = n; return n; };
     const lfo = (rate: number, depth: number, to: AudioParam) => {
       const o = ctx.createOscillator(), by = ctx.createGain();
       o.frequency.value = rate; by.gain.value = depth; o.connect(by); by.connect(to); o.start(); running.push(o);
       return { o, by, rate };
     };
-    const f1 = need(m0.fType !== 'none') ? link(ctx.createBiquadFilter()) : null;
-    const f2 = need(m0.fType !== 'none' && m0.smooth > 0) ? link(ctx.createBiquadFilter()) : null;
-    const sweep = f1 ? lfo(m0.rate, 0, f1.frequency) : null;
-    const shaper = need(m0.drive > 0) ? link(ctx.createWaveShaper()) : null;
-    let fx: AudioWorkletNode | null = null;
-    if (ready.get(ctx) && need(usesFx(m0))) { try { fx = link(new AudioWorkletNode(ctx, 'track-fx', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] })); } catch { fx = null; } }
-    // a worn tape: the pitch wanders slowly (two slow drifts that never line up) and shivers a little
-    const tape = need(m0.wow > 0 || m0.flutter > 0) ? link(ctx.createDelay(0.5)) : null;
-    const reels = tape ? [0.37, 0.83, 6.3].map((rate) => lfo(rate, 0, tape.delayTime)) : [];
-    // a chorus: the sound again a moment later, drifting a little in pitch, on top of itself
-    let chorus: GainNode | null = null;
-    if (need(m0.chorus > 0)) {
-      const d = ctx.createDelay(0.1), sum = ctx.createGain();
-      chorus = ctx.createGain(); d.delayTime.value = 0.019; lfo(0.6, 0.004, d.delayTime);
-      last.connect(d); d.connect(chorus); chorus.connect(sum); link(sum);
-    }
-    const pan = need(m0.pan !== 0 || m0.spin > 0) ? link(ctx.createStereoPanner()) : null;
-    const spin = pan ? lfo(m0.spinRate, 0, pan.pan) : null;
-    const fader = link(ctx.createGain());
+    type Lfo = ReturnType<typeof lfo>;
+    let f1: BiquadFilterNode | null = null, f2: BiquadFilterNode | null = null, sweep: Lfo | null = null;
+    let shaper: WaveShaperNode | null = null, fx: AudioWorkletNode | null = null, noFx = false;
+    let tape: DelayNode | null = null, reels: Lfo[] = [];
+    let chorus: { d: DelayNode; g: GainNode; sum: GainNode } | null = null;
+    let pan: StereoPannerNode | null = null, spin: Lfo | null = null;
     const dry = ctx.createGain(), toEcho = ctx.createGain(), toReverb = ctx.createGain();
     fader.connect(dry); fader.connect(toEcho); fader.connect(toReverb);
     dry.connect(master); toEcho.connect(delay); toReverb.connect(reverb);
     const meter = live ? (ctx as AudioContext).createAnalyser() : null;
     if (meter) { meter.fftSize = 512; fader.connect(meter); }
-    if (shaper) shaper.oversample = '2x';
+    input.connect(fader);
+    /** make whatever this setting of the strip needs and the chain does not have yet; true if something was added */
+    function grow(m: Strip): boolean {
+      let grew = false;
+      const add = <T>(have: T | null, used: boolean, make: () => T): T | null => { if (have || !used) return have; grew = true; return make(); };
+      f1 = add(f1, m.fType !== 'none', () => { const f = ctx.createBiquadFilter(); sweep = lfo(m.rate, 0, f.frequency); return f; });
+      f2 = add(f2, m.fType !== 'none' && m.smooth > 0, () => ctx.createBiquadFilter());
+      shaper = add(shaper, m.drive > 0, () => { const w = ctx.createWaveShaper(); w.oversample = '2x'; return w; });
+      if (!fx && !noFx && usesFx(m) && ready.get(ctx)) {
+        try { fx = new AudioWorkletNode(ctx, 'track-fx', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] }); grew = true; } catch { noFx = true; }
+      }
+      // a worn tape: the pitch wanders slowly (two slow drifts that never line up) and shivers a little
+      tape = add(tape, m.wow > 0 || m.flutter > 0, () => { const d = ctx.createDelay(0.5); reels = [0.37, 0.83, 6.3].map((rate) => lfo(rate, 0, d.delayTime)); return d; });
+      // a chorus: the sound again a moment later, drifting a little in pitch, on top of itself
+      chorus = add(chorus, m.chorus > 0, () => { const d = ctx.createDelay(0.1); d.delayTime.value = 0.019; lfo(0.6, 0.004, d.delayTime); return { d, g: ctx.createGain(), sum: ctx.createGain() }; });
+      pan = add(pan, m.pan !== 0 || m.spin > 0, () => { const p = ctx.createStereoPanner(); spin = lfo(m.spinRate, 0, p.pan); return p; });
+      return grew;
+    }
+    /** join the chain up again, from the notes to the fader, through everything there is */
+    function wire() {
+      let last: AudioNode = input;
+      for (const n of [input, f1, f2, shaper, fx, tape, chorus?.d, chorus?.g, chorus?.sum, pan]) n?.disconnect();
+      const link = (n: AudioNode | null) => { if (n) { last.connect(n); last = n; } };
+      link(f1); link(f2); link(shaper); link(fx); link(tape);
+      if (chorus) { last.connect(chorus.d); chorus.d.connect(chorus.g); chorus.g.connect(chorus.sum); link(chorus.sum); }
+      link(pan); last.connect(fader);
+    }
     let drive = -1;
     return {
       input, meter,
       apply(m: Strip, loud: boolean, now: number, first: boolean) {
+        if (grow(m)) { wire(); first = true; } // (what is new is set at once, not slid to)
         const lp = m.fType !== 'none';
         if (f1) {
           f1.type = lp ? m.fType as BiquadFilterType : 'allpass';
@@ -265,7 +274,7 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
           reels.forEach((r, i) => set(r.by.gain, depths[i], now, first));
           set(tape.delayTime, depths[0] + depths[1] + depths[2] + (m.wow || m.flutter ? 0.001 : 0), now, first);
         }
-        if (chorus) set(chorus.gain, m.chorus, now, first);
+        if (chorus) set(chorus.g.gain, m.chorus, now, first);
         if (pan) set(pan.pan, clamp(m.pan, -1, 1), now, first);
         if (spin) { set(spin.by.gain, m.spin, now, first); set(spin.o.frequency, m.spinRate, now, first); }
         set(fader.gain, loud ? m.vol : 0, now, first);
@@ -292,7 +301,7 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
     const solo = song.tracks.some((t) => t.solo);
     for (const tr of song.tracks) {
       let s = strips.get(tr), fresh = first;
-      if (!s) { s = makeStrip(tr.mix); strips.set(tr, s); fresh = true; }
+      if (!s) { s = makeStrip(); strips.set(tr, s); fresh = true; }
       s.apply(tr.mix, !tr.mute && (!solo || tr.solo), now, fresh);
     }
     for (const [tr, s] of strips) if (!song.tracks.includes(tr)) { s.stop(); strips.delete(tr); }
@@ -459,8 +468,8 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
       for (let t = 0; t < seconds; t += song.step) playStep(t);
     },
     /** where the music has got to (studio only): the part of the round, the chord, and the step in it; null before the first note */
-    where() {
-      const now = ctx.currentTime;
+    where(lag = 0) {
+      const now = ctx.currentTime - lag;
       let m = null;
       for (const k of marks) { if (k.t > now) break; m = k; }
       return m && on ? { section: m.section, step: m.step, chord: m.section % Math.max(1, song.chords.length), part: m.section % Math.max(1, song.sections) } : null;

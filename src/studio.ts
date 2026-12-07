@@ -4,7 +4,7 @@
 import { makeMusic, prepare, type Song, type Track, type Wave, type FType, type Mode, type Note, type Group } from './core/synth';
 import { SONGS, SOUNDS, allSongs, builtIn, saveSong, forgetSong, savedSongs, tidy, voice, rule, strip } from './core/songs';
 
-const AHEAD = 0.35; // seconds of notes kept scheduled (little, so that a change is heard at once)
+const AHEAD = 0.7; // seconds of notes kept scheduled: little enough that a change to a rule is soon heard, enough that a busy page does not make the music stumble
 const KEY = 'pxldrifters-studio';
 const $ = (id: string) => document.getElementById(id)!;
 type Kid = Node | string | null | false | undefined;
@@ -57,7 +57,8 @@ let noWorklet = false; // this browser will not run the bit crusher and the grai
 /** the sound output and the player for the song (made at the first click: a browser will not make sound before one) */
 function ensure(): Promise<void> {
   if (!starting) starting = (async () => {
-    ctx = new AudioContext();
+    // (asked to favour unbroken sound over a quick answer: a slow machine then has more time for each piece of sound)
+    ctx = new AudioContext({ latencyHint: 'playback' });
     const limit = ctx.createDynamicsCompressor();
     limit.threshold.value = -3; limit.knee.value = 0; limit.ratio.value = 20; limit.attack.value = 0.003; limit.release.value = 0.1;
     out = ctx.createGain(); scope = ctx.createAnalyser(); scope.fftSize = 1024;
@@ -698,30 +699,35 @@ function drawChords() {
 function drawAll() { drawDeck(); drawPicker(); drawStatus(); drawSong(); drawTracks(); drawEditor(); drawChords(); }
 
 // ---------------------------------------------------------------- what moves while it plays
-function frame() {
+let frames = 0, quietAt = 0, posText = '';
+function frame(t: number) {
   requestAnimationFrame(frame);
   if (needApply) { needApply = false; cur?.apply(); }
-  const w = playing ? cur?.where() ?? null : null;
-  $('pos').textContent = w ? 'PART ' + (w.part + 1) + '  CHORD ' + (w.chord + 1) + '  STEP ' + String(w.step + 1).padStart(2, ' ') : '';
+  if (playing) quietAt = t + 2500; // (after STOP the meters are watched a little longer, while the sound dies away)
+  const w = playing && ctx ? cur?.where(ctx.outputLatency || 0) ?? null : null;
+  const text = w ? 'PART ' + (w.part + 1) + '  CHORD ' + (w.chord + 1) + '  STEP ' + String(w.step + 1).padStart(2, ' ') : '';
+  if (text !== posText) $('pos').textContent = posText = text;
   const part = w ? w.part : -1, chord = w ? w.chord : -1, step = w ? w.step : -1;
   if (part !== shown.part) heads.forEach((e, i) => e.classList.toggle('now', i === part));
   if (chord !== shown.chord) chordRows.forEach((e, i) => e.classList.toggle('now', i === chord));
   if (step !== shown.step || part !== shown.part) {
-    const t = track(), L = patCells.length, at = w && t && t.arr[part] === 'x' && L ? step % L : -1;
+    const tr = track(), L = patCells.length, at = w && tr && tr.arr[part] === 'x' && L ? step % L : -1;
     patCells.forEach((e, i) => e.classList.toggle('now', i === at));
   }
   shown = { part, chord, step };
-  if (cur) song.tracks.forEach((t, i) => { const m = meters[i]; if (m) m.style.width = Math.min(100, Math.sqrt(cur!.level(t)) * 160) + '%'; });
-  // the sound as a picture, as on an oscilloscope
+  // the meters and the picture of the sound are drawn only every third frame, and not at all when there is nothing to show
+  if (++frames % 3 || t > quietAt + 200) return;
+  const live = t < quietAt;
+  if (cur) song.tracks.forEach((tr, i) => { const m = meters[i]; if (m) m.style.width = (live ? Math.min(100, Math.sqrt(cur!.level(tr)) * 160) : 0) + '%'; });
   const sc = $('scope') as HTMLCanvasElement, g = sc.getContext('2d')!;
   g.clearRect(0, 0, 64, 16);
   g.fillStyle = COL.green;
-  if (scope && playing) {
-    const d = new Float32Array(1024);
-    scope.getFloatTimeDomainData(d);
-    for (let x = 0; x < 64; x++) g.fillRect(x, clamp(Math.round(8 - d[x * 16] * 14), 0, 15), 1, 1);
+  if (scope && live) {
+    scope.getFloatTimeDomainData(scopeData);
+    for (let x = 0; x < 64; x++) g.fillRect(x, clamp(Math.round(8 - scopeData[x * 16] * 14), 0, 15), 1, 1);
   } else g.fillRect(0, 8, 64, 1);
 }
+const scopeData = new Float32Array(1024);
 
 // ---------------------------------------------------------------- buttons and keys
 $('play').onclick = () => (playing ? stop() : void play());
