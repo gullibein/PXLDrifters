@@ -69,14 +69,21 @@ prices, a battle bar on two rows.
 - `src/modes/` — one file per way of playing: `space`, `descent` (choosing a landing site),
   `planet`, `battle` (the battlefield a fight is fought on), `station`, plus shared `screens`
   (dialogs, star map, the Ship Control Panel) and `pause` (the pause screen, the help and the tips).
-- `src/core/music.ts` — the music, made as it plays by a small step sequencer on WebAudio (no sound files). There
-  are four calm pieces for flying through space, orbiting, the landing map and stations (and the title screen), each
-  with its own instruments, key and pace: DRIFT (slow chords in D minor, a soft sequencer line, far-off bells),
-  DEEP FIELD (dark and very slow: hollow chords, sonar pings, something calling a long way off), STARLANES (on the
-  move: a pulsing bass, a square-wave arpeggio and a tune over the top) and NEBULA (bright: a rolling harp in
-  six-eight time, glass bells, soft strings). The **MUSIC list on the title screen** picks the one that plays: the
-  ticked piece is playing, ticking another changes to it at once, and unticking turns the music off. The choice is
-  kept between visits. Fights and planets are silent for now. The music fades out and in as the screen changes.
+- `src/core/synth.ts` — the music, made as it plays by a small step sequencer on WebAudio (no sound files): the
+  instruments, the sequencer and sixteen pieces, all balanced to the same loudness.
+  - Space, orbit and stations: DRIFT, DEEP FIELD, STARLANES, NEBULA.
+  - Battle: RED ALERT (driving), DOGFIGHT (fast, arcade-like), IRON TIDE (a heavy march), LAST STAND (urgent, in seven).
+  - A peaceful planet: MEADOW, TIDEPOOLS, DUNE WALK, FIRST LIGHT.
+  - Dark or unknown ground: THE DEEP, OLD SECRETS. Immediate danger: HUNTED, RUN!
+- `src/core/music.ts` — the game's side of it. So far the game plays only the four calm pieces (title, space, orbit,
+  the landing map, stations): the **MUSIC list on the title screen** picks one (the ticked piece is playing, ticking
+  another changes to it at once, unticking turns the music off), and the choice is kept between visits. Fights and
+  planets are still silent in the game; their pieces are there to be listened to and chosen from.
+- `jukebox.html`, `src/jukebox.ts` — **the jukebox**: a page of its own (built to `dist/jukebox.html`, one file,
+  and published beside the game at `/jukebox.html`) that plays any of the sixteen pieces and keeps playing while
+  its tab or window is in the background (its clock is a worker, and notes are scheduled eight seconds ahead).
+  PLAY ALL gives each piece five minutes, fades it out, goes on to the next, and starts again after the last
+  (`?slot=60` in the address changes the five minutes to that many seconds).
 - The words are set in MICRO, a 3x5 pixel font with square corners (53 letters to a line in the narrow view); the
   older 5x7 font is kept for the big letters of the title.
 - `src/art.ts`, `src/core/gfx.ts` — every sprite, tile and the font are drawn in code from one
