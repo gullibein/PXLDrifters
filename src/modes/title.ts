@@ -1,7 +1,8 @@
 // Title screen: continue, or start a new seeded universe.
-import { view, rect, text, wrap, bigText, button, draw, ui, PAL, LH } from '../core/gfx';
+import { view, rect, text, wrap, bigText, button, outline, draw, ui, PAL, LH } from '../core/gfx';
 import { setTouchBtns } from '../core/input';
-import { sfx } from '../core/audio';
+import { sfx, audio, saveSettings } from '../core/audio';
+import { TRACKS } from '../core/music';
 import { hash2 } from '../core/rng';
 import { game, Mode, setRoot, startGame, save, push, toast } from '../game';
 import { startBattle } from './battle';
@@ -124,5 +125,25 @@ export const titleMode: Mode = {
     if (button(W / 2 - 60, y, 120, 15, 'RANDOM BATTLE', { color: PAL.a })) { sfx('good'); confirmNew = false; randomBattle(); }
     const foot = wrap('EVERY NEW GAME IS A NEW PROCEDURAL GALAXY', W - 8).concat('KEYBOARD + MOUSE, OR TOUCH');
     foot.forEach((l, i) => text(l, W / 2, H - 3 - (foot.length - i) * (LH + 1), PAL.d, 1));
+    // the pieces of music to choose from: the ticked one is the one that plays (beside the buttons on a wide
+    // screen, under them on a narrow one)
+    {
+      const wide = W >= 300, x = wide ? W / 2 + 68 : W / 2 - 60, w = wide ? Math.min(86, W - x - 4) : 120;
+      let ly = wide ? (tight ? 100 : 104) : y + step + 3;
+      text('MUSIC', x + w / 2, ly, PAL.a, 1);
+      ly += LH + 2;
+      TRACKS.forEach((name, i) => {
+        const on = audio.music && audio.track === i;
+        if (button(x, ly, w, 11, '', { on })) {
+          // (picking the piece that is playing turns the music off; any other pick plays that piece)
+          if (on) audio.music = false; else { audio.track = i; audio.music = true; }
+          saveSettings(); sfx('ui');
+        }
+        rect(x + 3, ly + 2, 7, 7, PAL.e); outline(x + 3, ly + 2, 7, 7, on ? PAL.a : PAL.c);
+        if (on) for (const [dx, dy] of [[4, 5], [5, 6], [6, 5], [7, 4], [8, 3]]) rect(x + dx, ly + dy, 1, 1, PAL.l);
+        text(name, x + 14, ly + 2, on ? PAL.w : PAL.s);
+        ly += 12;
+      });
+    }
   },
 };

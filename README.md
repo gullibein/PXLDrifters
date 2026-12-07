@@ -69,10 +69,14 @@ prices, a battle bar on two rows.
 - `src/modes/` — one file per way of playing: `space`, `descent` (choosing a landing site),
   `planet`, `battle` (the battlefield a fight is fought on), `station`, plus shared `screens`
   (dialogs, star map, the Ship Control Panel) and `pause` (the pause screen, the help and the tips).
-- `src/core/music.ts` — the music, made as it plays by a small step sequencer on WebAudio (no sound files). So far
-  there is one piece, calm and wide, for flying through space, orbiting, the landing map and stations (and the title
-  screen): slow chords, a soft sequencer line, far-off bells, a long echo and a big room. Fights and planets are
-  silent for now. It fades out and in as the screen changes.
+- `src/core/music.ts` — the music, made as it plays by a small step sequencer on WebAudio (no sound files). There
+  are four calm pieces for flying through space, orbiting, the landing map and stations (and the title screen), each
+  with its own instruments, key and pace: DRIFT (slow chords in D minor, a soft sequencer line, far-off bells),
+  DEEP FIELD (dark and very slow: hollow chords, sonar pings, something calling a long way off), STARLANES (on the
+  move: a pulsing bass, a square-wave arpeggio and a tune over the top) and NEBULA (bright: a rolling harp in
+  six-eight time, glass bells, soft strings). The **MUSIC list on the title screen** picks the one that plays: the
+  ticked piece is playing, ticking another changes to it at once, and unticking turns the music off. The choice is
+  kept between visits. Fights and planets are silent for now. The music fades out and in as the screen changes.
 - The words are set in MICRO, a 3x5 pixel font with square corners (53 letters to a line in the narrow view); the
   older 5x7 font is kept for the big letters of the title.
 - `src/art.ts`, `src/core/gfx.ts` — every sprite, tile and the font are drawn in code from one
@@ -136,5 +140,5 @@ turn into free upgrades; objectives; autosave.
 Simplified on purpose: one galaxy (not several); no boarding parties; weather is calm/storm cycles; crew have skills and levels but
 no traits, relationships or dialogue; one faction of pirates.
 
-Not started: factions and quests, crafting and research trees, music, underground colony
+Not started: factions and quests, crafting and research trees, music for fights and planets, underground colony
 automation beyond the mining rig, multiplayer.

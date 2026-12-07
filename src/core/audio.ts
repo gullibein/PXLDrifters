@@ -1,12 +1,13 @@
 // Tiny chiptune-style sound effects synthesised with WebAudio (no asset files).
 let ac: AudioContext | null = null;
 /** What the player has switched on and off (kept between visits, apart from the saved game). */
-export const audio = { muted: false, music: true };
+export const audio = { muted: false, music: true, track: 0 }; // (track: which piece of music plays, see music.ts)
 const SETTINGS_KEY = 'pxldrifters-settings';
 try {
   const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}');
   audio.muted = !!s.muted;
   audio.music = s.music !== false;
+  audio.track = +s.track || 0;
 } catch { /* no browser storage: the settings last for this visit */ }
 export function saveSettings() {
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(audio)); } catch { /* as above */ }
