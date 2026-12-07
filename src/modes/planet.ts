@@ -1,6 +1,6 @@
 // Mode C: side-view planet surface. One of the crew flies the lander down and sets it on the ground, then
 // steps out to walk, jetpack, dig for minerals, meet the locals, and build + run a colony. The cross-section shows the base above and the tunnels below.
-import { g, ui as gui, view, rect, wrap, text, textW, panel, button, bar, draw, outline, hover, clicked, narrow, PAL } from '../core/gfx';
+import { g, ui as gui, view, rect, wrap, text, textW, panel, button, bar, draw, outline, hover, clicked, narrow, PAL, LH } from '../core/gfx';
 import { down, pressed, setTouchBtns, touch, gest } from '../core/input';
 import { sfx } from '../core/audio';
 import { RNG, hash2 } from '../core/rng';
@@ -431,6 +431,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
 
   const self: Mode = {
     canPause: () => ui === 'none',
+    music: '',
     get help() { return ld ? 'landing' : 'planet'; },
     update(dt) {
       st.time += dt; time += dt;
@@ -970,12 +971,12 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         if (ld) {
           const sp = Math.round(Math.hypot(ld.vx, ld.vy)), c = Math.round(ld.x / 8);
           const alt = Math.max(0, Math.round((Math.min(topRow(c), topRow(c + 1)) * 8 - (ld.y + LANDER_H)) / 4));
-          text('FUEL', 3, 3, ld.fuel < 20 && Math.floor(time * 4) % 2 ? PAL.r : PAL.o); bar(29, 3, 30, 6, ld.fuel / 100, ld.fuel < 20 ? PAL.r : PAL.o);
+          text('FUEL', 26, 3, ld.fuel < 20 && Math.floor(time * 4) % 2 ? PAL.r : PAL.o, 2); bar(29, 3, 30, 6, ld.fuel / 100, ld.fuel < 20 ? PAL.r : PAL.o);
           text(`SPEED ${sp}`, 66, 3, sp <= SOFT ? PAL.l : sp <= HARD ? PAL.y : PAL.r);
           text(`ALT ${alt}M`, W - 3, 3, PAL.w, 2);
           const how = touch.on ? ['HOLD A FINGER DOWN: ENGINE', 'SLIDE IT SIDEWAYS: SIDE JETS'] : [];
           const tips = (ld.sat ? [touch.on ? 'HOLD A FINGER DOWN TO TAKE OFF' : 'HOLD W TO TAKE OFF'] : ld.up ? how.concat('CLIMB TO THE TOP OF THE SKY') : how.concat('SET DOWN GENTLY ON LEVEL GROUND')).flatMap((l) => wrap(l, W - 8));
-          tips.forEach((l, i) => text(l, W / 2, H - 4 - (tips.length - i) * 10, PAL.w, 1, true));
+          tips.forEach((l, i) => text(l, W / 2, H - 4 - (tips.length - i) * (LH + 1), PAL.w, 1, true));
           // (still on the ground: the explorer can get back out)
           if (ld.sat) { const label = touch.on ? 'STEP OUT' : 'E: STEP OUT', bw = textW(label) + 10; if (button(W / 2 - bw / 2, H / 2 + 20, bw, 13, label)) wantUse = true; }
         } else text(who.name + ' STEPS OUT', W / 2, 3, PAL.w, 1);
@@ -989,8 +990,8 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       const bw = slim ? 16 : 20, o2x = 15 + bw, jx = o2x + (slim ? 39 : 40);
       text('{', 3, 3, PAL.r); bar(11, 3, bw, 6, pl.hp / 100, pl.hp < 35 ? PAL.r : PAL.g);
       if (breathable && pl.o2 >= o2Cap(st) - 0.01) text('AIR OK', o2x, 3, PAL.l);
-      else { text('O2', o2x, 3, PAL.a); bar(o2x + 14, 3, bw, 6, pl.o2 / o2Cap(st), pl.o2 < o2Cap(st) * 0.25 ? PAL.r : PAL.a); }
-      text('JET', jx, 3, pl.jet < 20 && Math.floor(time * 4) % 2 ? PAL.r : PAL.o); bar(jx + 20, 3, bw, 6, pl.jet / 100, pl.jet < 20 ? PAL.r : PAL.o);
+      else { text('O2', o2x + 11, 3, PAL.a, 2); bar(o2x + 14, 3, bw, 6, pl.o2 / o2Cap(st), pl.o2 < o2Cap(st) * 0.25 ? PAL.r : PAL.a); }
+      text('JET', jx + 17, 3, pl.jet < 20 && Math.floor(time * 4) % 2 ? PAL.r : PAL.o, 2); bar(jx + 20, 3, bw, 6, pl.jet / 100, pl.jet < 20 ? PAL.r : PAL.o);
       text(`PACK ${packN()}/${packCap(st)}`, slim ? 3 : 121, row2, packN() >= packCap(st) ? PAL.y : PAL.w);
       // thermometer: red = too hot for the suit, blue = too cold, yellow = getting close
       const [coldLim, hotLim] = suitRange(st);
@@ -1023,11 +1024,11 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         // arrival: just where you are, plus anything that will hurt. The rest is behind the INFO button.
         const notes: [string, string][] = [[placeName, PAL.w], ...dangers()];
         let by = hudBottom + 14;
-        for (const [msg, colr] of notes) for (const line of wrap(msg, W - 10)) { text(line, W / 2, by, colr, 1, true); by += 10; }
+        for (const [msg, colr] of notes) for (const line of wrap(msg, W - 10)) { text(line, W / 2, by, colr, 1, true); by += LH + 1; }
         // how to move is spelled out on a first landing only, and only for fingers: which key does what is in the help
         if (st.stats.landings <= 1) {
           const help = controlTips().flatMap((l) => wrap(l, W - 8));
-          help.forEach((l, i) => text(l, W / 2, H - 4 - (help.length - i) * 10, PAL.w, 1, true));
+          help.forEach((l, i) => text(l, W / 2, H - 4 - (help.length - i) * (LH + 1), PAL.w, 1, true));
         }
       }
       if (ui === 'none') {
@@ -1041,11 +1042,11 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         // compact bar under the HUD so the building site stays visible; its cells shrink to fit a narrow view
         const n = STRUCT_IDS.length, bw = Math.min(34, Math.floor((W - 12) / n)), w = n * bw + 8, x = Math.floor((W - w) / 2), y = hudBottom + 2;
         const d = STRUCTS[STRUCT_IDS[buildSel]], ok = canAfford(d.cost), oneLine = textW(d.name) + textW(bagText(d.cost)) + 18 <= w;
-        const cost = oneLine ? [] : wrap(bagText(d.cost), w - 12), desc = wrap(d.desc, w - 12), iy = y + 14 + cost.length * 9;
-        panel(x, y, w, iy - y + 28 + desc.length * 9);
+        const cost = oneLine ? [] : wrap(bagText(d.cost), w - 12), desc = wrap(d.desc, w - 12), iy = y + 14 + cost.length * LH;
+        panel(x, y, w, iy - y + 28 + desc.length * LH);
         text(d.name, x + 6, y + 4, PAL.w);
         if (oneLine) text(bagText(d.cost), x + w - 6, y + 4, ok ? PAL.l : PAL.o, 2);
-        else cost.forEach((l, i) => text(l, x + 6, y + 13 + i * 9, ok ? PAL.l : PAL.o));
+        else cost.forEach((l, i) => text(l, x + 6, y + 13 + i * LH, ok ? PAL.l : PAL.o));
         STRUCT_IDS.forEach((s, i) => {
           const bx = x + 4 + i * bw, can = canAfford(STRUCTS[s].cost);
           if (hover(bx, iy, bw - 1, 24)) buildSel = i;
@@ -1056,7 +1057,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
           text(String(i + 1), bx + 2, iy + 1, PAL.y);
           if (clicked(bx, iy, bw - 1, 24)) build(s);
         });
-        desc.forEach((l, i) => text(l, x + 6, iy + 27 + i * 9, PAL.s));
+        desc.forEach((l, i) => text(l, x + 6, iy + 27 + i * LH, PAL.s));
       }
       if (ui === 'colony') drawColony(W, H);
       if (ui === 'info') drawInfo(W, H);
@@ -1096,7 +1097,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
     let ry = y + 32;
     // a paragraph of wrapped lines; stops at the bottom of the panel
     const para = (msg: string, colr: string, indent = 0) => {
-      for (const l of wrap(msg, inner - indent)) { if (ry + 7 > bottom) return; text(l, x + 6 + indent, ry, colr); ry += 9; }
+      for (const l of wrap(msg, inner - indent)) { if (ry + 7 > bottom) return; text(l, x + 6 + indent, ry, colr); ry += LH; }
     };
     if (infoTab === 0) {
       // ---- this place
@@ -1181,7 +1182,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
     gui.nav = true; // the base panel freezes the astronaut, so the arrows are free to pick buttons
     if (button(x + w - 44, y + 2, 42, 11, 'CLOSE')) ui = 'none';
     if (!ps.structs.length) {
-      wrap(touch.on ? 'NO BUILDINGS YET. BUILD A HABITAT FIRST.' : 'NO BUILDINGS YET. PRESS B AND BUILD A HABITAT.', inner).forEach((l, i) => text(l, x + 8, y + 22 + i * 9, PAL.w));
+      wrap(touch.on ? 'NO BUILDINGS YET. BUILD A HABITAT FIRST.' : 'NO BUILDINGS YET. PRESS B AND BUILD A HABITAT.', inner).forEach((l, i) => text(l, x + 8, y + 22 + i * LH, PAL.w));
       return;
     }
     let ry = y + 17;
@@ -1203,8 +1204,8 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
     const store = `STORE ${Math.floor(bagTotal(ps.store))}/${info.storeCap}: ` + (ores.length ? ores.map((r) => `${Math.floor(ps.store[r]!)} ${RES[r].short}`).join(', ') : 'NO ORE YET');
     const storeLines = wrap(store, inner);
     const maxLines = slim ? 3 : 2; // a narrow panel is tall: room for one more line
-    storeLines.slice(0, maxLines).forEach((l, i) => text(i === maxLines - 1 && storeLines.length > maxLines ? l.slice(0, -3) + '...' : l, x + 6, ry + i * 9, PAL.w));
-    ry += Math.min(maxLines, storeLines.length) * 9 + 1;
+    storeLines.slice(0, maxLines).forEach((l, i) => text(i === maxLines - 1 && storeLines.length > maxLines ? l.slice(0, -3) + '...' : l, x + 6, ry + i * LH, PAL.w));
+    ry += Math.min(maxLines, storeLines.length) * LH + 1;
     const half = Math.floor((inner - 4) / 2);
     if (button(x + 6, ry, slim ? inner : 86, 12, 'ORE > SHIP', { off: !ores.length })) {
       for (const r of ores) { const n = addCargo(st, r, Math.floor(ps.store[r]!)); ps.store[r] = ps.store[r]! - n; }
@@ -1220,7 +1221,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       }
     }
     ry += 16;
-    for (const l of wrap('CREW: SEND THEM TO THE BASE AND GIVE THEM A JOB', inner)) { text(l, x + 6, ry, PAL.s); ry += 9; }
+    for (const l of wrap('CREW: SEND THEM TO THE BASE AND GIVE THEM A JOB', inner)) { text(l, x + 6, ry, PAL.s); ry += LH; }
     ry += 1;
     const jobs: Struct[] = ps.structs.filter((s) => STRUCTS[s.type].skill);
     const pitch = slim ? 23 : 15;

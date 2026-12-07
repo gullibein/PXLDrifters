@@ -225,10 +225,12 @@ export function drawRot(img: HTMLCanvasElement, x: number, y: number, ang: numbe
   g.drawImage(r, Math.round(x - r.width / 2), Math.round(y - r.height / 2));
 }
 
-// ---------------------------------------------------------------- bitmap font (5x7)
+// ---------------------------------------------------------------- bitmap fonts
+// The game's words are set in MICRO, a 3x5 font with square corners. The older 5x7 font below is kept for
+// the big scaled-up letters of the title.
 const CHARS = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?:;\'"-+/()%*=<>[]#$&_^{}|~';
 // prettier-ignore
-const GLYPHS: number[][] = [
+const BIG_GLYPHS: number[][] = [
   [0,0,0,0,0,0,0],
   [0x0e,0x11,0x11,0x1f,0x11,0x11,0x11],[0x1e,0x11,0x11,0x1e,0x11,0x11,0x1e],[0x0e,0x11,0x10,0x10,0x10,0x11,0x0e],
   [0x1e,0x11,0x11,0x11,0x11,0x11,0x1e],[0x1f,0x10,0x10,0x1e,0x10,0x10,0x1f],[0x1f,0x10,0x10,0x1e,0x10,0x10,0x10],
@@ -256,24 +258,41 @@ const GLYPHS: number[][] = [
   [0x02,0x04,0x0c,0x1f,0x06,0x04,0x08], // | bolt
   [0,0x04,0x0e,0x1f,0x0e,0x04,0],       // ~ credit gem
 ];
+/** MICRO: one glyph per character of CHARS, five rows of three pixels each (bit 4 is the left-hand pixel). `{` is a heart, `~` the credit gem, `|` a bolt. */
+// prettier-ignore
+const GLYPHS: number[][] = [
+  [0,0,0,0,0],[7,5,7,5,5],[6,5,6,5,7],[7,4,4,4,7],[6,5,5,5,6],[7,4,6,4,7],[7,4,6,4,4],[7,4,5,5,7],
+  [5,5,7,5,5],[7,2,2,2,7],[1,1,1,5,7],[5,5,6,5,5],[4,4,4,4,7],[5,7,7,5,5],[6,5,5,5,5],[7,5,5,5,7],
+  [7,5,7,4,4],[7,5,5,7,1],[7,5,6,5,5],[7,4,7,1,7],[7,2,2,2,2],[5,5,5,5,7],[5,5,5,5,2],[5,5,7,7,5],
+  [5,5,2,5,5],[5,5,7,2,2],[7,1,2,4,7],[2,5,5,5,2],[2,6,2,2,7],[7,1,7,4,7],[7,1,3,1,7],[5,5,7,1,1],
+  [7,4,7,1,7],[7,4,7,5,7],[7,1,1,1,1],[7,5,7,5,7],[7,5,7,1,7],[0,0,0,0,2],[0,0,0,2,4],[2,2,2,0,2],
+  [7,1,2,0,2],[0,2,0,2,0],[0,2,0,2,4],[2,2,0,0,0],[5,5,0,0,0],[0,0,7,0,0],[0,2,7,2,0],[1,1,2,4,4],
+  [2,4,4,4,2],[2,1,1,1,2],[5,1,2,4,5],[0,5,2,5,0],[0,7,0,7,0],[1,2,4,2,1],[4,2,1,2,4],[6,4,4,4,6],
+  [3,1,1,1,3],[5,7,5,7,5],[3,6,7,3,6],[2,5,2,5,3],[0,0,0,0,7],[2,7,2,2,2],[5,7,7,2,0],[2,7,2,5,0],
+  [1,2,7,2,4],[0,2,7,2,0],
+];
+/** how far one character is from the next, how tall the letters are, and how far one line of words is below the last */
+export const FW = 4, FH = 5, LH = 7;
 const CHAR_IX: Record<string, number> = {};
 for (let i = 0; i < CHARS.length; i++) CHAR_IX[CHARS[i]] = i;
 const fontCache = new Map<string, HTMLCanvasElement>();
 
-function fontAtlas(color: string): HTMLCanvasElement {
-  let a = fontCache.get(color);
+function atlas(cache: Map<string, HTMLCanvasElement>, glyphs: number[][], gw: number, gh: number, color: string): HTMLCanvasElement {
+  let a = cache.get(color);
   if (a) return a;
-  const [c, x] = mk(CHARS.length * 6, 7);
+  const [c, x] = mk(CHARS.length * (gw + 1), gh);
   x.fillStyle = color;
-  for (let i = 0; i < GLYPHS.length; i++)
-    for (let r = 0; r < 7; r++)
-      for (let b = 0; b < 5; b++) if (GLYPHS[i][r] & (16 >> b)) x.fillRect(i * 6 + b, r, 1, 1);
-  fontCache.set(color, c);
+  for (let i = 0; i < glyphs.length; i++)
+    for (let r = 0; r < gh; r++)
+      for (let b = 0; b < gw; b++) if (glyphs[i][r] & ((1 << (gw - 1)) >> b)) x.fillRect(i * (gw + 1) + b, r, 1, 1);
+  cache.set(color, c);
   return c;
 }
+const bigCacheFont = new Map<string, HTMLCanvasElement>();
+const fontAtlas = (color: string) => atlas(fontCache, GLYPHS, 3, FH, color);
 
 export function textW(s: string): number {
-  return s.length * 6 - 1;
+  return s.length * FW - 1;
 }
 
 // Panels drawn so far in the current mode's draw call. Text anchored inside a panel is
@@ -285,7 +304,7 @@ export function resetPanels() {
   panels.length = 0;
 }
 function fit(s: string, avail: number): string {
-  const max = Math.floor((avail + 1) / 6);
+  const max = Math.floor((avail + 1) / FW);
   if (s.length <= max) return s;
   overflow.add(s);
   return max < 3 ? s.slice(0, Math.max(0, max)) : s.slice(0, max - 2) + '..';
@@ -309,7 +328,7 @@ export function text(s: string, x: number, y: number, color: string = PAL.w, ali
   const a = fontAtlas(color);
   for (let i = 0; i < s.length; i++) {
     const ix = CHAR_IX[s[i]];
-    if (ix) g.drawImage(a, ix * 6, 0, 5, 7, x + i * 6, y, 5, 7);
+    if (ix) g.drawImage(a, ix * FW, 0, 3, FH, x + i * FW, y + 1, 3, FH); // (y is the top of a 7-high slot: the letters sit one pixel down in it)
   }
 }
 
@@ -322,7 +341,7 @@ export function textMid(s: string, x: number, y: number, color: string = PAL.w, 
 /** Chunky scaled text for titles. */
 export function bigText(s: string, x: number, y: number, color: string, scale: number) {
   s = String(s).toUpperCase();
-  const a = fontAtlas(color);
+  const a = atlas(bigCacheFont, BIG_GLYPHS, 5, 7, color);
   for (let i = 0; i < s.length; i++) {
     const ix = CHAR_IX[s[i]];
     if (ix) g.drawImage(a, ix * 6, 0, 5, 7, Math.round(x) + i * 6 * scale, Math.round(y), 5 * scale, 7 * scale);
@@ -347,8 +366,8 @@ export function wrap(s: string, maxW: number): string[] {
 
 export function textWrap(s: string, x: number, y: number, maxW: number, color: string = PAL.w): number {
   const lines = wrap(s, maxW);
-  lines.forEach((l, i) => text(l, x, y + i * 9, color));
-  return lines.length * 9;
+  lines.forEach((l, i) => text(l, x, y + i * LH, color));
+  return lines.length * LH;
 }
 
 // ---------------------------------------------------------------- immediate-mode UI
@@ -484,9 +503,9 @@ export function button(x: number, y: number, w: number, h: number, label: string
 
 /** A button whose label wraps onto extra lines when it is too long for one. Returns whether it was pressed and how tall it came out. */
 export function buttonWrap(x: number, y: number, w: number, label: string, o: { off?: boolean; on?: boolean; color?: string; def?: boolean } = {}): { hit: boolean; h: number } {
-  const lines = wrap(String(label).toUpperCase(), w - 8), h = lines.length * 9 + 4;
+  const lines = wrap(String(label).toUpperCase(), w - 8), h = lines.length * LH + 6;
   const hit = button(x, y, w, h, '', o);
-  lines.forEach((l, i) => text(l, x + w / 2, y + 3 + i * 9, o.off ? PAL.d : o.color || PAL.w, 1));
+  lines.forEach((l, i) => text(l, x + w / 2, y + 3 + i * LH, o.off ? PAL.d : o.color || PAL.w, 1));
   return { hit, h };
 }
 

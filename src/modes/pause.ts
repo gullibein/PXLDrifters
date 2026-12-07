@@ -1,7 +1,7 @@
 // The pause screen. ESC (or the small pause button every flying, fighting and walking screen carries) stops the
 // game where it stands. From here the sound and the music go on and off, and the help and the tips are a button
 // away. The playing screens no longer spell out the controls line by line (a prompt still shows its own key): all of that lives in the help.
-import { view, rect, text, textW, panel, button, wrap, PAL, ui } from '../core/gfx';
+import { view, rect, text, textW, panel, button, wrap, PAL, ui, LH } from '../core/gfx';
 import { pressed, touch, setTouchBtns } from '../core/input';
 import { audio, saveSettings, sfx } from '../core/audio';
 import { game, Mode, push, removeMode } from '../game';
@@ -242,24 +242,24 @@ export function pauseMode(start: View = 'menu', topic?: string): Mode {
         if (item('TIPS')) { v = 'tips'; tip = nextTip(); sfx('ui'); }
       } else if (v === 'tips') {
         const w = Math.min(230, W - 12), inner = w - 16, lines = wrap(tip, inner);
-        const h = 18 + lines.length * 9 + 6 + 13 + 6, x = Math.floor((W - w) / 2), y = Math.max(2, Math.floor((H - h) / 2));
+        const h = 18 + lines.length * LH + 6 + 13 + 6, x = Math.floor((W - w) / 2), y = Math.max(2, Math.floor((H - h) / 2));
         panel(x, y, w, h, 'TIP');
-        lines.forEach((l, i) => text(l, x + 8, y + 18 + i * 9, PAL.w));
+        lines.forEach((l, i) => text(l, x + 8, y + 18 + i * LH, PAL.w));
         const by = y + h - 19, half = Math.floor((inner - 4) / 2);
         if (button(x + 8, by, half, 13, 'ANOTHER TIP', { def: true })) { tip = nextTip(); sfx('ui'); }
         if (button(x + 12 + half, by, half, 13, 'BACK')) back();
       } else {
         const w = Math.min(308, W - 6), inner = w - 16, h = Math.min(H - 4, 250);
         const x = Math.floor((W - w) / 2), y = Math.max(2, Math.floor((H - h) / 2));
-        const pp = pages(inner, Math.floor((h - 18 - 21) / 9));
+        const pp = pages(inner, Math.floor((h - 18 - 21) / LH));
         if (page < 0) page = Math.max(0, pp.findIndex((p) => p.ids.includes(topic ?? ''))); // (the first page a section is on is the one with its heading)
         page = Math.max(0, Math.min(pp.length - 1, page));
         const p = pp[page];
         game.dbg.help = { page, n: pp.length, ids: p.ids };
         panel(x, y, w, h, 'HELP');
         p.rows.forEach((r, i) => {
-          if (r.key) text(r.key, x + 8, y + 18 + i * 9, PAL.y);
-          text(r.s, x + 8 + r.x, y + 18 + i * 9, r.c);
+          if (r.key) text(r.key, x + 8, y + 18 + i * LH, PAL.y);
+          text(r.s, x + 8 + r.x, y + 18 + i * LH, r.c);
         });
         const by = y + h - 17, bw = Math.floor((inner - 8 - 36) / 3);
         if (button(x + 8, by, bw, 13, '< PREV', { off: page <= 0 })) { page--; sfx('ui'); }

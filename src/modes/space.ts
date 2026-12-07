@@ -1,5 +1,5 @@
 // Mode A: top-down space flight inside one star system. Rotate + thrust with real momentum.
-import { g, view, rect, draw, rotated, text, textMid, textW, wrap, button, bar, PAL, outline } from '../core/gfx';
+import { g, view, rect, draw, rotated, text, textMid, textW, wrap, button, bar, PAL, outline, LH } from '../core/gfx';
 import { down, pressed, setTouchBtns, touch, gest } from '../core/input';
 import { sfx } from '../core/audio';
 import { hash2 } from '../core/rng';
@@ -184,6 +184,7 @@ function landOn(p: PlanetDef) {
 export const spaceMode: Mode = {
   canPause: () => true,
   help: 'space',
+  music: 'space',
   enter() {
     if (loadedSys !== game.sys.def.id) loadSystem();
     const st = game.st;
@@ -636,16 +637,16 @@ export const spaceMode: Mode = {
     // ---- HUD (two rows when the view is narrow, as on a phone held upright)
     const narrow = W < 320, top = narrow ? 22 : 12;
     rect(0, 0, W, top, 'rgba(12,13,24,0.8)');
-    text('HULL', 3, 3, PAL.s); bar(29, 3, 34, 6, sh.hull / maxHull(st), sh.hull < maxHull(st) * 0.35 ? PAL.r : PAL.g);
-    text('FUEL', 68, 3, sh.fuel < 3 && Math.floor(st.time * 3) % 2 ? PAL.r : PAL.s); bar(94, 3, 26, 6, sh.fuel / maxFuel(st), sh.fuel < 3 ? PAL.r : PAL.o);
+    text('HULL', 26, 3, PAL.s, 2); bar(29, 3, 34, 6, sh.hull / maxHull(st), sh.hull < maxHull(st) * 0.35 ? PAL.r : PAL.g);
+    text('FUEL', 91, 3, sh.fuel < 3 && Math.floor(st.time * 3) % 2 ? PAL.r : PAL.s, 2); bar(94, 3, 26, 6, sh.fuel / maxFuel(st), sh.fuel < 3 ? PAL.r : PAL.o);
     text(`CARGO ${cargoUsed(st)}/${cargoCap(st)}`, narrow ? 3 : 126, narrow ? 13 : 3, cargoUsed(st) >= cargoCap(st) ? PAL.y : PAL.w);
     text(`~${Math.floor(st.credits)}`, narrow ? 87 : 210, narrow ? 13 : 3, PAL.y);
     pauseButton(W - 69, 1);
     if (button(W - 56, 1, 24, 10, 'MAP')) push(galaxyMap());
     if (button(W - 30, 1, 28, 10, 'SHIP')) push(shipScreen());
     const goal = st.arena ? [] : wrap('> ' + OBJECTIVES[st.obj], W - 6);
-    goal.forEach((l, i) => text(l, 3, top + 3 + i * 9, PAL.y, 0, true));
-    const bannerY = top + 6 + goal.length * 9;
+    goal.forEach((l, i) => text(l, 3, top + 3 + i * LH, PAL.y, 0, true));
+    const bannerY = top + 6 + goal.length * LH;
 
     // minimap
     const noMap = false;
@@ -688,10 +689,10 @@ export const spaceMode: Mode = {
     const burner = st.gadget === 'burner', laser = hasMiningLaser(st), nMis = ammoOf(st, 'missile');
     const low = H - (touch.on ? 28 : 4) - 9 * (1 + (burner ? 1 : 0) + (laser ? 1 : 0));
     let gy = low;
-    if (burner) { text('BOOST', 3, gy, boostE >= 1 ? PAL.l : PAL.d, 0, true); bar(48, gy + 1, 24, 5, boostE, boostE >= 1 ? PAL.l : PAL.d, PAL.k); gy += 9; }
-    if (laser) { text('LASER', 3, gy, hot ? PAL.r : PAL.s, 0, true); bar(48, gy + 1, 24, 5, heat, hot ? PAL.r : PAL.o, PAL.k); gy += 9; }
+    if (burner) { text('BOOST', 45, gy, boostE >= 1 ? PAL.l : PAL.d, 2, true); bar(48, gy + 1, 24, 5, boostE, boostE >= 1 ? PAL.l : PAL.d, PAL.k); gy += 9; }
+    if (laser) { text('LASER', 45, gy, hot ? PAL.r : PAL.s, 2, true); bar(48, gy + 1, 24, 5, heat, hot ? PAL.r : PAL.o, PAL.k); gy += 9; }
     const ready = missileCd <= 0 && nMis > 0;
-    text('MISSILE', 3, gy, !nMis ? PAL.r : ready ? PAL.s : PAL.d, 0, true);
+    text('MISSILE', 45, gy, !nMis ? PAL.r : ready ? PAL.s : PAL.d, 2, true);
     bar(48, gy + 1, 24, 5, nMis ? 1 - missileCd / launcherCharge(st) : 0, ready ? PAL.y : PAL.d, PAL.k);
     text(String(nMis), 75, gy, !nMis ? PAL.r : PAL.w, 0, true);
     if (flownT < 25 && st.time < 900 && !orbNow && !ending && !game.toasts.length) {
@@ -701,8 +702,8 @@ export const spaceMode: Mode = {
         : [laser ? 'THE MINING LASER CUTS ROCKS FOR THEIR ORE' : 'A MISSILE BLOWS UP A ROCK FOR ITS ORE', 'DRIFT SLOWLY UP TO A PLANET OR STATION TO ORBIT IT', 'PAUSE THE GAME FOR HELP'];
       // (the minimap takes the right-hand end of the bottom of the screen, so the lines keep to the left of it)
       const help = tips.flatMap((l) => wrap(l, W - 62));
-      const y0 = Math.max(H / 2 + 14, low - 4 - help.length * 10);
-      help.forEach((l, i) => text(l, (W - 54) / 2, y0 + i * 10, PAL.s, 1, true));
+      const y0 = Math.max(H / 2 + 14, low - 4 - help.length * (LH + 1));
+      help.forEach((l, i) => text(l, (W - 54) / 2, y0 + i * (LH + 1), PAL.s, 1, true));
     }
     // the few buttons a touch screen needs: everything else is a gesture
     // (no MISSILE button in orbit: nothing can be fired from there, and the orbit's own button needs the room)

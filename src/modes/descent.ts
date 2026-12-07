@@ -1,7 +1,7 @@
 // Landing approach: fly the ship over the planet's world map and pick where to set down. Then one of the
 // crew takes the lander down from there (see the landing in planet.ts).
 // The region you choose (forest, mountain peak, island, ice cap...) shapes the ground you get.
-import { g, view, rect, text, wrap, panel, button, draw, outline, PAL } from '../core/gfx';
+import { g, view, rect, text, wrap, panel, button, draw, outline, PAL, LH } from '../core/gfx';
 import { down, pressed, setTouchBtns, touch, gest } from '../core/input';
 import { sfx } from '../core/audio';
 import { game, Mode, push, removeMode, toast } from '../game';
@@ -126,9 +126,9 @@ export function descentMode(planet: PlanetDef): Mode {
       g.restore();
 
       const head = wrap('CHOOSE WHERE TO LAND ON ' + planet.name, W - 8);
-      head.forEach((l, i) => text(l, 4, 3 + i * 9, PAL.w, 0, true));
+      head.forEach((l, i) => text(l, 4, 3 + i * LH, PAL.w, 0, true));
       // overview in the corner
-      const mx = W - mini.width - 4, my = 6 + head.length * 9;
+      const mx = W - mini.width - 4, my = 6 + head.length * LH;
       rect(mx - 1, my - 1, mini.width + 2, mini.height + 2, PAL.k);
       draw(mini, mx, my);
       if (Math.floor(t * 3) % 2) rect(mx + Math.floor(sh.x / C / 2) - 1, my + Math.floor(sh.y / C / 2) - 1, 3, 3, PAL.w);
@@ -138,7 +138,7 @@ export function descentMode(planet: PlanetDef): Mode {
         const a = Math.atan2(scan.dy, scan.dx), way = ['EAST', 'SOUTH-EAST', 'SOUTH', 'SOUTH-WEST', 'WEST', 'NORTH-WEST', 'NORTH', 'NORTH-EAST'][((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8];
         text('SCANNER: OLD WALLS TO THE ' + way, W / 2, H - PH - 12, Math.floor(t * 2) % 2 ? PAL.P : PAL.w, 1, true);
       }
-      if (t < 12 && touch.on) ['SWIPE SIDEWAYS TO TURN', 'HOLD TWO FINGERS TO THRUST'].forEach((l, i) => text(l, W / 2, H - PH - (far ? 36 : 24) + i * 10, PAL.w, 1, true));
+      if (t < 12 && touch.on) ['SWIPE SIDEWAYS TO TURN', 'HOLD TWO FINGERS TO THRUST'].forEach((l, i) => text(l, W / 2, H - PH - (far ? 36 : 24) + i * (LH + 1), PAL.w, 1, true));
 
       panel(0, H - PH, W, PH);
       const label = base ? (base.built ? 'YOUR BASE' : 'YOUR LOST BACKPACK') : site ? site.label : planet.type === 'lava' ? 'LAVA SEA' : 'OPEN SEA';
@@ -157,7 +157,7 @@ export function descentMode(planet: PlanetDef): Mode {
         if (site.vents) info += '. ACTIVE VOLCANO';
         if (site.city) info = 'THE REMAINS OF AN ALIEN CITY ARE HERE'; // (standing on the surface, or down under the ground)
       }
-      wrap(info, W - 12).slice(0, narrow ? 2 : 1).forEach((l, i) => text(l, 6, H - PH + 15 + i * 9, site?.city && !base ? PAL.P : PAL.s));
+      wrap(info, W - 12).slice(0, narrow ? 2 : 1).forEach((l, i) => text(l, 6, H - PH + 15 + i * LH, site?.city && !base ? PAL.P : PAL.s));
       if (button(W - 152, H - 17, 72, 13, touch.on ? 'LAND' : 'LAND [E]', { off: !ok })) land();
       if (button(W - 76, H - 17, 72, 13, touch.on ? 'ORBIT' : 'ORBIT [Q]')) backToOrbit();
       pauseButton(4, H - 15);

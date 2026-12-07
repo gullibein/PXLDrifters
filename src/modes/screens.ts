@@ -1,5 +1,5 @@
 // Overlay screens shared by all modes: event dialog, star map, ship/crew screen.
-import { g, view, rect, text, wrap, panel, button, buttonWrap, bar, draw, outline, hot, focused, press, ui, narrow, big, PAL } from '../core/gfx';
+import { g, view, rect, text, wrap, panel, button, buttonWrap, bar, draw, outline, hot, focused, press, ui, narrow, big, PAL, LH } from '../core/gfx';
 import { pressed, input, setTouchBtns } from '../core/input';
 import { sfx, audio, saveSettings } from '../core/audio';
 import { game, Mode, removeMode, enterSystem, toast, save, push, progress } from '../game';
@@ -22,13 +22,13 @@ export function dialog(start: EvNode): Mode {
       const lines = wrap(node.text, inner);
       // long choices wrap inside their buttons, so the panel works in a narrow view too
       const labels = node.choices.map((c, i) => wrap(`${i + 1}. ${c.label}`.toUpperCase(), inner - 8));
-      const h = 22 + lines.length * 9 + labels.reduce((n, l) => n + l.length * 9 + 6, 0) + 4;
+      const h = 22 + lines.length * LH + labels.reduce((n, l) => n + l.length * LH + 8, 0) + 4;
       const x = Math.floor((W - w) / 2), y = Math.max(2, Math.floor((H - h) / 2));
       rect(0, 0, W, H, 'rgba(12,13,24,0.6)');
       panel(x, y, w, h, node.title);
       // (the note a skill check leaves is picked out: green when it worked, orange when it did not)
-      lines.forEach((l, i) => text(l, x + 8, y + 18 + i * 9, /CHECK PASSED!$/.test(l) ? PAL.l : /CHECK FAILED!$/.test(l) ? PAL.o : PAL.w));
-      let by = y + 22 + lines.length * 9;
+      lines.forEach((l, i) => text(l, x + 8, y + 18 + i * LH, /CHECK PASSED!$/.test(l) ? PAL.l : /CHECK FAILED!$/.test(l) ? PAL.o : PAL.w));
+      let by = y + 22 + lines.length * LH;
       ui.nav = true; // arrows pick a choice, Enter or Space takes it; number keys still work
       const first = node.choices.findIndex((c) => !c.off);
       const cancel = node.choices.length === 1 ? node.choices[0] : node.choices.find((c) => c.cancel && !c.off);
@@ -110,14 +110,14 @@ export function galaxyMap(): Mode {
       let jumpLabel = '', canJump = false;
       if (sel < 0) {
         text('YOU ARE IN ' + cur.name + '.', 8, py + 6, PAL.l);
-        wrap('PICK A STAR INSIDE THE RING, THEN JUMP. BETTER ENGINES JUMP FURTHER.', tw).slice(0, slim ? 5 : 3).forEach((l, i) => text(l, 8, py + 16 + i * 9, PAL.w));
+        wrap('PICK A STAR INSIDE THE RING, THEN JUMP. BETTER ENGINES JUMP FURTHER.', tw).slice(0, slim ? 5 : 3).forEach((l, i) => text(l, 8, py + 16 + i * LH, PAL.w));
       } else {
         const s = game.galaxy[sel], dist = Math.hypot(s.x - cur.x, s.y - cur.y), cost = jumpCost(cur, s);
         const known = st.visited.includes(sel) || dist <= range;
         text(s.name + (st.visited.includes(sel) ? ' (VISITED)' : ''), 8, py + 6, PAL.y);
         const info = wrap(known ? `${STAR_TYPES[s.star].name}, ${s.hasStation ? 'HAS A STATION' : 'NO STATION'}` : 'TOO FAR TO SCAN', tw);
-        info.forEach((l, i) => text(l, 8, py + 16 + i * 9, PAL.w));
-        text(known ? (s.danger ? 'DANGER ' + '!'.repeat(s.danger) : 'SAFE SPACE') : '', 8, py + 16 + info.length * 9, s.danger ? PAL.o : PAL.l);
+        info.forEach((l, i) => text(l, 8, py + 16 + i * LH, PAL.w));
+        text(known ? (s.danger ? 'DANGER ' + '!'.repeat(s.danger) : 'SAFE SPACE') : '', 8, py + 16 + info.length * LH, s.danger ? PAL.o : PAL.l);
         canJump = sel !== st.sys && dist <= range && st.ship.fuel >= cost;
         jumpLabel = sel === st.sys ? 'YOU ARE HERE' : dist > range ? 'OUT OF RANGE' : st.ship.fuel < cost ? `NEED ${cost} FUEL` : `JUMP (${cost} FUEL)`;
         if (button(jumpAt[0], jumpAt[1], bw, slim ? 14 : 14, jumpLabel, { off: !canJump }) || (canJump && wantJump)) {
@@ -228,14 +228,14 @@ export function shipScreen(): Mode {
         ];
         // (beside the picture in a narrow view, under it otherwise)
         const sx = slim ? x + 6 + bw + 6 : x + 6, sy = slim ? top + 1 : lampY + 12, sw = slim ? inner - bw - 6 : 88;
-        stats.forEach(([k, v, c], i) => { text(k, sx, sy + i * 9, PAL.s); text(v, sx + Math.min(sw, 96), sy + i * 9, c, 2); });
+        stats.forEach(([k, v, c], i) => { text(k, sx, sy + i * LH, PAL.s); text(v, sx + Math.min(sw, 96), sy + i * LH, c, 2); });
         const cx = slim ? x + 6 : x + 6 + 100, cw = slim ? inner : inner - 100;
         let ry = slim ? lampY + 24 : top, tip = '';
         // the maneuver device in the slot (NEXT fits the next one aboard): under the stats, or on a line of its own
         {
           const gd = st.gadget ? GADGETS[st.gadget] : null, more = st.gadgets.length > 1;
           const next = () => { st.gadget = st.gadgets[(st.gadgets.indexOf(st.gadget!) + 1) % st.gadgets.length]; sfx('ui'); };
-          const gy = slim ? lampY + 12 : sy + stats.length * 9 + 4;
+          const gy = slim ? lampY + 12 : sy + stats.length * LH + 4;
           text('MANEUVER', x + 6, gy, PAL.y);
           if (slim) {
             text(gd ? gd.name : 'NO DEVICE', x + 59, gy, gd ? PAL.w : PAL.d);
@@ -274,15 +274,15 @@ export function shipScreen(): Mode {
         }
         if (!AMMO_IDS.some((id) => ammoOf(st, id) > 0)) tip ||= 'NO MISSILES LEFT! STATIONS SELL THEM UNDER ARMS';
         tip ||= 'THE MISSILE CANNON TAKES ' + launcherCharge(st).toFixed(1) + ' SECONDS TO CHARGE. A BETTER REACTOR MAKES IT FASTER';
-        { const lines = wrap(tip, cw).slice(0, 3), ty = y + h - 3 - lines.length * 9; if (ry <= ty) lines.forEach((l, i) => text(l, cx, ty + i * 9, PAL.s)); }
+        { const lines = wrap(tip, cw).slice(0, 3), ty = y + h - 3 - lines.length * LH; if (ry <= ty) lines.forEach((l, i) => text(l, cx, ty + i * LH, PAL.s)); }
       } else if (tab === 1) {
         const crew = st.crew, cols = cardCols(w), gap = 4, cw = Math.floor((inner - gap * (cols - 1)) / cols);
         const maxOff = Math.max(0, crew.length - cols);
         off = Math.max(0, Math.min(maxOff, off));
         let ry = top;
         const hint = wrap('POSTS HELP IN BATTLE. EXPLORER LANDS', slim || maxOff === 0 ? inner : inner - 84);
-        hint.forEach((l, i) => text(l, x + 6, ry + i * 9, PAL.s));
-        if (slim) ry += hint.length * 9;
+        hint.forEach((l, i) => text(l, x + 6, ry + i * LH, PAL.s));
+        if (slim) ry += hint.length * LH;
         if (maxOff > 0) {
           text(`${off + 1}-${off + cols} OF ${crew.length}`, x + w - 38, ry + (slim ? 2 : 0), PAL.w, 2);
           // the arrow buttons step through the crew; so does pushing left/right past the last card
@@ -307,7 +307,7 @@ export function shipScreen(): Mode {
         let ry = top, tip = '';
         const status = [`HULL ${Math.ceil(st.ship.hull)}/${maxHull(st)}`, `FUEL ${Math.floor(st.ship.fuel)}/${maxFuel(st)}`, `~${Math.floor(st.credits)}`];
         if (st.blueprints && !slim) status.push(`BLUEPRINTS ${st.blueprints}`); // (a wide panel has no room for a line of its own)
-        for (const l of wrap(status.join('   '), inner)) { text(l, x + 6, ry, PAL.w); ry += 10; }
+        for (const l of wrap(status.join('   '), inner)) { text(l, x + 6, ry, PAL.w); ry += LH + 1; }
         ry += 1;
         for (const p of PART_IDS) {
           const lvl = st.ship.parts[p];
@@ -321,7 +321,7 @@ export function shipScreen(): Mode {
         ry += 4;
         if (slim && tip) { text(tip, x + 6, ry, PAL.s); }
         if (slim) ry += 10;
-        if (st.blueprints && slim) for (const l of wrap(`ANCIENT BLUEPRINTS: ${st.blueprints} (FREE UPGRADE AT A SHIPYARD)`, inner)) { text(l, x + 6, ry, PAL.P); ry += 10; }
+        if (st.blueprints && slim) for (const l of wrap(`ANCIENT BLUEPRINTS: ${st.blueprints} (FREE UPGRADE AT A SHIPYARD)`, inner)) { text(l, x + 6, ry, PAL.P); ry += LH + 1; }
         const gas = Math.floor(st.cargo.gas ?? 0), oil = Math.floor(st.cargo.oil ?? 0), full = st.ship.fuel >= maxFuel(st);
         const bw = slim ? inner : 130; // side by side normally, stacked in a narrow view
         if (button(x + 6, ry, bw, 13, 'REFINE 1 GAS > 1 FUEL', { off: gas < 1 || full })) { st.cargo.gas = gas - 1; st.ship.fuel = Math.min(maxFuel(st), st.ship.fuel + 1); sfx('pick'); }

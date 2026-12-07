@@ -1,5 +1,5 @@
 // Space station: market (shared economy), shipyard (upgrades), cantina (crew for hire).
-import { view, rect, text, textW, wrap, panel, button, hot, hover, ui, narrow, focusNext, PAL } from '../core/gfx';
+import { view, rect, text, textW, wrap, panel, button, hot, hover, ui, narrow, focusNext, PAL, LH } from '../core/gfx';
 import { pressed, down, setTouchBtns, mouse, touch } from '../core/input';
 import { sfx } from '../core/audio';
 import { hash2 } from '../core/rng';
@@ -135,7 +135,7 @@ export function stationMode(): Mode {
         }
         ry = by + 14;
         if (!tip) tip = buying && count > room ? (slim ? 'NOT ENOUGH ROOM IN THE CARGO BAY' : 'CARGO BAY IS FULL') : buying && total > st.credits ? 'NOT ENOUGH CREDITS' : slim ? 'PRICE FOR ONE. GREEN = GOOD DEAL, ORANGE = POOR' : '';
-        if (slim) { const lines = wrap(tip, inner).slice(0, 2), ty = y + h - 3 - lines.length * 9; if (ry <= ty) lines.forEach((l, i) => text(l, x + 6, ty + i * 9, tipCol)); }
+        if (slim) { const lines = wrap(tip, inner).slice(0, 2), ty = y + h - 3 - lines.length * LH; if (ry <= ty) lines.forEach((l, i) => text(l, x + 6, ty + i * LH, tipCol)); }
         else text(tip, cx, headY, tipCol);
       } else if (tab === 1) {
         const hullNeed = maxHull(st) - Math.ceil(st.ship.hull), fuelNeed = Math.ceil(maxFuel(st) - st.ship.fuel - 0.05);
@@ -180,7 +180,7 @@ export function stationMode(): Mode {
           rowsEnd = Math.max(rowsEnd, ry);
         }
         ry = rowsEnd;
-        { const lines = wrap(tip, inner).slice(0, slim ? 2 : 1), ty = y + h - 3 - lines.length * 9; if (ry <= ty) lines.forEach((l, i) => text(l, x + 6, ty + i * 9, PAL.s)); }
+        { const lines = wrap(tip, inner).slice(0, slim ? 2 : 1), ty = y + h - 3 - lines.length * LH; if (ry <= ty) lines.forEach((l, i) => text(l, x + 6, ty + i * LH, PAL.s)); }
       } else if (tab === 2) {
         // ---- the armoury: guns for the ship's bays, missiles for its cannon, augments for its shield and maneuver
         // devices. What is on sale depends on how far from home the station is.
@@ -279,7 +279,7 @@ export function stationMode(): Mode {
           low = armsPage === 0 ? missiles(x + 6, guns(x + 6, ry + 16, inner) + 3, inner) : devices(x + 6, augs(x + 6, ry + 16, inner) + 3, inner);
         }
         if (!tip) { tip = `CHOOSE YOUR ${bays > 1 ? bays + ' ARMED WEAPONS' : 'ARMED WEAPON'} AND DEVICE ON THE SHIP PANEL${touch.on ? '' : ' (TAB)'}`; tipCol = PAL.d; }
-        { const lines = wrap(tip, wide ? rw : inner).slice(0, 3), ty = y + h - 3 - lines.length * 9; if (low <= ty) lines.forEach((l, i) => text(l, wide ? col2 : x + 6, ty + i * 9, tipCol)); }
+        { const lines = wrap(tip, wide ? rw : inner).slice(0, 3), ty = y + h - 3 - lines.length * LH; if (low <= ty) lines.forEach((l, i) => text(l, wide ? col2 : x + 6, ty + i * LH, tipCol)); }
       } else {
         text('CREW FOR HIRE', x + 6, ry, PAL.s);
         text(`YOUR CREW ${st.crew.length}/8`, x + w - 6, ry, PAL.s, 2);

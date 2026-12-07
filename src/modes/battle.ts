@@ -1,7 +1,7 @@
 // The battle screen. A fight is not flown out in open space: when one starts, the two ships meet on a battlefield
 // exactly one screen big. They begin in opposite corners, they are drawn a little smaller than usual and they fly
 // slower, and a few solid rocks give cover. Everything here is measured in pixels on the screen.
-import { g, view, rect, draw, small, ghost, text, textW, wrap, button, clicked, bar, PAL, narrow } from '../core/gfx';
+import { g, view, rect, draw, small, ghost, text, textW, wrap, button, clicked, bar, PAL, narrow, LH } from '../core/gfx';
 import { down, pressed, setTouchBtns, touch, gest } from '../core/input';
 import { sfx } from '../core/audio';
 import { hash2 } from '../core/rng';
@@ -431,6 +431,7 @@ game.dbg.foeHp = (n: number) => { if (foe) foe.hp = n; };
 export const battleMode: Mode = {
   canPause: () => true,
   help: 'battle',
+  music: '',
   resume() {
     // back from the ship control panel: a newly armed weapon takes a moment to come on line, and a different
     // kind of missile has to be charged up from nothing
@@ -809,15 +810,15 @@ export const battleMode: Mode = {
     // ---- the bars along the top: your ship on the left, the enemy on the right
     const top = slim ? 22 : 12;
     rect(0, 0, W, top, 'rgba(12,13,24,0.85)');
-    text('HULL', 3, 3, PAL.s); bar(29, 3, slim ? 34 : 40, 6, sh.hull / maxHull(st), sh.hull < maxHull(st) * 0.35 ? PAL.r : PAL.g);
+    text('HULL', 26, 3, PAL.s, 2); bar(29, 3, slim ? 34 : 40, 6, sh.hull / maxHull(st), sh.hull < maxHull(st) * 0.35 ? PAL.r : PAL.g);
     { const sx = slim ? 3 : 75, sy = slim ? 13 : 3;
-      text('SHIELD', sx, sy, shOn ? PAL.a : shLock ? PAL.d : PAL.s); bar(sx + 38, sy, 26, 6, shE, shLock ? PAL.d : PAL.a, PAL.k);
+      text('SHIELD', sx + 35, sy, shOn ? PAL.a : shLock ? PAL.d : PAL.s, 2); bar(sx + 38, sy, 26, 6, shE, shLock ? PAL.d : PAL.a, PAL.k);
       // the maneuver device, if one is fitted: its charge (or, cloaked, how much longer the cloak holds)
       if (st.gadget) { const on = cloakT > 0 || phaseT > 0, lit = on || gadE >= 1; text(GADGETS[st.gadget].short, sx + 70, sy, on ? PAL.w : lit ? PAL.l : PAL.d); bar(sx + 102, sy, 20, 6, phaseT > 0 ? phaseT / PHASE_TIME : on ? cloakT / CLOAK_TIME : gadE, on ? PAL.w : lit ? PAL.l : PAL.d, PAL.k); } }
     if (button(W - 30, 1, 28, 10, 'SHIP')) push(shipScreen());
     { const bw = slim ? 34 : 40, bx = W - 34 - bw;
       pauseButton(bx - 46, 1);
-      text('ENEMY', bx - 33, 3, PAL.o); bar(bx, 3, bw, 6, p ? p.hp / p.full : 0, PAL.r, PAL.k); }
+      text('ENEMY', bx - 3, 3, PAL.o, 2); bar(bx, 3, bw, 6, p ? p.hp / p.full : 0, PAL.r, PAL.k); }
 
     // ---- the weapons along the bottom: a box for each armed weapon, and the one in use spelled out
     const rows = slim ? 2 : 1, hy = H - (touch.on ? 24 : 0) - rows * 10 - 2;
@@ -851,9 +852,9 @@ export const battleMode: Mode = {
     const mid = R((f.x0 + f.x1) / 2), cy = R((f.y0 + f.y1) / 2);
     if (intro > 0) {
       const tips = wrap(touch.on ? 'SWIPE TO TURN. TWO FINGERS THRUST. TAP THE MISSILE NAME TO CHANGE IT. WARP GETS YOU OUT' : 'DESTROY THE ENEMY, OR WARP OUT TO GET AWAY', f.x1 - f.x0 - 12);
-      rect(f.x0, cy - 16, f.x1 - f.x0, 21 + tips.length * 9, 'rgba(12,13,24,0.8)'); // (a band behind the words, so that a rock under them does not muddle them)
+      rect(f.x0, cy - 16, f.x1 - f.x0, 21 + tips.length * LH, 'rgba(12,13,24,0.8)'); // (a band behind the words, so that a rock under them does not muddle them)
       text('BATTLE!', mid, cy - 12, Math.floor(time * 8) % 2 ? PAL.y : PAL.w, 1, true);
-      tips.forEach((l, i) => text(l, mid, cy + 2 + i * 9, PAL.s, 1, true));
+      tips.forEach((l, i) => text(l, mid, cy + 2 + i * LH, PAL.s, 1, true));
     } else if (ending?.res === 'won') text('ENEMY DESTROYED!', mid, f.y0 + 6, PAL.y, 1, true);
     else if (ending?.res === 'fled') text('WARPED OUT!', mid, f.y0 + 6, PAL.a, 1, true);
     else if (warpT >= 0) {
@@ -861,7 +862,7 @@ export const battleMode: Mode = {
       bar(mid - 30, f.y0 + 16, 60, 3, warpT / WARP_TIME, PAL.a, PAL.k);
     } else if (pEmp > 0 && Math.floor(time * 6) % 2) text('SYSTEMS DOWN!', mid, f.y0 + 6, PAL.a, 1, true);
     else if (pBurn > 0 && Math.floor(time * 4) % 2) text('ON FIRE!', mid, f.y0 + 6, PAL.o, 1, true);
-    else if (!gone && !ending && !AMMO_IDS.some((a) => ammoOf(st, a) > 0) && armed.every((a) => a === 'launcher')) wrap('NO MISSILES! WARP OUT TO GET AWAY' + (touch.on ? '' : ' (X)'), f.x1 - f.x0 - 12).forEach((l, i) => text(l, mid, f.y0 + 6 + i * 9, PAL.r, 1, true));
+    else if (!gone && !ending && !AMMO_IDS.some((a) => ammoOf(st, a) > 0) && armed.every((a) => a === 'launcher')) wrap('NO MISSILES! WARP OUT TO GET AWAY' + (touch.on ? '' : ' (X)'), f.x1 - f.x0 - 12).forEach((l, i) => text(l, mid, f.y0 + 6 + i * LH, PAL.r, 1, true));
     // the fight opens with a quick blink of the view, like a shutter
     if (time < 0.3) { const k = R((H / 2) * Math.cos((time / 0.3) * Math.PI * 0.5)); rect(0, 0, W, k, '#0c0d18'); rect(0, H - k, W, k, '#0c0d18'); }
     // the few buttons a touch screen needs: everything else is a gesture

@@ -12,6 +12,9 @@ export function saveSettings() {
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(audio)); } catch { /* as above */ }
 }
 
+/** the page's sound output, once the player has touched a key or the screen (browsers allow no sound before that) */
+export const audioContext = () => ac;
+
 export function initAudio() {
   if (!ac) {
     try {

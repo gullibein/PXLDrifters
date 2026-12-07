@@ -20,7 +20,7 @@ Every push to `main` runs the tests, builds the game and publishes it to GitHub 
 
 ## Controls
 
-The long lines of key instructions that used to cover the screen at the start of a flight, a landing or a fight are gone (the on-screen prompts and buttons still show their key, as in `E: DOCK`): the controls are in the help. `Esc` (or the small pause button in the HUD, which is what a touch screen uses) **pauses** the game wherever you are flying, landing, walking or fighting: everything stands still, and the pause screen has RESUME, SOUND on/off, MUSIC on/off (there is no music yet; the switch is remembered for when there is), HELP and TIPS. The help is a few pages covering every screen, opens at the page for the screen you paused, and lists keys on a keyboard and gestures on a touch screen. TIPS shows a game tip at random, and another as often as you ask. Sound and music settings are kept between visits, apart from the saved game. Where a screen has a panel open, `Esc` closes that first.
+The long lines of key instructions that used to cover the screen at the start of a flight, a landing or a fight are gone (the on-screen prompts and buttons still show their key, as in `E: DOCK`): the controls are in the help. `Esc` (or the small pause button in the HUD, which is what a touch screen uses) **pauses** the game wherever you are flying, landing, walking or fighting: everything stands still, and the pause screen has RESUME, SOUND on/off, MUSIC on/off, HELP and TIPS. The help is a few pages covering every screen, opens at the page for the screen you paused, and lists keys on a keyboard and gestures on a touch screen. TIPS shows a game tip at random, and another as often as you ask. Sound and music settings are kept between visits, apart from the saved game. Where a screen has a panel open, `Esc` closes that first.
 
 | Where  | Keys |
 | ------ | ---- |
@@ -69,6 +69,12 @@ prices, a battle bar on two rows.
 - `src/modes/` — one file per way of playing: `space`, `descent` (choosing a landing site),
   `planet`, `battle` (the battlefield a fight is fought on), `station`, plus shared `screens`
   (dialogs, star map, the Ship Control Panel) and `pause` (the pause screen, the help and the tips).
+- `src/core/music.ts` — the music, made as it plays by a small step sequencer on WebAudio (no sound files). So far
+  there is one piece, calm and wide, for flying through space, orbiting, the landing map and stations (and the title
+  screen): slow chords, a soft sequencer line, far-off bells, a long echo and a big room. Fights and planets are
+  silent for now. It fades out and in as the screen changes.
+- The words are set in MICRO, a 3x5 pixel font with square corners (53 letters to a line in the narrow view); the
+  older 5x7 font is kept for the big letters of the title.
 - `src/art.ts`, `src/core/gfx.ts` — every sprite, tile and the font are drawn in code from one
   palette at one pixel scale. Text drawn inside a panel or button can never leave it: it is
   cut short as a last resort and logged in `overflow`, which the play-tests check is empty. `src/data.ts` holds resources, parts, weapons and buildings.

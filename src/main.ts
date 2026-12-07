@@ -1,5 +1,5 @@
 // Boot + main loop. Modes live on a stack; overlays draw on top of the mode beneath them.
-import { canvas, view, resize, rect, text, outline, textW, wrap, resetPanels, small, overflow, ui, uiBegin, draw, PAL } from './core/gfx';
+import { canvas, view, resize, rect, text, outline, textW, wrap, resetPanels, small, overflow, ui, uiBegin, draw, PAL, LH } from './core/gfx';
 import { initInput, endFrame, touch, touchBtns, keys, mouse, input, pressed } from './core/input';
 import { cursorSprite, shipFacing, shipFacingSmall, pirateFacing, rocketFacing, rockSprite } from './art';
 import { game, setRoot, save } from './game';
@@ -8,6 +8,7 @@ import { bestiaryMode } from './modes/bestiary';
 import { orbitBody, ambush } from './modes/space';
 import { push } from './game';
 import { pauseMode } from './modes/pause';
+import { musicFrame, makeMusic } from './core/music';
 
 resize();
 window.addEventListener('resize', () => resize());
@@ -25,6 +26,8 @@ function frame(now: number) {
   // ESC pauses a playing screen that has nothing of its own left to close; everything stands still under the pause
   if (pressed('Escape') && top.canPause?.()) push(pauseMode());
   else top.update(dt);
+  // the music belongs to the topmost screen that names one (panels and dialogs leave it to the screen they cover)
+  { let i = game.stack.length - 1; while (i > 0 && game.stack[i].music === undefined) i--; musicFrame(game.stack[i].music); }
   // draw from the lowest mode still visible beneath the overlays
   let from = game.stack.length - 1;
   while (from > 0 && game.stack[from].overlay) from--;
@@ -46,12 +49,12 @@ function frame(now: number) {
     const t = game.toasts[i];
     t.t -= dt;
     // long messages wrap instead of running off the screen
-    const lines = wrap(t.msg, view.w - 20), h = lines.length * 9 + 2;
+    const lines = wrap(t.msg, view.w - 20), h = lines.length * LH + 4;
     const w = Math.max(...lines.map(textW)) + 8, x = Math.floor((view.w - w) / 2);
     ty -= h - 11;
     rect(x, ty, w, h, 'rgba(12,13,24,0.85)');
     outline(x, ty, w, h, PAL.e);
-    lines.forEach((l, k) => text(l, x + 4, ty + 2 + k * 9, t.color));
+    lines.forEach((l, k) => text(l, x + 4, ty + 2 + k * LH, t.color));
     ty -= 12;
   }
   game.toasts = game.toasts.filter((t) => t.t > 0);
@@ -72,6 +75,19 @@ requestAnimationFrame(frame);
 // Handy for debugging and automated play-tests.
 game.dbg.ambush = ambush; // (play-tests: bring on a pirate of a given level)
 game.dbg.shipFacing = shipFacing; game.dbg.shipFacingSmall = shipFacingSmall; game.dbg.pirateFacing = pirateFacing; game.dbg.rocketFacing = rocketFacing; game.dbg.small = small; game.dbg.rockSprite = rockSprite;
+// (play-tests: render the music off line and measure how loud it is)
+game.dbg.musicTest = async (seconds: number) => {
+  const ctx = new OfflineAudioContext(2, 44100 * seconds, 44100);
+  makeMusic(ctx, ctx.destination).scheduleAll(seconds);
+  const buf = await ctx.startRendering(), a = buf.getChannelData(0), b = buf.getChannelData(1);
+  const out: { t: number; peak: number; rms: number }[] = [];
+  for (let s = 0; s < seconds; s += 12.8) {
+    let peak = 0, sum = 0, n = 0;
+    for (let i = Math.floor(s * 44100); i < Math.min(a.length, (s + 12.8) * 44100); i++) { peak = Math.max(peak, Math.abs(a[i]), Math.abs(b[i])); sum += a[i] * a[i] + b[i] * b[i]; n += 2; }
+    out.push({ t: s, peak: +peak.toFixed(3), rms: +Math.sqrt(sum / n).toFixed(4) });
+  }
+  return { out, pcm: [a, b] };
+};
 game.dbg.orbit = orbitBody; // (play-tests: put the ship straight into orbit)
 (window as unknown as Record<string, unknown>).__game = game;
 (window as unknown as Record<string, unknown>).__overflow = overflow;

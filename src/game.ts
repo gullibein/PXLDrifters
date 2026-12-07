@@ -15,6 +15,8 @@ export interface Mode {
   canPause?(): boolean;
   /** which page of the help belongs to this screen */
   help?: string;
+  /** the music for this screen: 'space', or '' for none. A screen that does not say plays what the one under it plays. */
+  music?: string;
 }
 
 export const game = {

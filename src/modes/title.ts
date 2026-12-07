@@ -1,5 +1,5 @@
 // Title screen: continue, or start a new seeded universe.
-import { view, rect, text, wrap, bigText, button, draw, ui, PAL } from '../core/gfx';
+import { view, rect, text, wrap, bigText, button, draw, ui, PAL, LH } from '../core/gfx';
 import { setTouchBtns } from '../core/input';
 import { sfx } from '../core/audio';
 import { hash2 } from '../core/rng';
@@ -76,6 +76,7 @@ function randomBattle() {
 }
 
 export const titleMode: Mode = {
+  music: 'space',
   enter() {
     saved = loadGame();
   },
@@ -101,7 +102,7 @@ export const titleMode: Mode = {
       bigText(title[i], x + 1, y + 1, PAL.p, big);
       bigText(title[i], x, y, [PAL.y, PAL.o, PAL.P, PAL.a, PAL.l][i % 5], big);
     }
-    wrap('A TINY CREW IN A VERY BIG GALAXY', W - 8).forEach((l, i) => text(l, W / 2, 84 + i * 9, PAL.s, 1));
+    wrap('A TINY CREW IN A VERY BIG GALAXY', W - 8).forEach((l, i) => text(l, W / 2, 84 + i * LH, PAL.s, 1));
     const tight = H < 200, step = tight ? 17 : 19; // (three buttons have to clear the footer on a short screen)
     let y = tight ? 100 : 104;
     if (saved) {
@@ -122,6 +123,6 @@ export const titleMode: Mode = {
     // (temporary: a quick fight against a random, evenly matched ship; it does not touch your save)
     if (button(W / 2 - 60, y, 120, 15, 'RANDOM BATTLE', { color: PAL.a })) { sfx('good'); confirmNew = false; randomBattle(); }
     const foot = wrap('EVERY NEW GAME IS A NEW PROCEDURAL GALAXY', W - 8).concat('KEYBOARD + MOUSE, OR TOUCH');
-    foot.forEach((l, i) => text(l, W / 2, H - 3 - (foot.length - i) * 10, PAL.d, 1));
+    foot.forEach((l, i) => text(l, W / 2, H - 3 - (foot.length - i) * (LH + 1), PAL.d, 1));
   },
 };
