@@ -1,9 +1,13 @@
-// The jukebox (jukebox.html): every piece of the game's music on one page, for listening to outside the game.
+// The jukebox (jukebox.html): every piece of the game's music on one page, for listening to outside the game
+// (each in the player's own version, where one has been saved in the studio).
 //
 // Unlike the game it has to keep playing while its tab is in the background, where a browser lets a page run only
 // about once a second (or less). So the clock that keeps the notes coming is a worker, which is not slowed down,
 // and the notes are scheduled several seconds ahead in case it is held up anyway.
-import { PIECES, makeMusic, type Group } from './core/synth';
+import { makeMusic, needsFx, prepare, type Group } from './core/synth';
+import { allSongs } from './core/songs';
+
+const PIECES = allSongs(); // (with the changes saved in the studio, if there are any)
 
 const params = new URLSearchParams(location.search);
 const SLOT = Math.max(4, +(params.get('slot') ?? 300)); // seconds to a piece when playing them all
@@ -25,6 +29,7 @@ let cur: ReturnType<typeof makeMusic> | null = null;
 let index = 0; // the piece that is playing, or that PLAY will start
 let playing = false, all = false, fading = false, startAt = 0;
 let volume = 65;
+let fx = false; // the bit crusher and the grains are loaded
 try {
   const s = JSON.parse(localStorage.getItem(KEY) ?? '{}');
   if (s.index >= 0 && s.index < PIECES.length) index = s.index | 0;
@@ -53,7 +58,8 @@ function start(i: number) {
   const c = sound(), now = c.currentTime;
   cur?.end(now, 0.3);
   index = (i + PIECES.length) % PIECES.length;
-  cur = makeMusic(c, out!, index);
+  if (needsFx(PIECES[index]) && !fx) { cur = null; void prepare(c).then(() => { fx = true; if (index === (i + PIECES.length) % PIECES.length) start(i); }); return; } // (its effects have to be loaded first)
+  cur = makeMusic(c, out!, PIECES[index]);
   playing = true; fading = false; startAt = now;
   cur.frame(now, true, AHEAD);
   remember(); draw();
@@ -141,5 +147,11 @@ try {
 } catch { /* no workers here: the page's own timer below does it alone */ }
 setInterval(() => { tick(); time(); }, 500);
 document.addEventListener('visibilitychange', tick);
+// a song saved in the studio (in another tab) is played that way from the next time it is started
+window.addEventListener('storage', (e) => {
+  if (e.key !== 'pxldrifters-songs') return;
+  const fresh = allSongs();
+  PIECES.forEach((p, i) => { const f = fresh.find((x) => x.name === p.name); if (f) PIECES[i] = f; });
+});
 draw();
 (window as unknown as Record<string, unknown>).__juke = { sound: () => ({ ctx, out }), state: () => ({ index, name: PIECES[index].name, playing, all, fading, at: ctx ? ctx.currentTime - startAt : 0, ctx: ctx?.state, slot: SLOT, pieces: PIECES.length }) };

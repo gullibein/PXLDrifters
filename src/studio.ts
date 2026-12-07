@@ -1,0 +1,788 @@
+// The studio (studio.html): a synthesizer and mixer for changing the game's music. Every song is plain data (see
+// synth.ts): this page shows all of it as knobs, sliders, switches and grids, plays the song while it is changed,
+// and keeps the result in the browser, where the game and the jukebox find it (see allSongs in songs.ts).
+import { makeMusic, prepare, type Song, type Track, type Wave, type FType, type Mode, type Note, type Group } from './core/synth';
+import { SONGS, SOUNDS, allSongs, builtIn, saveSong, forgetSong, savedSongs, tidy, voice, rule, strip } from './core/songs';
+
+const AHEAD = 0.35; // seconds of notes kept scheduled (little, so that a change is heard at once)
+const KEY = 'pxldrifters-studio';
+const $ = (id: string) => document.getElementById(id)!;
+type Kid = Node | string | null | false | undefined;
+/** make an element: h('div', { class: 'row', onclick }, child, 'text') */
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: Kid[]): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  for (const k of Object.keys(props)) {
+    const v = props[k];
+    if (v === undefined || v === false) continue;
+    if (k.startsWith('on') && typeof v === 'function') (e as unknown as Record<string, unknown>)[k] = v;
+    else if (k === 'class') e.className = String(v);
+    else e.setAttribute(k, v === true ? '' : String(v));
+  }
+  for (const c of kids) if (c) e.append(c);
+  return e;
+}
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+
+// ---------------------------------------------------------------- notes by name
+const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+/** 60 is C4, 61 is C#4 (a pitch between two notes is shown as a number) */
+const noteName = (m: number) => (Number.isInteger(m) ? NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1) : String(+m.toFixed(2)));
+function parseNote(s: string): number | null {
+  const t = s.trim(), m = /^([A-Ga-g])([#b]?)(-?\d)$/.exec(t);
+  if (m) return [9, 11, 0, 2, 4, 5, 7]['abcdefg'.indexOf(m[1].toLowerCase())] + (m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0) + (+m[3] + 1) * 12;
+  return t !== '' && isFinite(+t) ? +t : null;
+}
+
+// ---------------------------------------------------------------- the song, and what has been done to it
+let song: Song = copy(SONGS[0]);
+let sel = 0; // the track being edited
+let dirty = false;
+let past: string[] = [], future: string[] = [];
+let volume = 65, testNote = 60;
+try {
+  const s = JSON.parse(localStorage.getItem(KEY) ?? '{}');
+  if (s.volume >= 0 && s.volume <= 100) volume = +s.volume;
+  const first = allSongs().find((x) => x.name === s.song);
+  if (first) song = first;
+} catch { /* no browser storage: start with the first song */ }
+const remember = () => { try { localStorage.setItem(KEY, JSON.stringify({ volume, song: song.name })); } catch { /* as above */ } };
+const track = (): Track | undefined => song.tracks[sel];
+
+// ---------------------------------------------------------------- sound
+let ctx: AudioContext | null = null, out: GainNode | null = null, scope: AnalyserNode | null = null;
+let cur: ReturnType<typeof makeMusic> | null = null;
+let playing = false, needApply = false, starting: Promise<void> | null = null;
+let noWorklet = false; // this browser will not run the bit crusher and the grains
+/** the sound output and the player for the song (made at the first click: a browser will not make sound before one) */
+function ensure(): Promise<void> {
+  if (!starting) starting = (async () => {
+    ctx = new AudioContext();
+    const limit = ctx.createDynamicsCompressor();
+    limit.threshold.value = -3; limit.knee.value = 0; limit.ratio.value = 20; limit.attack.value = 0.003; limit.release.value = 0.1;
+    out = ctx.createGain(); scope = ctx.createAnalyser(); scope.fftSize = 1024;
+    out.connect(limit); limit.connect(ctx.destination); out.connect(scope);
+    setVolume();
+    if (!(await prepare(ctx))) { noWorklet = true; drawEditor(); }
+  })();
+  return starting.then(() => {
+    if (ctx!.state !== 'running') void ctx!.resume().catch(() => {});
+    if (!cur) cur = makeMusic(ctx!, out!, song, true);
+  });
+}
+function setVolume() { if (out && ctx) out.gain.setTargetAtTime((volume / 100) * 3, ctx.currentTime, 0.05); }
+async function play() {
+  await ensure();
+  playing = true;
+  cur!.frame(ctx!.currentTime, true, AHEAD);
+  drawDeck();
+}
+function stop() {
+  playing = false;
+  if (ctx && cur) cur.frame(ctx.currentTime, false);
+  drawDeck();
+}
+/** the song is another object now (another song, or a step back): a new player for it, carrying on where the old one was */
+function swap(keepPlace: boolean) {
+  if (!ctx || !cur) return;
+  const at = keepPlace ? cur.where()?.section ?? 0 : 0;
+  cur.end(ctx.currentTime, 0.04);
+  cur = makeMusic(ctx, out!, song, true);
+  cur.rewind(at);
+  if (playing) cur.frame(ctx.currentTime, true, AHEAD);
+}
+function tick() {
+  if (!playing || !ctx || !cur) return;
+  if (ctx.state !== 'running') { void ctx.resume().catch(() => {}); return; }
+  cur.frame(ctx.currentTime, true, AHEAD);
+}
+
+// ---------------------------------------------------------------- changes
+/** something was changed (done: the change is complete, so it becomes a step that UNDO goes back over) */
+function touched(done = true) {
+  dirty = true; needApply = true;
+  if (done) {
+    const j = JSON.stringify(song);
+    if (j !== past[past.length - 1]) { past.push(j); future = []; if (past.length > 120) past.shift(); }
+  }
+  drawStatus();
+}
+function load(s: Song, fresh: boolean) {
+  song = s; sel = clamp(sel, 0, Math.max(0, song.tracks.length - 1));
+  if (fresh) { past = [JSON.stringify(song)]; future = []; dirty = false; sel = 0; }
+  swap(!fresh);
+  drawAll();
+}
+function undo() { if (past.length < 2) return; future.push(past.pop()!); dirty = true; load(JSON.parse(past[past.length - 1]), false); }
+function redo() { const j = future.pop(); if (!j) return; past.push(j); dirty = true; load(JSON.parse(j), false); }
+
+// ---------------------------------------------------------------- controls
+interface K {
+  min: number; max: number; def?: number;
+  log?: boolean; // the knob moves in ratios (pitches, times)
+  curve?: number; // above 1: finer at the low end
+  int?: boolean; dp?: number; unit?: string;
+  show?: (v: number) => string;
+  hint?: string;
+  late?: boolean; // only tell the music when the knob is let go (for changes that take a moment)
+}
+type Bag = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+const COL = { bg: '#0c0d18', line: '#333c57', navy: '#29366f', sky: '#41a6f6', cyan: '#73eff7', white: '#f4f4f4', yellow: '#ffcd75', green: '#a7f070', dim: '#566c86' };
+/** A knob for the number obj[key]. */
+function knob(label: string, obj: Bag, key: string, k: K, after?: () => void): HTMLElement {
+  const dp = k.dp ?? (k.int ? 0 : 2);
+  const toPos = (v: number) => clamp(k.log ? Math.log(Math.max(v, k.min) / k.min) / Math.log(k.max / k.min) : Math.pow((v - k.min) / (k.max - k.min), 1 / (k.curve ?? 1)), 0, 1);
+  const fromPos = (p: number) => (k.log ? k.min * Math.pow(k.max / k.min, p) : k.min + (k.max - k.min) * Math.pow(p, k.curve ?? 1));
+  const fmt = (v: number) => (k.show ? k.show(v) : (+v.toFixed(dp)) + (k.unit ? ' ' + k.unit : ''));
+  const cv = h('canvas', { width: 20, height: 20, tabindex: 0, role: 'slider', 'aria-label': label, 'aria-valuemin': k.min, 'aria-valuemax': k.max });
+  const val = h('button', { class: 'val', title: 'Click to type a value' });
+  const box = h('div', { class: 'knob', title: k.hint }, h('span', {}, label), cv, val);
+  const g = cv.getContext('2d')!;
+  function paint() {
+    const v = +obj[key], p = toPos(v), zero = k.min < 0 && k.max > 0 ? toPos(0) : 0;
+    g.clearRect(0, 0, 20, 20);
+    // a ring of lights up to where the knob is (from the middle, for a knob that goes both ways)
+    for (let i = 0; i <= 12; i++) {
+      const q = i / 12, a = ((135 + 270 * q) * Math.PI) / 180, lit = q >= Math.min(p, zero) - 0.001 && q <= Math.max(p, zero) + 0.001 && (p !== zero || zero > 0);
+      g.fillStyle = lit ? COL.green : COL.line;
+      g.fillRect(Math.round(9.5 + Math.cos(a) * 9), Math.round(9.5 + Math.sin(a) * 9), 1, 1);
+    }
+    for (let y = 3; y < 17; y++) for (let x = 3; x < 17; x++) {
+      const d = Math.hypot(x - 9.5, y - 9.5);
+      if (d < 6.6) { g.fillStyle = d > 5.4 ? COL.sky : y < 9 && x < 10 && d < 4.5 ? '#35468c' : COL.navy; g.fillRect(x, y, 1, 1); }
+    }
+    const a = ((135 + 270 * p) * Math.PI) / 180;
+    g.fillStyle = COL.white;
+    for (const r of [2.2, 3.4, 4.6]) g.fillRect(Math.round(9.5 + Math.cos(a) * r - 0.5), Math.round(9.5 + Math.sin(a) * r - 0.5), 1, 1);
+    val.textContent = fmt(v);
+    cv.setAttribute('aria-valuenow', String(v)); cv.setAttribute('aria-valuetext', fmt(v));
+  }
+  const places = k.dp === 0 ? 0 : Math.max(dp, 2) + 1; // (kept a little finer than it is shown)
+  const round = (v: number) => { v = clamp(v, k.min, k.max); return k.int ? Math.round(v) : +v.toFixed(places); };
+  function put(v: number, done: boolean) {
+    v = round(v);
+    const was = obj[key];
+    obj[key] = v;
+    paint();
+    if ((v !== was || done) && (!k.late || done)) { touched(done); after?.(); }
+  }
+  let drag: { x: number; y: number; p: number } | null = null;
+  cv.onpointerdown = (e) => { drag = { x: e.clientX, y: e.clientY, p: toPos(+obj[key]) }; cv.setPointerCapture(e.pointerId); cv.focus(); e.preventDefault(); };
+  cv.onpointermove = (e) => {
+    if (!drag) return;
+    const d = ((drag.y - e.clientY) + (e.clientX - drag.x)) / (e.shiftKey ? 700 : 170);
+    put(fromPos(clamp(drag.p + d, 0, 1)), false);
+  };
+  cv.onpointerup = cv.onpointercancel = () => { if (drag) { drag = null; put(+obj[key], true); } };
+  cv.ondblclick = () => { if (k.def !== undefined) put(k.def, true); };
+  // (a key held down is one change, not a hundred: it is counted when the key is let go)
+  let keyed = false;
+  cv.onkeydown = (e) => {
+    const dir = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowDown' || e.key === 'ArrowLeft' ? -1 : 0;
+    const v = +obj[key];
+    let n: number;
+    if (dir) {
+      n = k.int ? v + dir : round(fromPos(clamp(toPos(v) + dir * (e.shiftKey ? 0.002 : 0.01), 0, 1)));
+      if (n === v) n = v + dir * Math.pow(10, -places); // (the smallest step there is, where the knob is at its finest)
+    } else if (e.key === 'Home') n = k.min; else if (e.key === 'End') n = k.max; else return;
+    e.preventDefault();
+    keyed = true; put(n, false);
+  };
+  cv.onkeyup = cv.onblur = () => { if (keyed) { keyed = false; put(+obj[key], true); } };
+  val.onclick = () => {
+    const inp = h('input', { type: 'number', step: 'any', value: String(+(+obj[key]).toFixed(places)), 'aria-label': label });
+    const done = (keep: boolean) => { if (keep && inp.value !== '' && isFinite(+inp.value)) put(+inp.value, true); inp.replaceWith(val); };
+    inp.onblur = () => done(true);
+    inp.onkeydown = (e) => { if (e.key === 'Enter') inp.blur(); if (e.key === 'Escape') { inp.onblur = null; done(false); } e.stopPropagation(); };
+    val.replaceWith(inp); inp.focus(); inp.select();
+  };
+  paint();
+  return box;
+}
+/** a choice among a few named things */
+function pick<T extends string>(label: string, obj: Bag, key: string, options: [T, string][], after?: () => void): HTMLElement {
+  const s = h('select', { 'aria-label': label });
+  for (const [v, t] of options) s.append(h('option', { value: v }, t));
+  s.value = obj[key];
+  s.onchange = () => { obj[key] = s.value; touched(); after?.(); };
+  return h('label', { class: 'field' }, label, s);
+}
+function textField(label: string, obj: Bag, key: string, wide = false, max = 28, after?: () => void): HTMLElement {
+  const i = h('input', { type: 'text', value: obj[key], maxlength: max, 'aria-label': label });
+  i.onchange = () => { obj[key] = i.value; touched(); after?.(); };
+  i.onkeydown = (e) => e.stopPropagation();
+  return h('label', { class: 'field' + (wide ? ' wide' : '') }, label, i);
+}
+/** a list of numbers (or, with `names`, of notes) written out with spaces between */
+function listField(label: string, obj: Bag, key: string, o: { names?: boolean; hint?: string; plus?: number; wide?: boolean; min?: number } = {}, after?: () => void): HTMLElement {
+  const plus = o.plus ?? 0;
+  const show = () => (obj[key] as number[]).map((v) => (o.names ? noteName(v) : String(v + plus))).join(' ');
+  const i = h('input', { type: 'text', value: show(), 'aria-label': label, title: o.hint, size: 14 });
+  i.onchange = () => {
+    const words = i.value.split(/[\s,]+/).filter(Boolean), vals = words.map((w) => (o.names ? parseNote(w) : isFinite(+w) ? +w - plus : null));
+    if (vals.some((v) => v === null) || vals.length < (o.min ?? 0)) { i.classList.add('bad'); return; }
+    i.classList.remove('bad');
+    obj[key] = vals; i.value = show(); touched(); after?.();
+  };
+  i.onkeydown = (e) => e.stopPropagation();
+  return h('label', { class: 'field' + (o.wide ? ' wide' : ''), title: o.hint }, label, i);
+}
+const group = (title: string, ...kids: Kid[]) => h('fieldset', { class: 'grp' }, h('legend', {}, title), ...kids);
+const row = (...kids: Kid[]) => h('div', { class: 'row' }, ...kids);
+const note = (t: string) => h('p', { class: 'note' }, t);
+const FILTERS: [FType, string][] = [['none', 'OFF'], ['lowpass', 'LOW PASS (DULLER)'], ['highpass', 'HIGH PASS (THINNER)'], ['bandpass', 'BAND PASS (NASAL)']];
+const WAVES: [Wave, string][] = [['sine', 'SINE (PURE)'], ['triangle', 'TRIANGLE (SOFT)'], ['sawtooth', 'SAW (BRIGHT)'], ['square', 'SQUARE (HOLLOW)']];
+const HZ = (v: number) => (v >= 1000 ? +(v / 1000).toFixed(2) + ' kHz' : Math.round(v) + ' Hz');
+const SEC = (v: number) => (v < 1 ? Math.round(v * 1000) + ' ms' : +v.toFixed(2) + ' s');
+const PCT = (v: number) => Math.round(v * 100) + '%';
+
+let shown = { part: -1, chord: -1, step: -1 }; // what the moving marks on the page show now
+let mine = new Set(Object.keys(savedSongs())); // the names of the songs saved in this browser
+
+// ---------------------------------------------------------------- the top bar
+function drawDeck() {
+  $('play').textContent = playing ? 'Stop' : 'Play';
+  $('play').classList.toggle('on', playing);
+}
+function drawStatus() {
+  const own = !SONGS.some((s) => s.name === song.name), kept = mine.has(song.name);
+  const st = $('status');
+  st.textContent = dirty ? 'Changed, not saved' : kept ? 'Saved in this browser: the game and the jukebox play this version' : 'As it comes with the game';
+  st.className = 'grow' + (dirty ? ' dirty' : kept ? ' saved' : '');
+  ($('undo') as HTMLButtonElement).disabled = past.length < 2;
+  ($('redo') as HTMLButtonElement).disabled = !future.length;
+  const rv = $('revert') as HTMLButtonElement;
+  rv.textContent = own ? 'Delete song' : 'Back to original';
+  rv.title = own ? 'Remove this song of yours from this browser' : 'Throw away your version of this song and go back to the one that comes with the game';
+  rv.disabled = own ? !kept : !kept && !dirty;
+  document.title = (dirty ? '* ' : '') + song.name + ' - PXLDrifters studio';
+}
+const GROUPS: [Group, string][] = [['space', 'SPACE, ORBIT AND STATIONS'], ['battle', 'BATTLE'], ['planet', 'PLANET: PEACEFUL'], ['dark', 'PLANET: DARK'], ['danger', 'PLANET: DANGER']];
+function drawPicker() {
+  const s = $('song') as HTMLSelectElement, list = allSongs();
+  mine = new Set(Object.keys(savedSongs()));
+  s.replaceChildren();
+  for (const [g, title] of GROUPS) {
+    const og = h('optgroup', { label: title });
+    for (const x of list) if (x.group === g) og.append(h('option', { value: x.name }, x.name + (mine.has(x.name) ? '  (yours)' : '')));
+    if (og.children.length) s.append(og);
+  }
+  if (!list.some((x) => x.name === song.name)) s.append(h('option', { value: song.name }, song.name + '  (not saved)'));
+  s.value = song.name;
+}
+function save() {
+  const s = copy(song);
+  for (const t of s.tracks) t.solo = false;
+  if (!saveSong(s)) { alert('This browser would not keep the song. EXPORT saves it as a file instead.'); return; }
+  dirty = false; remember(); drawPicker(); drawStatus();
+}
+function download(name: string, text: string) {
+  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'application/json' })), download: name });
+  document.body.append(a); a.click(); a.remove();
+}
+
+// ---------------------------------------------------------------- the song as a whole
+function drawSong() {
+  // (the speed is kept as the length of a step; shown as steps a minute, which is easier to think in)
+  const speed = { get v() { return 60 / song.step; }, set v(n: number) { song.step = +(60 / n).toFixed(4); } };
+  $('songpanel').replaceChildren(
+    h('h2', {}, 'SONG'),
+    row(
+      textField('Name', song, 'name', false, 28, () => { drawStatus(); }),
+      pick('Where it belongs', song, 'group', GROUPS),
+      textField('About', song, 'about', true, 140),
+    ),
+    h('div', { class: 'row', style: 'margin-top:8px;align-items:stretch' },
+      group('TIME',
+        row(
+          knob('Speed', speed, 'v', { min: 30, max: 900, log: true, dp: 0, def: 200, show: (v) => Math.round(v) + ' /min', hint: 'Steps a minute. Every rhythm in the song is counted in steps.' }),
+          knob('Steps to a chord', song, 'steps', { min: 1, max: 96, int: true, hint: 'How many steps each chord lasts' }),
+          knob('Parts', song, 'sections', { min: 1, max: 32, int: true, late: true, hint: 'How many parts the arrangement has (each part lasts one chord). It goes round and round.' }, () => {
+            for (const t of song.tracks) t.arr = t.arr.padEnd(song.sections, 'x').slice(0, song.sections);
+            drawTracks();
+          }),
+          knob('Song level', song, 'gain', { min: 0, max: 3, dp: 2, def: 1, curve: 2 }),
+        )),
+      group('ECHO',
+        row(
+          knob('Time', song.echo, 'steps', { min: 0.25, max: 8, dp: 2, def: 2, unit: 'steps', hint: 'How long after a note its echo comes, in steps' }),
+          knob('Repeats', song.echo, 'back', { min: 0, max: 0.92, dp: 2, def: 0.4, show: PCT, hint: 'How much of each echo comes back again' }),
+          knob('Tone', song.echo, 'tone', { min: 200, max: 9000, log: true, dp: 0, def: 1700, show: HZ, hint: 'Each echo is duller than the last: lower is duller' }),
+          knob('Level', song.echo, 'level', { min: 0, max: 1.5, dp: 2, def: 0.5 }),
+        )),
+      group('REVERB',
+        row(
+          knob('Room size', song.reverb, 'size', { min: 0.2, max: 10, dp: 1, def: 3, curve: 1.6, late: true, show: SEC, hint: 'How long a sound rings on in the room' }),
+          knob('Level', song.reverb, 'mix', { min: 0, max: 1.5, dp: 2, def: 0.4 }),
+        )),
+    ),
+  );
+}
+
+// ---------------------------------------------------------------- tracks and arrangement
+let heads: HTMLElement[] = [], meters: HTMLElement[] = [], trackRows: HTMLElement[] = [];
+function drawTracks() {
+  const t = h('table', { class: 'tracks' }), n = song.sections, nc = Math.max(1, song.chords.length);
+  heads = []; meters = []; trackRows = []; shown.part = -1;
+  const top = h('tr', {}, h('th', { colspan: 5, style: 'text-align:right;padding-right:6px' }, 'PART'));
+  const sub = h('tr', {}, h('th', { colspan: 5, style: 'text-align:right;padding-right:6px' }, 'CHORD'));
+  for (let i = 0; i < n; i++) {
+    const th = h('th', {}, String(i + 1));
+    heads.push(th); top.append(th); sub.append(h('th', {}, String((i % nc) + 1)));
+  }
+  t.append(top, sub);
+  const anySolo = song.tracks.some((x) => x.solo);
+  song.tracks.forEach((tr, i) => {
+    const r = h('tr', { class: (i === sel ? 'sel ' : '') + (tr.mute || (anySolo && !tr.solo) ? 'off' : '') });
+    const nameB = h('button', { class: 'tname', title: tr.name, onclick: () => { sel = i; drawTracks(); drawEditor(); } }, tr.name);
+    const m = h('button', { class: 'ms m' + (tr.mute ? ' on' : ''), title: 'Off (mute)', 'aria-pressed': tr.mute, onclick: () => { tr.mute = !tr.mute; touched(); drawTracks(); } }, 'M');
+    const s = h('button', { class: 'ms s' + (tr.solo ? ' on' : ''), title: 'Only this (solo)', 'aria-pressed': tr.solo, onclick: () => { tr.solo = !tr.solo; touched(); drawTracks(); } }, 'S');
+    const vol = h('input', { type: 'range', min: 0, max: 200, value: Math.round(tr.mix.vol * 100), 'aria-label': tr.name + ' volume', title: 'Volume' });
+    vol.oninput = () => { tr.mix.vol = +vol.value / 100; touched(false); };
+    vol.onchange = () => { touched(); if (i === sel) drawEditor(); };
+    const bar = h('i'), meter = h('span', { class: 'meter' }, bar);
+    meters.push(bar);
+    r.append(h('td', {}, nameB), h('td', {}, m), h('td', {}, s), h('td', {}, vol), h('td', {}, meter));
+    for (let k = 0; k < n; k++) {
+      const c = h('button', { class: 'cell' + (tr.arr[k] === 'x' ? ' x' : ''), 'aria-label': tr.name + ', part ' + (k + 1), 'aria-pressed': tr.arr[k] === 'x' });
+      c.onclick = () => {
+        const a = [...tr.arr.padEnd(n, '.')]; a[k] = a[k] === 'x' ? '.' : 'x'; tr.arr = a.join('');
+        c.classList.toggle('x', a[k] === 'x'); c.setAttribute('aria-pressed', String(a[k] === 'x'));
+        touched(); if (i === sel) drawWords();
+      };
+      r.append(h('td', {}, c));
+    }
+    trackRows.push(r); t.append(r);
+  });
+  $('tracks').replaceChildren(t);
+  const move = (d: number) => { const j = sel + d; if (j < 0 || j >= song.tracks.length) return; [song.tracks[sel], song.tracks[j]] = [song.tracks[j], song.tracks[sel]]; sel = j; touched(); drawTracks(); };
+  $('trackbuttons').replaceChildren(
+    h('button', { onclick: () => {
+      song.tracks.push({ name: 'NEW TRACK', mute: false, solo: false, arr: 'x'.repeat(song.sections), voice: SOUNDS[4][1](), rule: rule({ pat: 'x...', seq: [0, 2, 4, 2], vel: 0.07 }), mix: strip({ echo: 1 }) });
+      sel = song.tracks.length - 1; touched(); drawTracks(); drawEditor();
+    } }, '+ New track'),
+    h('button', { onclick: () => { const t0 = track(); if (!t0) return; const c = copy(t0); c.name = (c.name + ' 2').slice(0, 28); c.solo = false; song.tracks.splice(sel + 1, 0, c); sel++; touched(); drawTracks(); drawEditor(); } }, 'Duplicate'),
+    h('button', { onclick: () => move(-1), title: 'Move the track up the list' }, 'Up'),
+    h('button', { onclick: () => move(1), title: 'Move the track down the list' }, 'Down'),
+    h('button', { class: 'warn', onclick: () => { if (song.tracks.length < 2) return; song.tracks.splice(sel, 1); sel = clamp(sel, 0, song.tracks.length - 1); touched(); drawTracks(); drawEditor(); } }, 'Delete track'),
+  );
+}
+
+// ---------------------------------------------------------------- the track being edited
+const MODES: [Mode, string, string][] = [
+  ['chord', 'CHORD', 'All the held notes of the chord, together (or only some of them).'],
+  ['bass', 'BASS', 'The bass note of the chord.'],
+  ['seq', 'IN ORDER', 'The chord\'s tune notes, in an order you set, one to each hit.'],
+  ['random', 'BY CHANCE', 'Any one of the chord\'s tune notes, picked afresh every hit.'],
+  ['walk', 'WANDER', 'A note close to the last one: it wanders up and down the tune notes.'],
+  ['tune', 'WRITTEN', 'A tune written out note by note.'],
+  ['note', 'ONE PITCH', 'Always the same pitch (drums and noises).'],
+  ['free', 'ANYWHERE', 'Any pitch at all between two limits (drops, chirps).'],
+];
+let wordsBox: HTMLElement | null = null, patCells: HTMLElement[] = [], envCanvas: HTMLCanvasElement | null = null;
+/** the rule of a track, said in plain words */
+function inWords(tr: Track): string {
+  const r = tr.rule, out: string[] = [], nth = (l: number[]) => l.map((v) => v + 1).join(', ');
+  const parts = [...tr.arr].filter((c) => c === 'x').length;
+  if (r.mode === 'tune') out.push('Plays a written tune (' + r.tunes.length + (r.tunes.length === 1 ? ' line, the same for every chord' : ' lines, one for each chord in turn') + ')' + (r.chance < 1 ? ', leaving out about ' + PCT(1 - r.chance) + ' of the notes' : '') + '.');
+  else {
+    const L = r.pat.length, xs = [...r.pat].filter((c) => c === 'x').length, os = [...r.pat].filter((c) => c === 'o').length;
+    if (!xs && !os) out.push('Its rhythm is empty: it plays nothing.');
+    else {
+      let s = xs + os === L ? 'Plays on every step' : 'Plays on ' + (xs + os) + ' of every ' + L + ' steps' + (L >= song.steps ? ' (once through for each chord)' : '');
+      if (os) s += xs + os === L ? ' (of every ' + L + ', ' + xs + ' loud and ' + os + ' soft)' : ': ' + xs + ' loud, ' + os + ' soft';
+      if (r.chance < 1 || (os && r.chanceLo < 1)) s += '. A loud hit sounds ' + PCT(r.chance) + ' of the time' + (os ? ', a soft one ' + PCT(r.chanceLo) : '');
+      out.push(s + '.');
+    }
+    const span = 'tune notes ' + (Math.round(r.from) + 1) + ' to ' + (Math.round(r.to) + 1);
+    out.push({
+      chord: r.seq.length ? 'Each hit plays held notes ' + nth(r.seq) + ' of the chord together.' : 'Each hit plays all the held notes of the chord together.',
+      bass: 'Each hit plays the bass note of the chord.',
+      seq: 'The hits take the chord\'s tune notes in this order: ' + nth(r.seq) + (r.climb ? ', starting ' + r.climb + ' further up each time round' : '') + '.',
+      random: 'Each hit picks one of ' + span + ' by chance.',
+      walk: 'Each hit moves from the last note by one of these: ' + r.walk.join(', ') + ' (staying within ' + span + ')' + (r.home.length ? '; it starts each chord on note ' + nth(r.home.slice(0, 2)).replace(', ', ' to ') : '') + '.',
+      note: 'Every hit is the same pitch: ' + noteName(r.note) + '.',
+      free: 'Each hit is any pitch between ' + noteName(Math.round(r.from)) + ' and ' + noteName(Math.round(r.to)) + '.',
+      tune: '',
+    }[r.mode]);
+  }
+  if (r.shift) out.push('Everything is moved ' + Math.abs(r.shift) + ' half steps ' + (r.shift > 0 ? 'up' : 'down') + (Math.abs(r.shift) === 12 ? ' (an octave)' : '') + '.');
+  if (r.offs.some((v) => v)) out.push('The hits in turn are raised by ' + r.offs.join(', ') + ' half steps.');
+  if (r.stack.length) out.push('Each note sounds together with the notes ' + r.stack.join(', ') + ' half steps above the one picked.');
+  if (r.again > 0) out.push(PCT(r.again) + ' of the time a second note follows, ' + r.againShift + ' half steps away, ' + r.againAfter + ' steps later.');
+  if (r.burst[1] > 1) out.push('Each hit is ' + r.burst[0] + ' to ' + r.burst[1] + ' quick notes.');
+  if (r.slide.length) out.push('Each note slides by ' + r.slide.join(' or ') + ' half steps as it sounds.');
+  out.push(parts === song.sections ? 'It plays in every part of the song.' : parts ? 'It plays in ' + parts + ' of the ' + song.sections + ' parts of the song.' : 'It is in none of the parts of the song.');
+  return out.filter(Boolean).join(' ');
+}
+function drawWords() { const t = track(); if (wordsBox && t) wordsBox.textContent = inWords(t); }
+function drawEnv() {
+  const t = track(), c = envCanvas;
+  if (!t || !c) return;
+  const v = t.voice, g = c.getContext('2d')!, W = c.width, H = c.height, struck = v.s <= 0.001;
+  // (the loudness of one note over time: up, down to where it is held, and away after it is let go)
+  const hold = struck ? 0 : Math.max(0.3, (v.a + v.d + v.r) * 0.3), total = struck ? Math.max(v.a + 0.01, v.d) : v.a + v.d + hold + v.r;
+  const X = (s: number) => 2 + (s / total) * (W - 4), Y = (l: number) => H - 3 - l * (H - 6);
+  g.clearRect(0, 0, W, H);
+  g.strokeStyle = COL.green; g.lineWidth = 1; g.beginPath(); g.moveTo(X(0), Y(0)); g.lineTo(X(v.a), Y(1));
+  if (struck) for (let i = 1; i <= 24; i++) { const s = v.a + ((total - v.a) * i) / 24; g.lineTo(X(s), Y(Math.pow(0.0001, (s - v.a) / (total - v.a)))); }
+  else { g.lineTo(X(v.a + v.d), Y(v.s)); g.lineTo(X(v.a + v.d + hold), Y(v.s)); g.lineTo(X(total), Y(0)); }
+  g.stroke();
+}
+function soundPanel(tr: Track): HTMLElement {
+  const v = tr.voice, redo = () => drawEditor();
+  const ready = h('select', { 'aria-label': 'Ready-made sounds' }, h('option', { value: '' }, 'TAKE A READY-MADE SOUND...'));
+  SOUNDS.forEach(([name], i) => ready.append(h('option', { value: i }, name)));
+  ready.onchange = () => { if (ready.value !== '') { tr.voice = SOUNDS[+ready.value][1](); touched(); drawEditor(); } };
+  const oscs = v.oscs.map((o, i) => h('div', { class: 'osc' },
+    pick('Wave ' + (i + 1), o, 'wave', WAVES),
+    knob('Pitch', o, 'semi', { min: -24, max: 36, dp: 2, def: 0, unit: 'st', hint: 'Half steps above or below the note (12: an octave up)' }),
+    knob('Fine', o, 'cents', { min: -50, max: 50, dp: 0, def: 0, unit: 'ct', hint: 'Hundredths of a half step out of tune' }),
+    knob('Level', o, 'level', { min: 0, max: 1.5, dp: 2, def: 1 }),
+    h('button', { class: 'small warn', title: 'Remove this oscillator', onclick: () => { v.oscs.splice(i, 1); touched(); redo(); } }, 'X'),
+  ));
+  envCanvas = h('canvas', { id: 'env', width: 240, height: 44, 'aria-hidden': 'true' });
+  const keys = h('div', { class: 'keys', title: 'Play a note with this sound' });
+  for (let m = testNote - 12; m <= testNote + 12; m++) {
+    const black = [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
+    keys.append(h('button', { class: black ? 'b' : '', 'aria-label': 'Play ' + noteName(m), title: noteName(m), onclick: () => { void ensure().then(() => cur?.audition(tr, m)); } }));
+  }
+  const test = { get v() { return testNote; }, set v(n: number) { testNote = n; } };
+  return h('section', { class: 'panel' },
+    h('h2', {}, 'SOUND'),
+    row(ready),
+    group('OSCILLATORS', ...oscs,
+      row(
+        v.oscs.length < 4 && h('button', { class: 'small', onclick: () => { v.oscs.push({ wave: 'sine', semi: 0, cents: 0, level: 0.5 }); touched(); redo(); } }, '+ Oscillator'),
+        knob('Spread', v, 'spread', { min: 0, max: 40, dp: 0, def: 0, unit: 'ct', hint: 'Above 0, every oscillator is doubled, one a little flat and one a little sharp: thicker, like several players' }),
+      )),
+    group('NOISE',
+      row(
+        knob('Level', v, 'noise', { min: 0, max: 2, dp: 2, def: 0, hint: 'Hiss: breath, drums, wind, the sea' }),
+        pick('Filter', v, 'nType', FILTERS),
+        v.nTrack ? knob('At', v, 'nFreq', { min: 0.25, max: 8, log: true, dp: 2, def: 2, show: (x) => +x.toFixed(2) + ' x note' }) : knob('At', v, 'nFreq', { min: 40, max: 12000, log: true, dp: 0, def: 2000, show: HZ }),
+        knob('Sharpness', v, 'nQ', { min: 0.1, max: 12, log: true, dp: 2, def: 0.7 }),
+        h('button', { class: 'small' + (v.nTrack ? ' on' : ''), 'aria-pressed': v.nTrack, title: 'The noise filter follows the note that is played', onclick: () => { v.nTrack = !v.nTrack; v.nFreq = v.nTrack ? 2 : 2000; touched(); redo(); } }, 'Follows note'),
+      )),
+    group('LOUDNESS OVER THE NOTE',
+      row(
+        knob('Attack', v, 'a', { min: 0.001, max: 8, curve: 3, dp: 3, def: 0.008, show: SEC, hint: 'How long the note takes to come in' }, drawEnv),
+        knob('Decay', v, 'd', { min: 0.01, max: 10, curve: 3, dp: 2, def: 1, show: SEC, hint: 'How long it takes to fall to the HOLD level (with HOLD at 0: how long the note rings)' }, drawEnv),
+        knob('Hold', v, 's', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'The level a held note stays at. At 0 the note is struck, and dies away by itself however long it is held' }, drawEnv),
+        knob('Release', v, 'r', { min: 0.005, max: 8, curve: 3, dp: 3, def: 0.1, show: SEC, hint: 'How long it takes to die away once it is let go' }, drawEnv),
+      ), envCanvas),
+    group('FILTER',
+      row(
+        pick('Kind', v, 'fType', FILTERS),
+        knob('Cutoff', v, 'cut', { min: 40, max: 12000, log: true, dp: 0, def: 2000, show: HZ }),
+        knob('Sharpness', v, 'q', { min: 0.1, max: 14, log: true, dp: 2, def: 0.7, hint: 'A ringing peak at the cutoff' }),
+        knob('Opens', v, 'fEnv', { min: 0.25, max: 8, log: true, dp: 2, def: 1, show: (x) => 'x ' + +x.toFixed(2), hint: 'Each note starts with the filter at this many times the cutoff, and comes back to it. 1: it does not move' }),
+        knob('Opens in', v, 'fAtk', { min: 0, max: 1, curve: 2.5, dp: 3, def: 0, show: SEC }),
+        knob('Closes in', v, 'fDec', { min: 0, max: 4, curve: 2.5, dp: 2, def: 0, show: (x) => (x <= 0 ? 'note' : SEC(x)), hint: '0: over the whole note' }),
+      )),
+    group('PITCH BEND',
+      row(
+        knob('From', v, 'pFrom', { min: 0.25, max: 4, log: true, dp: 2, def: 1, show: (x) => 'x ' + +x.toFixed(2), hint: 'Each note starts at this many times its pitch (a kick drum starts high and drops)' }),
+        knob('To', v, 'pTo', { min: 0.25, max: 4, log: true, dp: 2, def: 1, show: (x) => 'x ' + +x.toFixed(2) }),
+        knob('In', v, 'pTime', { min: 0.005, max: 1.5, curve: 2.5, dp: 3, def: 0.05, show: SEC }),
+        knob('Other way', v, 'pFlip', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'How often a note bends the other way instead' }),
+      )),
+    group('WAVER',
+      row(
+        knob('Speed', v, 'lfoRate', { min: 0.1, max: 20, log: true, dp: 1, def: 5, unit: 'Hz' }),
+        knob('Starts after', v, 'lfoDelay', { min: 0, max: 2, dp: 2, def: 0, show: SEC }),
+        knob('In pitch', v, 'vib', { min: 0, max: 0.06, curve: 2, dp: 3, def: 0, show: (x) => +(x * 100).toFixed(1) + '%', hint: 'Vibrato' }),
+        knob('In loudness', v, 'trem', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'Tremolo' }),
+      )),
+    group('TRY IT',
+      row(knob('Around', test, 'v', { min: 24, max: 96, int: true, def: 60, show: noteName, late: true }, redo), keys)),
+  );
+}
+function effectsPanel(tr: Track): HTMLElement {
+  const m = tr.mix;
+  return h('section', { class: 'panel' },
+    h('h2', {}, 'EFFECTS'),
+    group('LEVEL AND PLACE',
+      row(
+        knob('Volume', m, 'vol', { min: 0, max: 2, dp: 2, def: 1 }, () => { const s = trackRows[sel]?.querySelector('input[type=range]') as HTMLInputElement | null; if (s) s.value = String(Math.round(m.vol * 100)); }),
+        knob('Pan', m, 'pan', { min: -1, max: 1, dp: 2, def: 0, show: (v) => (Math.abs(v) < 0.005 ? 'MIDDLE' : (v < 0 ? 'L ' : 'R ') + Math.round(Math.abs(v) * 100)) }),
+        knob('Straight out', m, 'dry', { min: 0, max: 1.5, dp: 2, def: 1, hint: 'How much of the track is heard as it is. At 0 only its echo and reverb are heard: far away' }),
+        knob('To echo', m, 'echo', { min: 0, max: 1.5, dp: 2, def: 0 }),
+        knob('To reverb', m, 'reverb', { min: 0, max: 1.5, dp: 2, def: 0 }),
+      )),
+    group('AUTO-PAN',
+      row(
+        knob('Depth', m, 'spin', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'The track goes from side to side by itself' }),
+        knob('Speed', m, 'spinRate', { min: 0.02, max: 12, log: true, dp: 2, def: 0.3, unit: 'Hz' }),
+      )),
+    group('FILTER',
+      row(
+        pick('Kind', m, 'fType', FILTERS),
+        knob('Cutoff', m, 'cut', { min: 40, max: 12000, log: true, dp: 0, def: 1000, show: HZ }),
+        knob('Sharpness', m, 'q', { min: 0.1, max: 14, log: true, dp: 2, def: 0.7 }),
+        knob('Sweep', m, 'sweep', { min: 0, max: 3000, curve: 2, dp: 0, def: 0, show: HZ, hint: 'The cutoff goes slowly up and down by this much (keep it below the cutoff)' }),
+        knob('Sweep speed', m, 'rate', { min: 0.005, max: 8, log: true, dp: 3, def: 0.027, unit: 'Hz' }),
+        knob('Soften', m, 'smooth', { min: 0, max: 4, dp: 2, def: 0, show: (v) => (v <= 0 ? 'OFF' : 'x ' + +v.toFixed(2)), hint: 'A second, fixed low-pass filter at this many times the cutoff: takes the edge off' }),
+      )),
+    group('DRIVE AND BIT CRUSH',
+      row(
+        knob('Drive', m, 'drive', { min: 0, max: 1, curve: 2, dp: 2, def: 0, show: PCT, hint: 'Overdrive: from warm to torn' }),
+        knob('Bits', m, 'bits', { min: 1, max: 16, dp: 1, def: 16, show: (v) => (v >= 15.5 ? 'OFF' : +v.toFixed(1) + ' bit'), hint: 'Fewer bits: grittier, like an old console' }),
+        knob('Sample hold', m, 'down', { min: 1, max: 40, int: true, def: 1, show: (v) => (v <= 1 ? 'OFF' : '1 in ' + v), hint: 'Keeps only one sample in so many: a metallic ring' }),
+      ),
+      noWorklet && note('This browser will not run BITS, SAMPLE HOLD and GRAINS: they are left out here.')),
+    group('TAPE AND CHORUS',
+      row(
+        knob('Wow', m, 'wow', { min: 0, max: 60, curve: 2, dp: 1, def: 0, unit: 'ct', hint: 'The pitch drifts slowly, like a worn tape' }),
+        knob('Flutter', m, 'flutter', { min: 0, max: 30, curve: 2, dp: 1, def: 0, unit: 'ct', hint: 'The pitch shivers quickly' }),
+        knob('Chorus', m, 'chorus', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'A second copy of the sound, a moment late and drifting in pitch, over the first' }),
+      )),
+    group('GRAINS',
+      row(
+        knob('Amount', m, 'grain', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'Cuts what was just played into short grains and scatters them back over it. At 100% only the grains are heard' }),
+        knob('Grain size', m, 'size', { min: 0.01, max: 0.6, curve: 2, dp: 3, def: 0.12, show: SEC }),
+        knob('Scatter', m, 'spray', { min: 0, max: 1.5, curve: 2, dp: 2, def: 0.3, show: SEC, hint: 'How far back in time grains are taken from' }),
+        knob('Pitch', m, 'pitch', { min: -12, max: 12, int: true, def: 0, unit: 'st', hint: 'The grains are played higher or lower' }),
+      )),
+  );
+}
+function tuneLine(line: Note[]): string { return line.map((n) => n[0] + ' ' + (n[1] < 24 ? 'n' + (n[1] + 1) : noteName(n[1])) + ' ' + n[2]).join(', '); }
+function parseTune(text: string): Note[] | null {
+  const out: Note[] = [];
+  for (const part of text.split(',').map((p) => p.trim()).filter(Boolean)) {
+    const w = part.split(/\s+/), nm = /^n(\d+)$/i.exec(w[1] ?? ''), m = nm ? +nm[1] - 1 : parseNote(w[1] ?? '');
+    if (w.length !== 3 || !isFinite(+w[0]) || m === null || !(+w[2] > 0)) return null;
+    out.push([+w[0], m, +w[2]]);
+  }
+  return out;
+}
+function rulePanel(tr: Track): HTMLElement {
+  const r = tr.rule, redo = () => drawEditor(), mode = MODES.find((x) => x[0] === r.mode)!;
+  wordsBox = h('p', { class: 'words' }, inWords(tr));
+  const body: Kid[] = [];
+  // ---- when
+  patCells = [];
+  if (r.mode !== 'tune') {
+    const cells = h('div', { class: 'pat', title: 'Click a step: bright is a loud hit, dark a soft one, empty is silence. The rhythm repeats until the chord changes (' + song.steps + ' steps).' });
+    [...r.pat].forEach((c, i) => {
+      const b = h('button', { 'aria-label': 'Step ' + (i + 1) });
+      const look = (c: string) => { b.className = 'cell' + (c === 'x' ? ' x' : c === 'o' ? ' o' : ''); b.title = 'Step ' + (i + 1) + ': ' + (c === 'x' ? 'loud' : c === 'o' ? 'soft' : 'silent'); };
+      look(c);
+      b.onclick = () => { const a = [...r.pat]; a[i] = a[i] === '.' ? 'x' : a[i] === 'x' ? 'o' : '.'; r.pat = a.join(''); look(a[i]); shown.step = -1; touched(); drawWords(); };
+      patCells.push(b); cells.append(b);
+    });
+    const len = { get v() { return r.pat.length; }, set v(n: number) { r.pat = r.pat.padEnd(n, '.').slice(0, n); } };
+    body.push(group('RHYTHM',
+      cells,
+      row(
+        knob('Steps', len, 'v', { min: 1, max: 96, int: true, late: true, hint: 'How many steps before the rhythm repeats' }, redo),
+        knob('Chance, loud', r, 'chance', { min: 0, max: 1, dp: 2, def: 1, show: PCT, hint: 'How likely each loud hit is to sound at all' }, drawWords),
+        knob('Chance, soft', r, 'chanceLo', { min: 0, max: 1, dp: 2, def: 1, show: PCT, hint: 'How likely each soft hit is to sound' }, drawWords),
+        h('button', { class: 'small', title: 'The rhythm twice over, to change the second half', onclick: () => { r.pat = (r.pat + r.pat).slice(0, 96); touched(); redo(); } }, 'Double'),
+        h('button', { class: 'small', onclick: () => { r.pat = '.'.repeat(r.pat.length); touched(); redo(); } }, 'Clear'),
+      )));
+  }
+  // ---- which notes
+  const which: Kid[] = [
+    h('div', { class: 'row', title: mode[2] }, pick('Way of choosing notes', r, 'mode', MODES.map((x) => [x[0], x[1]] as [Mode, string]), redo)),
+  ];
+  const tones = { min: 0, max: 5, int: true, show: (v: number) => 'note ' + (v + 1) };
+  if (r.mode === 'chord') which.push(row(listField('Which held notes (empty: all)', r, 'seq', { plus: 1, hint: 'The held notes of the chord are numbered from 1, lowest first' }, drawWords)));
+  if (r.mode === 'seq') which.push(row(
+    listField('Order of the tune notes', r, 'seq', { plus: 1, min: 1, wide: true, hint: 'Each chord has six tune notes, numbered 1 to 6 from the lowest (see CHORDS below). Write them in the order they are to be played' }, drawWords),
+    knob('Climb', r, 'climb', { min: -3, max: 3, int: true, def: 0, hint: 'Start this many notes further up each time the rhythm comes round, and with every chord' }, drawWords)));
+  if (r.mode === 'random' || r.mode === 'walk') which.push(row(
+    knob('Lowest', r, 'from', { ...tones, def: 0, hint: 'The lowest of the chord\'s tune notes it may use' }, drawWords),
+    knob('Highest', r, 'to', { ...tones, def: 5 }, drawWords),
+    r.mode === 'walk' && listField('Moves to pick from', r, 'walk', { min: 1, hint: 'How far it may go from the last note, in tune notes: -1 is one down, 2 is two up. Write a move twice to make it twice as likely' }, drawWords),
+    r.mode === 'walk' && listField('Starts each chord on', r, 'home', { plus: 1, hint: 'One number, or two for anywhere from the first to the second. Empty: it carries on from where it was' }, drawWords)));
+  if (r.mode === 'note') which.push(row(knob('Pitch', r, 'note', { min: 12, max: 108, dp: 2, def: 60, show: noteName }, drawWords)));
+  if (r.mode === 'free') which.push(row(
+    knob('Lowest', r, 'from', { min: 12, max: 120, dp: 1, def: 60, show: (v) => noteName(Math.round(v)) }, drawWords),
+    knob('Highest', r, 'to', { min: 12, max: 120, dp: 1, def: 72, show: (v) => noteName(Math.round(v)) }, drawWords)));
+  if (r.mode === 'tune') {
+    const tuneHint = 'One line of notes for each chord in turn (with fewer lines than chords, they go round). Each note is three things: the step it starts on (the first step is 0), the note (a name such as E5, or n1 to n6 for one of the chord\'s tune notes), and how many steps it is held. Commas between notes.';
+    which.push(note('Each note: step, note, steps held'));
+    r.tunes.forEach((line, i) => {
+      const inp = h('input', { type: 'text', value: tuneLine(line), 'aria-label': 'Tune line ' + (i + 1), style: 'flex:1 1 200px', title: tuneHint });
+      inp.onkeydown = (e) => e.stopPropagation();
+      inp.onchange = () => { const t = parseTune(inp.value); if (!t) { inp.classList.add('bad'); return; } inp.classList.remove('bad'); r.tunes[i] = t; inp.value = tuneLine(t); touched(); };
+      which.push(h('div', { class: 'row', style: 'margin-top:4px' }, h('span', { style: 'width:20px;text-align:right;color:var(--dim)' }, String(i + 1)), inp,
+        h('button', { class: 'small warn', title: 'Remove this line', onclick: () => { r.tunes.splice(i, 1); touched(); redo(); } }, 'X')));
+    });
+    which.push(h('div', { class: 'row', style: 'margin-top:6px' },
+      h('button', { class: 'small', onclick: () => { r.tunes.push([[0, 0, 4]]); touched(); redo(); } }, '+ Line'),
+      knob('Chance', r, 'chance', { min: 0, max: 1, dp: 2, def: 1, show: PCT, hint: 'How likely each written note is to sound' }, drawWords)));
+  }
+  body.push(group('WHICH NOTES', ...which,
+    h('div', { class: 'row', style: 'margin-top:6px' },
+      knob('Move', r, 'shift', { min: -36, max: 36, int: true, def: 0, unit: 'st', hint: 'Everything this many half steps up or down (12: an octave)' }, drawWords),
+      r.mode !== 'tune' && listField('Raise the hits in turn by', r, 'offs', { hint: 'Half steps added to the first hit, the second, and so on, round and round. Empty: nothing' }, drawWords),
+      listField('Sound together with', r, 'stack', { hint: 'More notes sounded with each one, as half steps above it: 0 7 12 makes every note a hollow chord. Empty: only the note itself' }, drawWords),
+    )));
+  // ---- how
+  const burst = { get lo() { return r.burst[0]; }, set lo(v: number) { r.burst[0] = v; r.burst[1] = Math.max(r.burst[1], v); }, get hi() { return r.burst[1]; }, set hi(v: number) { r.burst[1] = v; r.burst[0] = Math.min(r.burst[0], v); } };
+  body.push(group('HOW LOUD AND HOW LONG',
+    row(
+      knob('Loudness', r, 'vel', { min: 0, max: 1, curve: 3, dp: 3, def: 0.05, hint: 'How loud this track\'s notes are played (the fader in the mixer comes after its effects; this comes before)' }),
+      knob('Loud hits', r, 'hi', { min: 0, max: 2, dp: 2, def: 1, show: (v) => 'x ' + +v.toFixed(2) }),
+      knob('Soft hits', r, 'lo', { min: 0, max: 2, dp: 2, def: 0.55, show: (v) => 'x ' + +v.toFixed(2) }),
+      r.mode !== 'tune' && listField('Steps held, in turn', r, 'len', { min: 1, hint: 'How many steps the first hit is held, the second, and so on, round and round. 0: until the chord changes. (A struck sound dies away by itself all the same.)' }),
+      knob('Of which sounded', r, 'gate', { min: 0.05, max: 1, dp: 2, def: 1, show: PCT, hint: 'Less than 100% leaves a gap before the next note' }),
+      knob('Late by up to', r, 'loose', { min: 0, max: 1, dp: 2, def: 0, unit: 'steps', hint: 'Each note may fall this far behind its step: loose, like rain' }),
+    ),
+    row(
+      knob('Comes in from', r, 'fadeFrom', { min: 0, max: 1, dp: 2, def: 1, show: PCT, hint: 'With FADE STEPS above 0: the track starts each chord at this much of its loudness' }),
+      knob('Fade steps', r, 'fadeSteps', { min: 0, max: 64, int: true, def: 0, hint: '... and is at full loudness after about this many steps. 0: no fade' }),
+    )));
+  body.push(group('PLACE OF EACH NOTE',
+    row(
+      pick('Notes go', r, 'pan', [['none', 'NOWHERE: ALL IN ONE PLACE'], ['alt', 'LEFT, RIGHT, LEFT, RIGHT'], ['random', 'ANYWHERE, BY CHANCE'], ['wave', 'SLOWLY FROM SIDE TO SIDE']]),
+      knob('How far', r, 'width', { min: 0, max: 1, dp: 2, def: 0.4, show: PCT }),
+      r.pan === 'wave' && knob('How fast', r, 'panRate', { min: 0.05, max: 3, dp: 2, def: 0.5 }),
+    )));
+  body.push(group('EXTRAS',
+    row(
+      knob('Second note', r, 'again', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'How often a note is followed by a second one' }, drawWords),
+      knob('Its pitch', r, 'againShift', { min: -12, max: 12, int: true, def: 1, unit: 'st' }, drawWords),
+      knob('After', r, 'againAfter', { min: 0.25, max: 8, dp: 2, def: 1.5, unit: 'steps' }, drawWords),
+      knob('Its level', r, 'againLevel', { min: 0, max: 1.5, dp: 2, def: 0.7 }),
+    ),
+    row(
+      knob('Burst: fewest', burst, 'lo', { min: 1, max: 8, int: true, def: 1, hint: 'Several quick notes for each hit: at least this many' }, drawWords),
+      knob('Burst: most', burst, 'hi', { min: 1, max: 8, int: true, def: 1 }, drawWords),
+      knob('Burst gap', r, 'burstGap', { min: 0.02, max: 0.5, curve: 2, dp: 3, def: 0.09, show: SEC }),
+      knob('Burst spread', r, 'burstJitter', { min: 0, max: 12, dp: 1, def: 0, unit: 'st', hint: 'Each quick note is up to this many half steps off' }),
+      listField('Slide by', r, 'slide', { hint: 'Each note slides this many half steps while it sounds. With several numbers, one is picked each time. Empty: no slide' }, drawWords),
+    )));
+  return h('section', { class: 'panel' },
+    h('h2', {}, 'RULE'),
+    wordsBox, ...body);
+}
+function drawEditor() {
+  const tr = track(), ed = $('editor');
+  if (!tr) { ed.replaceChildren(); return; }
+  // (the panels are made afresh, so the control that was being used is found again and given the keys back)
+  const named = () => [...ed.querySelectorAll<HTMLElement>('[aria-label]')];
+  const act = document.activeElement instanceof HTMLElement && ed.contains(document.activeElement) ? document.activeElement : null;
+  const label = act?.getAttribute('aria-label') ?? null, nth = act && label ? named().filter((e) => e.getAttribute('aria-label') === label).indexOf(act) : -1;
+  const head = h('section', { class: 'panel', style: 'grid-column:1/-1;margin-bottom:0' },
+    row(h('h2', { style: 'margin:0' }, 'TRACK ' + (sel + 1)), textField('Name', tr, 'name', false, 28, drawTracks)));
+  ed.replaceChildren(head, soundPanel(tr), effectsPanel(tr), rulePanel(tr));
+  drawEnv();
+  shown.step = -1;
+  if (label && nth >= 0) named().filter((e) => e.getAttribute('aria-label') === label)[nth]?.focus({ preventScroll: true });
+}
+
+// ---------------------------------------------------------------- chords
+let chordRows: HTMLElement[] = [];
+function drawChords() {
+  const t = h('table', { class: 'chords' }, h('tr', {}, h('th', {}), h('th', { title: 'What the bass tracks play' }, 'BASS'), h('th', { title: 'What the chord tracks play' }, 'HELD NOTES'), h('th', { title: 'The six notes the other tracks pick from, lowest first. C4 is the middle of a piano; # is a sharp.' }, 'TUNE NOTES (1 TO 6)'), h('th', {})));
+  chordRows = []; shown.chord = -1;
+  song.chords.forEach((c, i) => {
+    const bass = { get v() { return [c.bass]; }, set v(l: number[]) { c.bass = l[0]; } };
+    const r = h('tr', {},
+      h('td', { class: 'n' }, String(i + 1)),
+      h('td', { style: 'width:70px' }, listField('', bass, 'v', { names: true, min: 1 })),
+      h('td', {}, listField('', c, 'pad', { names: true, min: 1 })),
+      h('td', {}, listField('', c, 'tones', { names: true, min: 1 })),
+      h('td', { style: 'width:30px' }, h('button', { class: 'small warn', title: 'Remove this chord', onclick: () => { if (song.chords.length < 2) return; song.chords.splice(i, 1); touched(); drawChords(); drawTracks(); } }, 'X')));
+    chordRows.push(r); t.append(r);
+  });
+  $('chords').replaceChildren(
+    h('h2', {}, 'CHORDS'),
+    h('div', { class: 'scroll' }, t),
+    h('div', { class: 'row', style: 'margin-top:6px' },
+      h('button', { onclick: () => { song.chords.push(copy(song.chords[song.chords.length - 1])); touched(); drawChords(); drawTracks(); } }, '+ Chord')));
+}
+function drawAll() { drawDeck(); drawPicker(); drawStatus(); drawSong(); drawTracks(); drawEditor(); drawChords(); }
+
+// ---------------------------------------------------------------- what moves while it plays
+function frame() {
+  requestAnimationFrame(frame);
+  if (needApply) { needApply = false; cur?.apply(); }
+  const w = playing ? cur?.where() ?? null : null;
+  $('pos').textContent = w ? 'PART ' + (w.part + 1) + '  CHORD ' + (w.chord + 1) + '  STEP ' + String(w.step + 1).padStart(2, ' ') : '';
+  const part = w ? w.part : -1, chord = w ? w.chord : -1, step = w ? w.step : -1;
+  if (part !== shown.part) heads.forEach((e, i) => e.classList.toggle('now', i === part));
+  if (chord !== shown.chord) chordRows.forEach((e, i) => e.classList.toggle('now', i === chord));
+  if (step !== shown.step || part !== shown.part) {
+    const t = track(), L = patCells.length, at = w && t && t.arr[part] === 'x' && L ? step % L : -1;
+    patCells.forEach((e, i) => e.classList.toggle('now', i === at));
+  }
+  shown = { part, chord, step };
+  if (cur) song.tracks.forEach((t, i) => { const m = meters[i]; if (m) m.style.width = Math.min(100, Math.sqrt(cur!.level(t)) * 160) + '%'; });
+  // the sound as a picture, as on an oscilloscope
+  const sc = $('scope') as HTMLCanvasElement, g = sc.getContext('2d')!;
+  g.clearRect(0, 0, 64, 16);
+  g.fillStyle = COL.green;
+  if (scope && playing) {
+    const d = new Float32Array(1024);
+    scope.getFloatTimeDomainData(d);
+    for (let x = 0; x < 64; x++) g.fillRect(x, clamp(Math.round(8 - d[x * 16] * 14), 0, 15), 1, 1);
+  } else g.fillRect(0, 8, 64, 1);
+}
+
+// ---------------------------------------------------------------- buttons and keys
+$('play').onclick = () => (playing ? stop() : void play());
+$('rewind').onclick = () => { cur?.rewind(0); if (playing && ctx) cur?.frame(ctx.currentTime, true, AHEAD); };
+$('save').onclick = save;
+$('undo').onclick = undo;
+$('redo').onclick = redo;
+$('revert').onclick = () => {
+  const original = builtIn(song.name);
+  if (!confirm(original ? 'Throw away your version of ' + song.name + ' and go back to the one that comes with the game?' : 'Delete ' + song.name + ' from this browser?')) return;
+  forgetSong(song.name);
+  mine.delete(song.name);
+  load(original ?? allSongs()[0], true);
+  remember();
+};
+$('export').onclick = () => download(song.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '.pxlsong.json', JSON.stringify(song, null, 1));
+$('import').onclick = () => ($('file') as HTMLInputElement).click();
+($('file') as HTMLInputElement).onchange = async (e) => {
+  const f = (e.target as HTMLInputElement).files?.[0];
+  (e.target as HTMLInputElement).value = '';
+  if (!f) return;
+  let s: Song | null = null;
+  try { s = tidy(JSON.parse(await f.text())); } catch { s = null; }
+  if (!s) { alert('That file is not a song from this studio.'); return; }
+  if (dirty && !confirm('Open ' + s.name + '? The changes to ' + song.name + ' that are not saved will be lost.')) return;
+  load(s, true); dirty = true; drawPicker(); drawStatus();
+};
+($('song') as HTMLSelectElement).onchange = (e) => {
+  const s = e.target as HTMLSelectElement, next = allSongs().find((x) => x.name === s.value);
+  if (!next || (dirty && !confirm('Open ' + next.name + '? The changes to ' + song.name + ' that are not saved will be lost.'))) { s.value = song.name; return; }
+  load(next, true); remember();
+};
+const vol = $('vol') as HTMLInputElement;
+vol.value = String(volume);
+vol.oninput = () => { volume = +vol.value; setVolume(); remember(); };
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); return; }
+  if (e.target instanceof HTMLElement && /^(BUTTON|INPUT|SELECT|CANVAS)$/.test(e.target.tagName)) return;
+  if (e.code === 'Space') { e.preventDefault(); if (playing) stop(); else void play(); }
+});
+window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+try {
+  const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 80);'], { type: 'text/javascript' })));
+  w.onmessage = tick;
+} catch { /* no workers here: the page's own timer below does it alone */ }
+setInterval(tick, 150);
+past = [JSON.stringify(song)];
+drawAll();
+requestAnimationFrame(frame);
+(window as unknown as Record<string, unknown>).__studio = {
+  state: () => ({ song: song.name, tracks: song.tracks.length, sel, dirty, playing, ctx: ctx?.state, where: cur?.where() ?? null, past: past.length }),
+  song: () => song,
+  level: () => { if (!scope) return 0; const d = new Float32Array(1024); scope.getFloatTimeDomainData(d); return Math.sqrt(d.reduce((a, v) => a + v * v, 0) / d.length); },
+  levels: () => song.tracks.map((t) => cur?.level(t) ?? 0),
+  /** a song rendered off line, for checking the effects by machine */
+  test: async (s: Song, seconds: number) => {
+    const c = new OfflineAudioContext(2, 44100 * seconds, 44100);
+    await prepare(c);
+    makeMusic(c, c.destination, s).scheduleAll(seconds);
+    const b = await c.startRendering();
+    return [b.getChannelData(0), b.getChannelData(1)];
+  },
+};

@@ -69,18 +69,32 @@ prices, a battle bar on two rows.
 - `src/modes/` — one file per way of playing: `space`, `descent` (choosing a landing site),
   `planet`, `battle` (the battlefield a fight is fought on), `station`, plus shared `screens`
   (dialogs, star map, the Ship Control Panel) and `pause` (the pause screen, the help and the tips).
-- `src/core/synth.ts` — the music, made as it plays by a small step sequencer on WebAudio (no sound files): the
-  instruments, the sequencer and sixteen pieces, all balanced to the same loudness.
+- `src/core/synth.ts` — the music engine: a small synthesizer and step sequencer on WebAudio (no sound files). A
+  song is plain data: a tempo, a round of chords and a list of tracks, each with a **voice** (oscillators, noise,
+  envelopes, filter, pitch bend, waver), a **rule** (a rhythm, chances, and a way of picking notes from the chord)
+  and a **mixer strip** (filter with a slow sweep, drive, bit crusher, tape wow and flutter, chorus, grains, pan
+  and auto-pan, level, and how much goes to the song's echo and reverb). The bit crusher and the grains run in an
+  audio worklet (`prepare`). In the game and the jukebox a strip is built from only the effects its track uses.
+- `src/core/songs.ts` — the sixteen songs that come with the game as that data, all balanced to the same
+  loudness, the library of ready-made sounds they are built from, and the player's own versions (`allSongs`:
+  what the studio saves in the browser takes the place of the song of the same name).
   - Space, orbit and stations: DRIFT, DEEP FIELD, STARLANES, NEBULA.
   - Battle: RED ALERT (driving), DOGFIGHT (fast, arcade-like), IRON TIDE (a heavy march), LAST STAND (urgent, in seven).
   - A peaceful planet: MEADOW, TIDEPOOLS, DUNE WALK, FIRST LIGHT.
   - Dark or unknown ground: THE DEEP, OLD SECRETS. Immediate danger: HUNTED, RUN!
+- `studio.html`, `src/studio.ts` — **the studio**: a page of its own (built to `dist/studio.html`, published at
+  `/studio.html`) for changing the music while it plays. A mixer row for every track (off, solo, volume, level
+  meter) with the arrangement beside it (in which parts of the song the track plays); for the chosen track,
+  knobs for its SOUND and its EFFECTS, and its RULE as a rhythm grid, chances and note-picking settings, said
+  back in plain words; the song's tempo, echo, reverb and chords. SAVE keeps the song in the browser (the game
+  and the jukebox on the same site then play that version), EXPORT and IMPORT move songs as files, and BACK TO
+  ORIGINAL throws the changes away. A song saved under a new name is added to the jukebox's list.
 - `src/core/music.ts` — the game's side of it. So far the game plays only the four calm pieces (title, space, orbit,
   the landing map, stations): the **MUSIC list on the title screen** picks one (the ticked piece is playing, ticking
   another changes to it at once, unticking turns the music off), and the choice is kept between visits. Fights and
   planets are still silent in the game; their pieces are there to be listened to and chosen from.
 - `jukebox.html`, `src/jukebox.ts` — **the jukebox**: a page of its own (built to `dist/jukebox.html`, one file,
-  and published beside the game at `/jukebox.html`) that plays any of the sixteen pieces and keeps playing while
+  and published beside the game at `/jukebox.html`) that plays any of the pieces and keeps playing while
   its tab or window is in the background (its clock is a worker, and notes are scheduled eight seconds ahead).
   PLAY ALL gives each piece five minutes, fades it out, goes on to the next, and starts again after the last
   (`?slot=60` in the address changes the five minutes to that many seconds).

@@ -8,7 +8,9 @@ import { bestiaryMode } from './modes/bestiary';
 import { orbitBody, ambush } from './modes/space';
 import { push } from './game';
 import { pauseMode } from './modes/pause';
-import { musicFrame, makeMusic } from './core/music';
+import { musicFrame } from './core/music';
+import { makeMusic, prepare, type Song } from './core/synth';
+import { SONGS } from './core/songs';
 
 resize();
 window.addEventListener('resize', () => resize());
@@ -76,9 +78,10 @@ requestAnimationFrame(frame);
 game.dbg.ambush = ambush; // (play-tests: bring on a pirate of a given level)
 game.dbg.shipFacing = shipFacing; game.dbg.shipFacingSmall = shipFacingSmall; game.dbg.pirateFacing = pirateFacing; game.dbg.rocketFacing = rocketFacing; game.dbg.small = small; game.dbg.rockSprite = rockSprite;
 // (play-tests: render the music off line and measure how loud it is)
-game.dbg.musicTest = async (seconds: number, piece = 0) => {
+game.dbg.musicTest = async (seconds: number, piece: number | Song = 0) => {
   const ctx = new OfflineAudioContext(2, 44100 * seconds, 44100);
-  makeMusic(ctx, ctx.destination, piece).scheduleAll(seconds);
+  await prepare(ctx);
+  makeMusic(ctx, ctx.destination, typeof piece === 'number' ? SONGS[piece] ?? SONGS[0] : piece).scheduleAll(seconds);
   const buf = await ctx.startRendering(), a = buf.getChannelData(0), b = buf.getChannelData(1);
   const out: { t: number; peak: number; rms: number }[] = [];
   for (let s = 0; s < seconds; s += 12.8) {
