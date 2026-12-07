@@ -19,7 +19,11 @@ export type Group = 'space' | 'battle' | 'planet' | 'dark' | 'danger';
 /** bass note, the notes held under it, and the six notes the tunes are picked from (all as MIDI note numbers) */
 interface Chord { bass: number; pad: number[]; tones: number[] }
 /** the room a piece is played in: its loudness, echo (in steps, and how much comes back), reverb and the filter over the chords */
-interface Mix { gain: number; echo: number; back: number; room: number; wet: number; padCut: number; padSweep: number; wind: number }
+interface Mix {
+  gain: number; echo: number; back: number; room: number; wet: number; padCut: number; padSweep: number; wind: number;
+  soft?: number; // a second, fixed filter over the chords, this many times padCut: takes the edge off them
+  wobble?: number; // the chords drift in pitch like a worn tape, by up to this many hundredths of a half step
+}
 /** one step of a piece: which chord (and its place in the round), which parts the arrangement asks for, and when */
 interface Cue { ch: Chord; idx: number; kind: string; step: number; t: number; dur: number; len: number; section: number }
 interface Piece {
@@ -71,7 +75,22 @@ function makeKit(ctx: BaseAudioContext, out: AudioNode, mix: Mix, stepLen: numbe
   padLp.type = 'lowpass'; padLp.frequency.value = mix.padCut; padLp.Q.value = 0.7;
   sweep.frequency.value = 0.027; sweepBy.gain.value = mix.padSweep;
   sweep.connect(sweepBy); sweepBy.connect(padLp.frequency); sweep.start();
-  padLp.connect(master); padLp.connect(reverb);
+  {
+    let from: AudioNode = padLp;
+    if (mix.soft) {
+      const lp2 = ctx.createBiquadFilter();
+      lp2.type = 'lowpass'; lp2.frequency.value = mix.padCut * mix.soft; lp2.Q.value = 0.5;
+      padLp.connect(lp2); from = lp2;
+    }
+    from.connect(master); from.connect(reverb);
+  }
+  // a worn tape: the pitch of the chords wanders slowly (two slow drifts that never line up) and shivers a little
+  const wobble = ctx.createGain(), reels: OscillatorNode[] = [];
+  if (mix.wobble) for (const [rate, share] of [[0.37, 0.5], [0.83, 0.3], [6.3, 0.2]]) {
+    const o = ctx.createOscillator(), by = ctx.createGain();
+    o.frequency.value = rate; by.gain.value = mix.wobble * share;
+    o.connect(by); by.connect(wobble); o.start(); reels.push(o);
+  }
 
   // and under everything, a breath of wind that is hardly there
   const noise = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate);
@@ -119,10 +138,17 @@ function makeKit(ctx: BaseAudioContext, out: AudioNode, mix: Mix, stepLen: numbe
   return {
     master, mem: { tune: 2 } as Record<string, number>,
     /** one note of a chord: two slightly out-of-tune voices that swell in and die away over the next chord */
-    pad(m: number, t: number, dur: number, peak = 0.055, wave: OscillatorType = 'sawtooth', cents = 8, rise = Math.min(4, dur * 0.4), fall = 5) {
-      const g = ctx.createGain();
+    pad(m: number, t: number, dur: number, peak = 0.055, wave: OscillatorType | 'soft' = 'sawtooth', cents = 8, rise = Math.min(4, dur * 0.4), fall = 5) {
+      const g = ctx.createGain(), end = t + dur + fall + 0.2;
       swell(g, t, rise, peak, dur - rise, fall);
-      osc(wave, hz(m), t, t + dur + fall + 0.2, g, -cents); osc(wave, hz(m), t, t + dur + fall + 0.2, g, cents - 1);
+      // ('soft' is a round triangle wave with only a little of the sawtooth's buzz in it)
+      const voices = [osc(wave === 'soft' ? 'triangle' : wave, hz(m), t, end, g, -cents), osc(wave === 'soft' ? 'triangle' : wave, hz(m), t, end, g, cents - 1)];
+      if (wave === 'soft') {
+        const edge = ctx.createGain();
+        edge.gain.value = 0.3; edge.connect(g);
+        voices.push(osc('sawtooth', hz(m), t, end, edge, -cents), osc('sawtooth', hz(m), t, end, edge, cents - 1));
+      }
+      if (mix.wobble) for (const o of voices) wobble.connect(o.detune);
       g.connect(padLp);
     },
     bass(m: number, t: number, dur: number, peak = 0.06) {
@@ -278,7 +304,7 @@ function makeKit(ctx: BaseAudioContext, out: AudioNode, mix: Mix, stepLen: numbe
     },
     /** stop everything that runs on its own (the piece has been put away) */
     stop() {
-      for (const n of [sweep, drift, wind]) { try { n.stop(); } catch { /* already stopped */ } }
+      for (const n of [sweep, drift, wind, ...reels]) { try { n.stop(); } catch { /* already stopped */ } }
       comp.disconnect();
     },
   };
@@ -323,7 +349,7 @@ export const PIECES: Piece[] = [
     // slow chords in D minor under a soft sequencer line and a few far-off bells
     name: 'DRIFT', group: 'space', about: 'Calm and wide: slow chords, a soft sequencer line, far-off bells.',
     step: 0.4, steps: 32,
-    mix: { gain: 1, echo: 1.5, back: 0.45, room: 3.8, wet: 0.5, padCut: 900, padSweep: 380, wind: 0.02 },
+    mix: { gain: 1.1, echo: 1.5, back: 0.45, room: 3.8, wet: 0.5, padCut: 750, padSweep: 260, wind: 0.02, soft: 1.7, wobble: 10 },
     chords: [
       { bass: 38, pad: [50, 57, 60, 64, 65], tones: [62, 65, 69, 72, 76, 77] }, // D minor 9
       { bass: 34, pad: [46, 53, 57, 62], tones: [58, 62, 65, 69, 72, 74] }, // B flat major 7
@@ -337,7 +363,7 @@ export const PIECES: Piece[] = [
     // p = the sequencer line, s = scattered notes, l = bells
     arrangement: ['', 's', 's', 'p', 'p', 'pl', 'sl', 'l', 'p', 'p', 'pl', 's', 'l', 'sl', 'p', ''],
     play(k, { ch, kind, step, t, dur }) {
-      if (step === 0) { for (const m of ch.pad) k.pad(m, t, dur); k.bass(ch.bass, t, dur); }
+      if (step === 0) { for (const m of ch.pad) k.pad(m, t, dur, 0.031, 'soft'); k.bass(ch.bass, t, dur); }
       if (kind.includes('p')) {
         // the line goes up the chord two steps forward, one back; it comes in quietly, and leans a little on each beat
         const fade = Math.min(1, 0.35 + step / 10);
@@ -356,7 +382,7 @@ export const PIECES: Piece[] = [
     // dark and very slow: long hollow chords in E minor, sonar pings, something calling a long way off
     name: 'DEEP FIELD', group: 'space', about: 'Dark and very slow: hollow chords, sonar pings, something calling a long way off.',
     step: 0.5, steps: 48,
-    mix: { gain: 1, echo: 2, back: 0.6, room: 6, wet: 0.65, padCut: 1300, padSweep: 500, wind: 0.045 },
+    mix: { gain: 1, echo: 2, back: 0.6, room: 6, wet: 0.65, padCut: 1100, padSweep: 380, wind: 0.045, soft: 1.7 },
     chords: [
       { bass: 40, pad: [52, 59, 66, 67], tones: [64, 66, 67, 71, 74, 76] }, // E minor with a 9th
       { bass: 36, pad: [48, 55, 59, 66], tones: [60, 64, 66, 67, 71, 76] }, // C major 7 with a sharp 11th
@@ -381,7 +407,7 @@ export const PIECES: Piece[] = [
     // brighter and on the move: a pulsing bass, a square-wave arpeggio and a tune over the top, in A minor
     name: 'STARLANES', group: 'space', about: 'On the move: a pulsing bass, a square-wave arpeggio and a tune over the top.',
     step: 0.3125, steps: 32,
-    mix: { gain: 1, echo: 1.5, back: 0.4, room: 2.8, wet: 0.4, padCut: 1100, padSweep: 420, wind: 0.012 },
+    mix: { gain: 1.1, echo: 1.5, back: 0.4, room: 2.8, wet: 0.4, padCut: 900, padSweep: 300, wind: 0.012, soft: 1.7 },
     chords: [
       { bass: 45, pad: [57, 60, 64, 71], tones: [64, 69, 72, 76, 79, 81] }, // A minor 9
       { bass: 41, pad: [53, 57, 60, 64], tones: [65, 69, 72, 76, 77, 81] }, // F major 7
@@ -395,7 +421,7 @@ export const PIECES: Piece[] = [
     // b = the bass pulse, p = the arpeggio, t = a light tap on the off-beats, l = the tune
     arrangement: ['', 'b', 'bp', 'bpt', 'bptl', 'bptl', 'bp', 'l', 'b', 'bp', 'bptl', 'bptl', 'bpt', 'bl', 'p', ''],
     play(k, { ch, kind, step, t, dur, len }) {
-      if (step === 0) { for (const m of ch.pad) k.pad(m, t, dur, 0.055); k.bass(ch.bass - 12, t, dur, 0.048); }
+      if (step === 0) { for (const m of ch.pad) k.pad(m, t, dur, 0.032, 'soft'); k.bass(ch.bass - 12, t, dur, 0.048); }
       // the bass counts three, three, two
       if (kind.includes('b') && [0, 3, 6].includes(step % 8)) k.thump(ch.bass + (step % 8 === 6 ? 12 : 0), t, step % 8 === 0 ? 0.15 : 0.1);
       if (kind.includes('p')) k.pluck(ch.tones[[0, 2, 4, 2, 5, 2, 4, 3][step % 8]], t, 0.07 * Math.min(1, 0.4 + step / 8) * (step % 2 ? 0.75 : 1), step % 2 ? 0.45 : -0.45, 'square', 1500, 0.6);
@@ -414,7 +440,7 @@ export const PIECES: Piece[] = [
     // wide-eyed and bright: a rolling harp in six-eight time, glassy bells and soft strings, around F and C major
     name: 'NEBULA', group: 'space', about: 'Bright and full of wonder: a rolling harp in six-eight time, glass bells, soft strings.',
     step: 0.36, steps: 24,
-    mix: { gain: 1, echo: 2, back: 0.35, room: 5, wet: 0.6, padCut: 1300, padSweep: 450, wind: 0.02 },
+    mix: { gain: 1.05, echo: 2, back: 0.35, room: 5, wet: 0.6, padCut: 1050, padSweep: 320, wind: 0.02, soft: 1.7 },
     chords: [
       { bass: 41, pad: [53, 57, 64, 71], tones: [53, 60, 64, 69, 71, 76] }, // F major 7 with a sharp 11th
       { bass: 40, pad: [52, 55, 59, 62], tones: [52, 59, 62, 67, 71, 74] }, // E minor 7
@@ -429,7 +455,7 @@ export const PIECES: Piece[] = [
     arrangement: ['a', 'h', 'h', 'hl', 'hla', 'l', 'h', 'hl', 'hla', 'l', 'h', ''],
     play(k, { ch, kind, step, t, dur, len }) {
       if (step === 0) {
-        for (const m of ch.pad) k.pad(m, t, dur, 0.05, 'sawtooth', 14); // (wide apart, like a section of strings)
+        for (const m of ch.pad) k.pad(m, t, dur, 0.033, 'soft', 14); // (wide apart, like a section of strings)
         k.bass(ch.bass, t, dur, 0.062);
         if (kind.includes('a')) k.shimmer(t, len * 10, 0.044);
       }
