@@ -448,7 +448,7 @@ function soundPanel(tr: Track): HTMLElement {
     keys.append(h('button', { class: black ? 'b' : '', 'aria-label': 'Play ' + noteName(m), title: noteName(m), onclick: () => { void ensure().then(() => cur?.audition(tr, m)); } }));
   }
   const test = { get v() { return testNote; }, set v(n: number) { testNote = n; } };
-  return h('section', { class: 'panel' },
+  return h('section', { class: 'panel p-sound' },
     h('h2', {}, 'SOUND'),
     row(ready),
     group('OSCILLATORS', ...oscs,
@@ -500,7 +500,7 @@ function soundPanel(tr: Track): HTMLElement {
 }
 function effectsPanel(tr: Track): HTMLElement {
   const m = tr.mix;
-  return h('section', { class: 'panel' },
+  return h('section', { class: 'panel p-effects' },
     h('h2', {}, 'EFFECTS'),
     group('LEVEL AND PLACE',
       row(
@@ -655,7 +655,7 @@ function rulePanel(tr: Track): HTMLElement {
       knob('Burst spread', r, 'burstJitter', { min: 0, max: 12, dp: 1, def: 0, unit: 'st', hint: 'Each quick note is up to this many half steps off' }),
       listField('Slide by', r, 'slide', { hint: 'Each note slides this many half steps while it sounds. With several numbers, one is picked each time. Empty: no slide' }, drawWords),
     )));
-  return h('section', { class: 'panel' },
+  return h('section', { class: 'panel p-rule' },
     h('h2', {}, 'RULE'),
     wordsBox, ...body);
 }
@@ -666,7 +666,7 @@ function drawEditor() {
   const named = () => [...ed.querySelectorAll<HTMLElement>('[aria-label]')];
   const act = document.activeElement instanceof HTMLElement && ed.contains(document.activeElement) ? document.activeElement : null;
   const label = act?.getAttribute('aria-label') ?? null, nth = act && label ? named().filter((e) => e.getAttribute('aria-label') === label).indexOf(act) : -1;
-  const head = h('section', { class: 'panel', style: 'grid-column:1/-1;margin-bottom:0' },
+  const head = h('section', { class: 'panel p-name' },
     row(h('h2', { style: 'margin:0' }, 'TRACK ' + (sel + 1)), textField('Name', tr, 'name', false, 28, drawTracks)));
   ed.replaceChildren(head, soundPanel(tr), effectsPanel(tr), rulePanel(tr));
   drawEnv();
