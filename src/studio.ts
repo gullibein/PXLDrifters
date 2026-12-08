@@ -39,7 +39,7 @@ let song: Song = copy(SONGS[0]);
 let sel = 0; // the track being edited
 let dirty = false;
 let past: string[] = [], future: string[] = [];
-let volume = 65, testNote = 60;
+let volume = 65, testNote = 48; // (testNote: the lowest of the keys for trying a sound)
 try {
   const s = JSON.parse(localStorage.getItem(KEY) ?? '{}');
   if (s.volume >= 0 && s.volume <= 100) volume = +s.volume;
@@ -200,25 +200,31 @@ function knob(label: string, obj: Bag, key: string, k: K, after?: () => void): H
   paint();
   return box;
 }
-/** a choice among a few named things */
-function pick<T extends string>(label: string, obj: Bag, key: string, options: [T, string][], after?: () => void): HTMLElement {
-  const s = h('select', { 'aria-label': label });
+/** a choice among a few named things (the bare list, for the heading of a group) */
+function choose<T extends string>(label: string, obj: Bag, key: string, options: [T, string][], after?: () => void, hint?: string): HTMLSelectElement {
+  const s = h('select', { class: 'small', 'aria-label': label, title: hint });
   for (const [v, t] of options) s.append(h('option', { value: v }, t));
   s.value = obj[key];
   s.onchange = () => { obj[key] = s.value; touched(); after?.(); };
-  return h('label', { class: 'field' }, label, s);
+  return s;
 }
-function textField(label: string, obj: Bag, key: string, wide = false, max = 28, after?: () => void): HTMLElement {
+/** the same with its name beside it */
+function pick<T extends string>(label: string, obj: Bag, key: string, options: [T, string][], cls = '', after?: () => void): HTMLElement {
+  const s = choose(label, obj, key, options, after);
+  s.className = '';
+  return h('label', { class: 'field ' + cls }, label, s);
+}
+function textField(label: string, obj: Bag, key: string, cls = '', max = 28, after?: () => void): HTMLElement {
   const i = h('input', { type: 'text', value: obj[key], maxlength: max, 'aria-label': label });
   i.onchange = () => { obj[key] = i.value; touched(); after?.(); };
   i.onkeydown = (e) => e.stopPropagation();
-  return h('label', { class: 'field' + (wide ? ' wide' : '') }, label, i);
+  return h('label', { class: 'field ' + cls }, label, i);
 }
 /** a list of numbers (or, with `names`, of notes) written out with spaces between */
 function listField(label: string, obj: Bag, key: string, o: { names?: boolean; hint?: string; plus?: number; wide?: boolean; min?: number } = {}, after?: () => void): HTMLElement {
   const plus = o.plus ?? 0;
   const show = () => (obj[key] as number[]).map((v) => (o.names ? noteName(v) : String(v + plus))).join(' ');
-  const i = h('input', { type: 'text', value: show(), 'aria-label': label, title: o.hint, size: 14 });
+  const i = h('input', { type: 'text', value: show(), 'aria-label': label, title: o.hint, size: 8 });
   i.onchange = () => {
     const words = i.value.split(/[\s,]+/).filter(Boolean), vals = words.map((w) => (o.names ? parseNote(w) : isFinite(+w) ? +w - plus : null));
     if (vals.some((v) => v === null) || vals.length < (o.min ?? 0)) { i.classList.add('bad'); return; }
@@ -228,11 +234,15 @@ function listField(label: string, obj: Bag, key: string, o: { names?: boolean; h
   i.onkeydown = (e) => e.stopPropagation();
   return h('label', { class: 'field' + (o.wide ? ' wide' : ''), title: o.hint }, label, i);
 }
-const group = (title: string, ...kids: Kid[]) => h('fieldset', { class: 'grp' }, h('legend', {}, title), ...kids);
+/** a box of controls with a heading (the heading may carry a control or two of its own) */
+const group = (title: Kid | Kid[], ...kids: Kid[]) => h('fieldset', { class: 'grp' }, h('legend', {}, ...(Array.isArray(title) ? title : [title])), ...kids);
 const row = (...kids: Kid[]) => h('div', { class: 'row' }, ...kids);
+const pair = (...kids: Kid[]) => h('div', { class: 'pair' }, ...kids);
 const note = (t: string) => h('p', { class: 'note' }, t);
-const FILTERS: [FType, string][] = [['none', 'OFF'], ['lowpass', 'LOW PASS (DULLER)'], ['highpass', 'HIGH PASS (THINNER)'], ['bandpass', 'BAND PASS (NASAL)']];
-const WAVES: [Wave, string][] = [['sine', 'SINE (PURE)'], ['triangle', 'TRIANGLE (SOFT)'], ['sawtooth', 'SAW (BRIGHT)'], ['square', 'SQUARE (HOLLOW)']];
+const FILTERS: [FType, string][] = [['none', 'OFF'], ['lowpass', 'LOW PASS'], ['highpass', 'HIGH PASS'], ['bandpass', 'BAND PASS']];
+const FILTER_HINT = 'Low pass: duller. High pass: thinner. Band pass: nasal.';
+const WAVES: [Wave, string][] = [['sine', 'SINE'], ['triangle', 'TRIANGLE'], ['sawtooth', 'SAW'], ['square', 'SQUARE']];
+const WAVE_HINT = 'Sine: pure. Triangle: soft. Saw: bright. Square: hollow.';
 const HZ = (v: number) => (v >= 1000 ? +(v / 1000).toFixed(2) + ' kHz' : Math.round(v) + ' Hz');
 const SEC = (v: number) => (v < 1 ? Math.round(v * 1000) + ' ms' : +v.toFixed(2) + ' s');
 const PCT = (v: number) => Math.round(v * 100) + '%';
@@ -286,38 +296,57 @@ function download(name: string, text: string) {
 function drawSong() {
   // (the speed is kept as the length of a step; shown as steps a minute, which is easier to think in)
   const speed = { get v() { return 60 / song.step; }, set v(n: number) { song.step = +(60 / n).toFixed(4); } };
+  tryBox = h('fieldset', { class: 'grp', id: 'try' });
   $('songpanel').replaceChildren(
-    h('h2', {}, 'SONG'),
     row(
-      textField('Name', song, 'name', false, 28, () => { drawStatus(); }),
-      pick('Where it belongs', song, 'group', GROUPS),
-      textField('About', song, 'about', true, 140),
+      h('h2', {}, 'SONG'),
+      textField('Name', song, 'name', 'inline', 28, () => { drawStatus(); }),
+      pick('Plays in', song, 'group', GROUPS, 'inline'),
+      textField('About', song, 'about', 'inline wide', 140),
     ),
-    h('div', { class: 'row', style: 'margin-top:8px;align-items:stretch' },
-      group('TIME',
+    h('div', { class: 'pair tight', style: 'margin-top:6px' },
+      group('TIME AND LEVEL',
         row(
           knob('Speed', speed, 'v', { min: 30, max: 900, log: true, dp: 0, def: 200, show: (v) => Math.round(v) + ' /min', hint: 'Steps a minute. Every rhythm in the song is counted in steps.' }),
-          knob('Steps to a chord', song, 'steps', { min: 1, max: 96, int: true, hint: 'How many steps each chord lasts' }),
+          knob('Steps', song, 'steps', { min: 1, max: 96, int: true, hint: 'How many steps each chord lasts' }),
           knob('Parts', song, 'sections', { min: 1, max: 32, int: true, late: true, hint: 'How many parts the arrangement has (each part lasts one chord). It goes round and round.' }, () => {
             for (const t of song.tracks) t.arr = t.arr.padEnd(song.sections, 'x').slice(0, song.sections);
             drawTracks();
           }),
-          knob('Song level', song, 'gain', { min: 0, max: 3, dp: 2, def: 1, curve: 2 }),
+          knob('Level', song, 'gain', { min: 0, max: 3, dp: 2, def: 1, curve: 2, hint: 'How loud the whole song is' }),
         )),
       group('ECHO',
         row(
-          knob('Time', song.echo, 'steps', { min: 0.25, max: 8, dp: 2, def: 2, unit: 'steps', hint: 'How long after a note its echo comes, in steps' }),
+          knob('Time', song.echo, 'steps', { min: 0.25, max: 8, dp: 2, def: 2, unit: 'step', hint: 'How long after a note its echo comes, in steps' }),
           knob('Repeats', song.echo, 'back', { min: 0, max: 0.92, dp: 2, def: 0.4, show: PCT, hint: 'How much of each echo comes back again' }),
           knob('Tone', song.echo, 'tone', { min: 200, max: 9000, log: true, dp: 0, def: 1700, show: HZ, hint: 'Each echo is duller than the last: lower is duller' }),
           knob('Level', song.echo, 'level', { min: 0, max: 1.5, dp: 2, def: 0.5 }),
         )),
       group('REVERB',
         row(
-          knob('Room size', song.reverb, 'size', { min: 0.2, max: 10, dp: 1, def: 3, curve: 1.6, late: true, show: SEC, hint: 'How long a sound rings on in the room' }),
+          knob('Size', song.reverb, 'size', { min: 0.2, max: 10, dp: 1, def: 3, curve: 1.6, late: true, show: SEC, hint: 'How long a sound rings on in the room' }),
           knob('Level', song.reverb, 'mix', { min: 0, max: 1.5, dp: 2, def: 0.4 }),
         )),
+      tryBox,
     ),
   );
+  drawTry();
+}
+/** the keys for trying the sound of the chosen track */
+let tryBox: HTMLElement | null = null;
+function drawTry() {
+  if (!tryBox) return;
+  const tr = track(), had = tryBox.contains(document.activeElement);
+  const keys = h('div', { class: 'keys', title: 'Play a note with the sound of the chosen track' });
+  for (let m = testNote; m <= testNote + 36; m++) {
+    const black = [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
+    keys.append(h('button', { class: black ? 'b' : '', 'aria-label': 'Play ' + noteName(m), title: noteName(m), onclick: () => { const t = track(); if (t) void ensure().then(() => cur?.audition(t, m)); } }));
+  }
+  const test = { get v() { return testNote; }, set v(n: number) { testNote = n; } };
+  tryBox.replaceChildren(
+    h('legend', {}, 'TRY IT', tr && h('small', {}, tr.name)),
+    row(knob('From', test, 'v', { min: 12, max: 84, int: true, def: 48, show: noteName, late: true, hint: 'The lowest of the keys' }, drawTry), keys));
+  if (had) tryBox.querySelector('canvas')?.focus({ preventScroll: true });
 }
 
 // ---------------------------------------------------------------- tracks and arrangement
@@ -357,6 +386,7 @@ function drawTracks() {
   });
   $('tracks').replaceChildren(t);
   const move = (d: number) => { const j = sel + d; if (j < 0 || j >= song.tracks.length) return; [song.tracks[sel], song.tracks[j]] = [song.tracks[j], song.tracks[sel]]; sel = j; touched(); drawTracks(); };
+  const cur0 = track();
   $('trackbuttons').replaceChildren(
     h('button', { onclick: () => {
       song.tracks.push({ name: 'NEW TRACK', mute: false, solo: false, arr: 'x'.repeat(song.sections), voice: SOUNDS[4][1](), rule: rule({ pat: 'x...', seq: [0, 2, 4, 2], vel: 0.07 }), mix: strip({ echo: 1 }) });
@@ -366,6 +396,11 @@ function drawTracks() {
     h('button', { onclick: () => move(-1), title: 'Move the track up the list' }, 'Up'),
     h('button', { onclick: () => move(1), title: 'Move the track down the list' }, 'Down'),
     h('button', { class: 'warn', onclick: () => { if (song.tracks.length < 2) return; song.tracks.splice(sel, 1); sel = clamp(sel, 0, song.tracks.length - 1); touched(); drawTracks(); drawEditor(); } }, 'Delete track'),
+    ...(cur0 ? [textField('Track name', cur0, 'name', 'inline wide', 28, () => {
+      const here = document.activeElement?.getAttribute('aria-label') === 'Track name';
+      drawTracks(); drawEditor();
+      if (here) ($('trackbuttons').querySelector('input[type=text]') as HTMLElement | null)?.focus();
+    })] : []),
   );
 }
 
@@ -420,6 +455,7 @@ function drawWords() { const t = track(); if (wordsBox && t) wordsBox.textConten
 function drawEnv() {
   const t = track(), c = envCanvas;
   if (!t || !c) return;
+  if (c.clientWidth > 8) { c.width = Math.round(c.clientWidth / 2); c.height = Math.round(c.clientHeight / 2); }
   const v = t.voice, g = c.getContext('2d')!, W = c.width, H = c.height, struck = v.s <= 0.001;
   // (the loudness of one note over time: up, down to where it is held, and away after it is let go)
   const hold = struck ? 0 : Math.max(0.3, (v.a + v.d + v.r) * 0.3), total = struck ? Math.max(v.a + 0.01, v.d) : v.a + v.d + hold + v.r;
@@ -432,38 +468,28 @@ function drawEnv() {
 }
 function soundPanel(tr: Track): HTMLElement {
   const v = tr.voice, redo = () => drawEditor();
-  const ready = h('select', { 'aria-label': 'Ready-made sounds' }, h('option', { value: '' }, 'TAKE A READY-MADE SOUND...'));
+  const ready = h('select', { class: 'small', 'aria-label': 'Ready-made sounds' }, h('option', { value: '' }, 'READY-MADE SOUNDS...'));
   SOUNDS.forEach(([name], i) => ready.append(h('option', { value: i }, name)));
   ready.onchange = () => { if (ready.value !== '') { tr.voice = SOUNDS[+ready.value][1](); touched(); drawEditor(); } };
   const oscs = v.oscs.map((o, i) => h('div', { class: 'osc' },
-    pick('Wave ' + (i + 1), o, 'wave', WAVES),
+    choose('Wave ' + (i + 1), o, 'wave', WAVES, undefined, WAVE_HINT),
     knob('Pitch', o, 'semi', { min: -24, max: 36, dp: 2, def: 0, unit: 'st', hint: 'Half steps above or below the note (12: an octave up)' }),
     knob('Fine', o, 'cents', { min: -50, max: 50, dp: 0, def: 0, unit: 'ct', hint: 'Hundredths of a half step out of tune' }),
     knob('Level', o, 'level', { min: 0, max: 1.5, dp: 2, def: 1 }),
     h('button', { class: 'small warn', title: 'Remove this oscillator', onclick: () => { v.oscs.splice(i, 1); touched(); redo(); } }, 'X'),
   ));
-  envCanvas = h('canvas', { id: 'env', width: 240, height: 44, 'aria-hidden': 'true' });
-  const keys = h('div', { class: 'keys', title: 'Play a note with this sound' });
-  for (let m = testNote - 12; m <= testNote + 12; m++) {
-    const black = [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
-    keys.append(h('button', { class: black ? 'b' : '', 'aria-label': 'Play ' + noteName(m), title: noteName(m), onclick: () => { void ensure().then(() => cur?.audition(tr, m)); } }));
-  }
-  const test = { get v() { return testNote; }, set v(n: number) { testNote = n; } };
+  envCanvas = h('canvas', { id: 'env', width: 60, height: 30, 'aria-hidden': 'true', title: 'The loudness of one note as time goes by' });
   return h('section', { class: 'panel p-sound' },
-    h('h2', {}, 'SOUND'),
-    row(ready),
-    group('OSCILLATORS', ...oscs,
-      row(
-        v.oscs.length < 4 && h('button', { class: 'small', onclick: () => { v.oscs.push({ wave: 'sine', semi: 0, cents: 0, level: 0.5 }); touched(); redo(); } }, '+ Oscillator'),
-        knob('Spread', v, 'spread', { min: 0, max: 40, dp: 0, def: 0, unit: 'ct', hint: 'Above 0, every oscillator is doubled, one a little flat and one a little sharp: thicker, like several players' }),
-      )),
-    group('NOISE',
+    h('div', { class: 'row head' }, h('h2', {}, 'SOUND', h('small', {}, tr.name)), ready),
+    group(['OSCILLATORS', v.oscs.length < 4 && h('button', { class: 'small', title: 'One more oscillator', onclick: () => { v.oscs.push({ wave: 'sine', semi: 0, cents: 0, level: 0.5 }); touched(); redo(); } }, '+ Add')],
+      ...oscs),
+    group(['NOISE',
+      choose('Noise filter', v, 'nType', FILTERS, undefined, FILTER_HINT),
+      h('button', { class: 'small' + (v.nTrack ? ' on' : ''), 'aria-pressed': v.nTrack, title: 'The noise filter follows the note that is played', onclick: () => { v.nTrack = !v.nTrack; v.nFreq = v.nTrack ? 2 : 2000; touched(); redo(); } }, 'Follows note')],
       row(
         knob('Level', v, 'noise', { min: 0, max: 2, dp: 2, def: 0, hint: 'Hiss: breath, drums, wind, the sea' }),
-        pick('Filter', v, 'nType', FILTERS),
-        v.nTrack ? knob('At', v, 'nFreq', { min: 0.25, max: 8, log: true, dp: 2, def: 2, show: (x) => +x.toFixed(2) + ' x note' }) : knob('At', v, 'nFreq', { min: 40, max: 12000, log: true, dp: 0, def: 2000, show: HZ }),
-        knob('Sharpness', v, 'nQ', { min: 0.1, max: 12, log: true, dp: 2, def: 0.7 }),
-        h('button', { class: 'small' + (v.nTrack ? ' on' : ''), 'aria-pressed': v.nTrack, title: 'The noise filter follows the note that is played', onclick: () => { v.nTrack = !v.nTrack; v.nFreq = v.nTrack ? 2 : 2000; touched(); redo(); } }, 'Follows note'),
+        v.nTrack ? knob('At', v, 'nFreq', { min: 0.25, max: 8, log: true, dp: 2, def: 2, show: (x) => 'x ' + +x.toFixed(2), hint: 'Where the noise filter is set, as so many times the note' }) : knob('At', v, 'nFreq', { min: 40, max: 12000, log: true, dp: 0, def: 2000, show: HZ, hint: 'Where the noise filter is set' }),
+        knob('Peak', v, 'nQ', { min: 0.1, max: 12, log: true, dp: 2, def: 0.7, hint: 'How sharp the noise filter is' }),
       )),
     group('LOUDNESS OVER THE NOTE',
       row(
@@ -471,80 +497,84 @@ function soundPanel(tr: Track): HTMLElement {
         knob('Decay', v, 'd', { min: 0.01, max: 10, curve: 3, dp: 2, def: 1, show: SEC, hint: 'How long it takes to fall to the HOLD level (with HOLD at 0: how long the note rings)' }, drawEnv),
         knob('Hold', v, 's', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'The level a held note stays at. At 0 the note is struck, and dies away by itself however long it is held' }, drawEnv),
         knob('Release', v, 'r', { min: 0.005, max: 8, curve: 3, dp: 3, def: 0.1, show: SEC, hint: 'How long it takes to die away once it is let go' }, drawEnv),
-      ), envCanvas),
-    group('FILTER',
+        envCanvas,
+      )),
+    group(['FILTER', choose('Kind', v, 'fType', FILTERS, undefined, FILTER_HINT)],
       row(
-        pick('Kind', v, 'fType', FILTERS),
         knob('Cutoff', v, 'cut', { min: 40, max: 12000, log: true, dp: 0, def: 2000, show: HZ }),
-        knob('Sharpness', v, 'q', { min: 0.1, max: 14, log: true, dp: 2, def: 0.7, hint: 'A ringing peak at the cutoff' }),
+        knob('Peak', v, 'q', { min: 0.1, max: 14, log: true, dp: 2, def: 0.7, hint: 'Sharpness: a ringing peak at the cutoff' }),
         knob('Opens', v, 'fEnv', { min: 0.25, max: 8, log: true, dp: 2, def: 1, show: (x) => 'x ' + +x.toFixed(2), hint: 'Each note starts with the filter at this many times the cutoff, and comes back to it. 1: it does not move' }),
-        knob('Opens in', v, 'fAtk', { min: 0, max: 1, curve: 2.5, dp: 3, def: 0, show: SEC }),
-        knob('Closes in', v, 'fDec', { min: 0, max: 4, curve: 2.5, dp: 2, def: 0, show: (x) => (x <= 0 ? 'note' : SEC(x)), hint: '0: over the whole note' }),
+        knob('Open in', v, 'fAtk', { min: 0, max: 1, curve: 2.5, dp: 3, def: 0, show: SEC, hint: 'How long the filter takes to open' }),
+        knob('Close in', v, 'fDec', { min: 0, max: 4, curve: 2.5, dp: 2, def: 0, show: (x) => (x <= 0 ? 'note' : SEC(x)), hint: 'How long it takes to come back. 0: over the whole note' }),
       )),
-    group('PITCH BEND',
-      row(
-        knob('From', v, 'pFrom', { min: 0.25, max: 4, log: true, dp: 2, def: 1, show: (x) => 'x ' + +x.toFixed(2), hint: 'Each note starts at this many times its pitch (a kick drum starts high and drops)' }),
-        knob('To', v, 'pTo', { min: 0.25, max: 4, log: true, dp: 2, def: 1, show: (x) => 'x ' + +x.toFixed(2) }),
-        knob('In', v, 'pTime', { min: 0.005, max: 1.5, curve: 2.5, dp: 3, def: 0.05, show: SEC }),
-        knob('Other way', v, 'pFlip', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'How often a note bends the other way instead' }),
-      )),
+    pair(
+      group('PITCH BEND',
+        row(
+          knob('From', v, 'pFrom', { min: 0.25, max: 4, log: true, dp: 2, def: 1, show: (x) => 'x ' + +x.toFixed(2), hint: 'Each note starts at this many times its pitch (a kick drum starts high and drops)' }),
+          knob('To', v, 'pTo', { min: 0.25, max: 4, log: true, dp: 2, def: 1, show: (x) => 'x ' + +x.toFixed(2), hint: '... and ends at this many times its pitch' }),
+          knob('In', v, 'pTime', { min: 0.005, max: 1.5, curve: 2.5, dp: 3, def: 0.05, show: SEC, hint: 'How long the bend takes' }),
+          knob('Flip', v, 'pFlip', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'How often a note bends the other way instead' }),
+        )),
+      group('THICKEN',
+        row(
+          knob('Spread', v, 'spread', { min: 0, max: 40, dp: 0, def: 0, unit: 'ct', hint: 'Above 0, every oscillator is doubled, one a little flat and one a little sharp: thicker, like several players' }),
+        ))),
     group('WAVER',
       row(
         knob('Speed', v, 'lfoRate', { min: 0.1, max: 20, log: true, dp: 1, def: 5, unit: 'Hz' }),
-        knob('Starts after', v, 'lfoDelay', { min: 0, max: 2, dp: 2, def: 0, show: SEC }),
-        knob('In pitch', v, 'vib', { min: 0, max: 0.06, curve: 2, dp: 3, def: 0, show: (x) => +(x * 100).toFixed(1) + '%', hint: 'Vibrato' }),
-        knob('In loudness', v, 'trem', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'Tremolo' }),
+        knob('After', v, 'lfoDelay', { min: 0, max: 2, dp: 2, def: 0, show: SEC, hint: 'The waver starts this long into the note' }),
+        knob('Pitch', v, 'vib', { min: 0, max: 0.06, curve: 2, dp: 3, def: 0, show: (x) => +(x * 100).toFixed(1) + '%', hint: 'How much the pitch wavers (vibrato)' }),
+        knob('Loudness', v, 'trem', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'How much the loudness wavers (tremolo)' }),
       )),
-    group('TRY IT',
-      row(knob('Around', test, 'v', { min: 24, max: 96, int: true, def: 60, show: noteName, late: true }, redo), keys)),
   );
 }
 function effectsPanel(tr: Track): HTMLElement {
   const m = tr.mix;
   return h('section', { class: 'panel p-effects' },
-    h('h2', {}, 'EFFECTS'),
+    h('h2', {}, 'EFFECTS', h('small', {}, tr.name)),
     group('LEVEL AND PLACE',
       row(
         knob('Volume', m, 'vol', { min: 0, max: 2, dp: 2, def: 1 }, () => { const s = trackRows[sel]?.querySelector('input[type=range]') as HTMLInputElement | null; if (s) s.value = String(Math.round(m.vol * 100)); }),
         knob('Pan', m, 'pan', { min: -1, max: 1, dp: 2, def: 0, show: (v) => (Math.abs(v) < 0.005 ? 'MIDDLE' : (v < 0 ? 'L ' : 'R ') + Math.round(Math.abs(v) * 100)) }),
-        knob('Straight out', m, 'dry', { min: 0, max: 1.5, dp: 2, def: 1, hint: 'How much of the track is heard as it is. At 0 only its echo and reverb are heard: far away' }),
-        knob('To echo', m, 'echo', { min: 0, max: 1.5, dp: 2, def: 0 }),
-        knob('To reverb', m, 'reverb', { min: 0, max: 1.5, dp: 2, def: 0 }),
+        knob('Dry', m, 'dry', { min: 0, max: 1.5, dp: 2, def: 1, hint: 'How much of the track is heard as it is. At 0 only its echo and reverb are heard: far away' }),
+        knob('Echo', m, 'echo', { min: 0, max: 1.5, dp: 2, def: 0, hint: 'How much of the track goes to the echo' }),
+        knob('Reverb', m, 'reverb', { min: 0, max: 1.5, dp: 2, def: 0, hint: 'How much of the track goes to the reverb' }),
       )),
-    group('AUTO-PAN',
+    group(['FILTER', choose('Kind', m, 'fType', FILTERS, undefined, FILTER_HINT)],
       row(
-        knob('Depth', m, 'spin', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'The track goes from side to side by itself' }),
-        knob('Speed', m, 'spinRate', { min: 0.02, max: 12, log: true, dp: 2, def: 0.3, unit: 'Hz' }),
-      )),
-    group('FILTER',
-      row(
-        pick('Kind', m, 'fType', FILTERS),
         knob('Cutoff', m, 'cut', { min: 40, max: 12000, log: true, dp: 0, def: 1000, show: HZ }),
-        knob('Sharpness', m, 'q', { min: 0.1, max: 14, log: true, dp: 2, def: 0.7 }),
+        knob('Peak', m, 'q', { min: 0.1, max: 14, log: true, dp: 2, def: 0.7, hint: 'Sharpness: a ringing peak at the cutoff' }),
         knob('Sweep', m, 'sweep', { min: 0, max: 3000, curve: 2, dp: 0, def: 0, show: HZ, hint: 'The cutoff goes slowly up and down by this much (keep it below the cutoff)' }),
-        knob('Sweep speed', m, 'rate', { min: 0.005, max: 8, log: true, dp: 3, def: 0.027, unit: 'Hz' }),
+        knob('Rate', m, 'rate', { min: 0.005, max: 8, log: true, dp: 3, def: 0.027, unit: 'Hz', hint: 'How fast the sweep goes' }),
         knob('Soften', m, 'smooth', { min: 0, max: 4, dp: 2, def: 0, show: (v) => (v <= 0 ? 'OFF' : 'x ' + +v.toFixed(2)), hint: 'A second, fixed low-pass filter at this many times the cutoff: takes the edge off' }),
       )),
-    group('DRIVE AND BIT CRUSH',
-      row(
-        knob('Drive', m, 'drive', { min: 0, max: 1, curve: 2, dp: 2, def: 0, show: PCT, hint: 'Overdrive: from warm to torn' }),
-        knob('Bits', m, 'bits', { min: 1, max: 16, dp: 1, def: 16, show: (v) => (v >= 15.5 ? 'OFF' : +v.toFixed(1) + ' bit'), hint: 'Fewer bits: grittier, like an old console' }),
-        knob('Sample hold', m, 'down', { min: 1, max: 40, int: true, def: 1, show: (v) => (v <= 1 ? 'OFF' : '1 in ' + v), hint: 'Keeps only one sample in so many: a metallic ring' }),
-      ),
-      noWorklet && note('This browser will not run BITS, SAMPLE HOLD and GRAINS: they are left out here.')),
-    group('TAPE AND CHORUS',
-      row(
-        knob('Wow', m, 'wow', { min: 0, max: 60, curve: 2, dp: 1, def: 0, unit: 'ct', hint: 'The pitch drifts slowly, like a worn tape' }),
-        knob('Flutter', m, 'flutter', { min: 0, max: 30, curve: 2, dp: 1, def: 0, unit: 'ct', hint: 'The pitch shivers quickly' }),
-        knob('Chorus', m, 'chorus', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'A second copy of the sound, a moment late and drifting in pitch, over the first' }),
-      )),
-    group('GRAINS',
-      row(
-        knob('Amount', m, 'grain', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'Cuts what was just played into short grains and scatters them back over it. At 100% only the grains are heard' }),
-        knob('Grain size', m, 'size', { min: 0.01, max: 0.6, curve: 2, dp: 3, def: 0.12, show: SEC }),
-        knob('Scatter', m, 'spray', { min: 0, max: 1.5, curve: 2, dp: 2, def: 0.3, show: SEC, hint: 'How far back in time grains are taken from' }),
-        knob('Pitch', m, 'pitch', { min: -12, max: 12, int: true, def: 0, unit: 'st', hint: 'The grains are played higher or lower' }),
-      )),
+    pair(
+      group('DRIVE AND BIT CRUSH',
+        row(
+          knob('Drive', m, 'drive', { min: 0, max: 1, curve: 2, dp: 2, def: 0, show: PCT, hint: 'Overdrive: from warm to torn' }),
+          knob('Bits', m, 'bits', { min: 1, max: 16, dp: 1, def: 16, show: (v) => (v >= 15.5 ? 'OFF' : +v.toFixed(1) + ' bit'), hint: 'Fewer bits: grittier, like an old console' }),
+          knob('Keep', m, 'down', { min: 1, max: 40, int: true, def: 1, show: (v) => (v <= 1 ? 'ALL' : '1 in ' + v), hint: 'Sample hold: keeps only one sample in so many, for a metallic ring' }),
+        )),
+      group('TAPE AND CHORUS',
+        row(
+          knob('Wow', m, 'wow', { min: 0, max: 60, curve: 2, dp: 1, def: 0, unit: 'ct', hint: 'The pitch drifts slowly, like a worn tape' }),
+          knob('Flutter', m, 'flutter', { min: 0, max: 30, curve: 2, dp: 1, def: 0, unit: 'ct', hint: 'The pitch shivers quickly' }),
+          knob('Chorus', m, 'chorus', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'A second copy of the sound, a moment late and drifting in pitch, over the first' }),
+        ))),
+    pair(
+      group('GRAINS',
+        row(
+          knob('Amount', m, 'grain', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'Cuts what was just played into short grains and scatters them back over it. At 100% only the grains are heard' }),
+          knob('Size', m, 'size', { min: 0.01, max: 0.6, curve: 2, dp: 3, def: 0.12, show: SEC, hint: 'How long each grain is' }),
+          knob('Scatter', m, 'spray', { min: 0, max: 1.5, curve: 2, dp: 2, def: 0.3, show: SEC, hint: 'How far back in time grains are taken from' }),
+          knob('Pitch', m, 'pitch', { min: -12, max: 12, int: true, def: 0, unit: 'st', hint: 'The grains are played higher or lower' }),
+        )),
+      group('AUTO-PAN',
+        row(
+          knob('Depth', m, 'spin', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'The track goes from side to side by itself' }),
+          knob('Speed', m, 'spinRate', { min: 0.02, max: 12, log: true, dp: 2, def: 0.3, unit: 'Hz' }),
+        ))),
+    noWorklet && note('This browser will not run BITS, KEEP and GRAINS: they are left out here.'),
   );
 }
 function tuneLine(line: Note[]): string { return line.map((n) => n[0] + ' ' + (n[1] < 24 ? 'n' + (n[1] + 1) : noteName(n[1])) + ' ' + n[2]).join(', '); }
@@ -558,7 +588,7 @@ function parseTune(text: string): Note[] | null {
   return out;
 }
 function rulePanel(tr: Track): HTMLElement {
-  const r = tr.rule, redo = () => drawEditor(), mode = MODES.find((x) => x[0] === r.mode)!;
+  const r = tr.rule, redo = () => drawEditor();
   wordsBox = h('p', { class: 'words' }, inWords(tr));
   const body: Kid[] = [];
   // ---- when
@@ -577,100 +607,102 @@ function rulePanel(tr: Track): HTMLElement {
       cells,
       row(
         knob('Steps', len, 'v', { min: 1, max: 96, int: true, late: true, hint: 'How many steps before the rhythm repeats' }, redo),
-        knob('Chance, loud', r, 'chance', { min: 0, max: 1, dp: 2, def: 1, show: PCT, hint: 'How likely each loud hit is to sound at all' }, drawWords),
-        knob('Chance, soft', r, 'chanceLo', { min: 0, max: 1, dp: 2, def: 1, show: PCT, hint: 'How likely each soft hit is to sound' }, drawWords),
-        h('button', { class: 'small', title: 'The rhythm twice over, to change the second half', onclick: () => { r.pat = (r.pat + r.pat).slice(0, 96); touched(); redo(); } }, 'Double'),
-        h('button', { class: 'small', onclick: () => { r.pat = '.'.repeat(r.pat.length); touched(); redo(); } }, 'Clear'),
+        knob('Loud %', r, 'chance', { min: 0, max: 1, dp: 2, def: 1, show: PCT, hint: 'How likely each loud hit is to sound at all' }, drawWords),
+        knob('Soft %', r, 'chanceLo', { min: 0, max: 1, dp: 2, def: 1, show: PCT, hint: 'How likely each soft hit is to sound' }, drawWords),
+        h('div', { class: 'stack' },
+          h('button', { class: 'small', title: 'The rhythm twice over, to change the second half', onclick: () => { r.pat = (r.pat + r.pat).slice(0, 96); touched(); redo(); } }, 'Double'),
+          h('button', { class: 'small', title: 'Empty the rhythm', onclick: () => { r.pat = '.'.repeat(r.pat.length); touched(); redo(); } }, 'Clear')),
+        listField('Steps held', r, 'len', { min: 1, hint: 'How many steps the first hit is held, the second, and so on, round and round. 0: until the chord changes. (A struck sound dies away by itself all the same.)' }),
       )));
   }
   // ---- which notes
-  const which: Kid[] = [
-    h('div', { class: 'row', title: mode[2] }, pick('Way of choosing notes', r, 'mode', MODES.map((x) => [x[0], x[1]] as [Mode, string]), redo)),
-  ];
+  const which: Kid[] = [], lines: Kid[] = [];
   const tones = { min: 0, max: 5, int: true, show: (v: number) => 'note ' + (v + 1) };
-  if (r.mode === 'chord') which.push(row(listField('Which held notes (empty: all)', r, 'seq', { plus: 1, hint: 'The held notes of the chord are numbered from 1, lowest first' }, drawWords)));
-  if (r.mode === 'seq') which.push(row(
-    listField('Order of the tune notes', r, 'seq', { plus: 1, min: 1, wide: true, hint: 'Each chord has six tune notes, numbered 1 to 6 from the lowest (see CHORDS below). Write them in the order they are to be played' }, drawWords),
-    knob('Climb', r, 'climb', { min: -3, max: 3, int: true, def: 0, hint: 'Start this many notes further up each time the rhythm comes round, and with every chord' }, drawWords)));
-  if (r.mode === 'random' || r.mode === 'walk') which.push(row(
+  if (r.mode === 'chord') which.push(listField('Held notes', r, 'seq', { plus: 1, hint: 'Which of the held notes of the chord are played, numbered from 1, lowest first. Empty: all of them' }, drawWords));
+  if (r.mode === 'seq') which.push(
+    listField('Order of the tune notes', r, 'seq', { plus: 1, min: 1, wide: true, hint: 'Each chord has six tune notes, numbered 1 to 6 from the lowest (see CHORDS). Write them in the order they are to be played' }, drawWords),
+    knob('Climb', r, 'climb', { min: -3, max: 3, int: true, def: 0, hint: 'Start this many notes further up each time the rhythm comes round, and with every chord' }, drawWords));
+  if (r.mode === 'random' || r.mode === 'walk') which.push(
     knob('Lowest', r, 'from', { ...tones, def: 0, hint: 'The lowest of the chord\'s tune notes it may use' }, drawWords),
-    knob('Highest', r, 'to', { ...tones, def: 5 }, drawWords),
-    r.mode === 'walk' && listField('Moves to pick from', r, 'walk', { min: 1, hint: 'How far it may go from the last note, in tune notes: -1 is one down, 2 is two up. Write a move twice to make it twice as likely' }, drawWords),
-    r.mode === 'walk' && listField('Starts each chord on', r, 'home', { plus: 1, hint: 'One number, or two for anywhere from the first to the second. Empty: it carries on from where it was' }, drawWords)));
-  if (r.mode === 'note') which.push(row(knob('Pitch', r, 'note', { min: 12, max: 108, dp: 2, def: 60, show: noteName }, drawWords)));
-  if (r.mode === 'free') which.push(row(
+    knob('Highest', r, 'to', { ...tones, def: 5, hint: 'The highest of the chord\'s tune notes it may use' }, drawWords),
+    r.mode === 'walk' && listField('Moves', r, 'walk', { min: 1, hint: 'The moves to pick from: how far it may go from the last note, in tune notes (-1 is one down, 2 is two up). Write a move twice to make it twice as likely' }, drawWords),
+    r.mode === 'walk' && listField('Starts on', r, 'home', { plus: 1, hint: 'The note it starts each chord on: one number, or two for anywhere from the first to the second. Empty: it carries on from where it was' }, drawWords));
+  if (r.mode === 'note') which.push(knob('Pitch', r, 'note', { min: 12, max: 108, dp: 2, def: 60, show: noteName }, drawWords));
+  if (r.mode === 'free') which.push(
     knob('Lowest', r, 'from', { min: 12, max: 120, dp: 1, def: 60, show: (v) => noteName(Math.round(v)) }, drawWords),
-    knob('Highest', r, 'to', { min: 12, max: 120, dp: 1, def: 72, show: (v) => noteName(Math.round(v)) }, drawWords)));
+    knob('Highest', r, 'to', { min: 12, max: 120, dp: 1, def: 72, show: (v) => noteName(Math.round(v)) }, drawWords));
   if (r.mode === 'tune') {
     const tuneHint = 'One line of notes for each chord in turn (with fewer lines than chords, they go round). Each note is three things: the step it starts on (the first step is 0), the note (a name such as E5, or n1 to n6 for one of the chord\'s tune notes), and how many steps it is held. Commas between notes.';
-    which.push(note('Each note: step, note, steps held'));
+    lines.push(note('Each note: step, note, steps held'));
     r.tunes.forEach((line, i) => {
-      const inp = h('input', { type: 'text', value: tuneLine(line), 'aria-label': 'Tune line ' + (i + 1), style: 'flex:1 1 200px', title: tuneHint });
+      const inp = h('input', { type: 'text', value: tuneLine(line), 'aria-label': 'Tune line ' + (i + 1), style: 'flex:1 1 200px;padding:2px 6px', title: tuneHint });
       inp.onkeydown = (e) => e.stopPropagation();
       inp.onchange = () => { const t = parseTune(inp.value); if (!t) { inp.classList.add('bad'); return; } inp.classList.remove('bad'); r.tunes[i] = t; inp.value = tuneLine(t); touched(); };
-      which.push(h('div', { class: 'row', style: 'margin-top:4px' }, h('span', { style: 'width:20px;text-align:right;color:var(--dim)' }, String(i + 1)), inp,
+      lines.push(h('div', { class: 'row', style: 'margin-top:3px;align-items:center' }, h('span', { style: 'width:16px;text-align:right;color:var(--dim)' }, String(i + 1)), inp,
         h('button', { class: 'small warn', title: 'Remove this line', onclick: () => { r.tunes.splice(i, 1); touched(); redo(); } }, 'X')));
     });
-    which.push(h('div', { class: 'row', style: 'margin-top:6px' },
+    which.push(
       h('button', { class: 'small', onclick: () => { r.tunes.push([[0, 0, 4]]); touched(); redo(); } }, '+ Line'),
-      knob('Chance', r, 'chance', { min: 0, max: 1, dp: 2, def: 1, show: PCT, hint: 'How likely each written note is to sound' }, drawWords)));
+      knob('Chance', r, 'chance', { min: 0, max: 1, dp: 2, def: 1, show: PCT, hint: 'How likely each written note is to sound' }, drawWords));
   }
-  body.push(group('WHICH NOTES', ...which,
-    h('div', { class: 'row', style: 'margin-top:6px' },
+  body.push(group(['WHICH NOTES', choose('Way of choosing notes', r, 'mode', MODES.map((x) => [x[0], x[1]] as [Mode, string]), redo, MODES.map((x) => x[1] + ': ' + x[2]).join('\n'))],
+    ...lines,
+    h('div', { class: 'row', style: lines.length ? 'margin-top:5px' : '' },
+      ...which,
       knob('Move', r, 'shift', { min: -36, max: 36, int: true, def: 0, unit: 'st', hint: 'Everything this many half steps up or down (12: an octave)' }, drawWords),
-      r.mode !== 'tune' && listField('Raise the hits in turn by', r, 'offs', { hint: 'Half steps added to the first hit, the second, and so on, round and round. Empty: nothing' }, drawWords),
-      listField('Sound together with', r, 'stack', { hint: 'More notes sounded with each one, as half steps above it: 0 7 12 makes every note a hollow chord. Empty: only the note itself' }, drawWords),
+      r.mode !== 'tune' && listField('Raise in turn', r, 'offs', { hint: 'Half steps added to the first hit, the second, and so on, round and round. Empty: nothing' }, drawWords),
+      listField('Together with', r, 'stack', { hint: 'More notes sounded with each one, as half steps above it: 0 7 12 makes every note a hollow chord. Empty: only the note itself' }, drawWords),
+      listField('Slide by', r, 'slide', { hint: 'Each note slides this many half steps while it sounds. With several numbers, one is picked each time. Empty: no slide' }, drawWords),
     )));
   // ---- how
   const burst = { get lo() { return r.burst[0]; }, set lo(v: number) { r.burst[0] = v; r.burst[1] = Math.max(r.burst[1], v); }, get hi() { return r.burst[1]; }, set hi(v: number) { r.burst[1] = v; r.burst[0] = Math.min(r.burst[0], v); } };
-  body.push(group('HOW LOUD AND HOW LONG',
+  const times = (v: number) => 'x ' + +v.toFixed(2);
+  body.push(group('HOW LOUD',
     row(
       knob('Loudness', r, 'vel', { min: 0, max: 1, curve: 3, dp: 3, def: 0.05, hint: 'How loud this track\'s notes are played (the fader in the mixer comes after its effects; this comes before)' }),
-      knob('Loud hits', r, 'hi', { min: 0, max: 2, dp: 2, def: 1, show: (v) => 'x ' + +v.toFixed(2) }),
-      knob('Soft hits', r, 'lo', { min: 0, max: 2, dp: 2, def: 0.55, show: (v) => 'x ' + +v.toFixed(2) }),
-      r.mode !== 'tune' && listField('Steps held, in turn', r, 'len', { min: 1, hint: 'How many steps the first hit is held, the second, and so on, round and round. 0: until the chord changes. (A struck sound dies away by itself all the same.)' }),
-      knob('Of which sounded', r, 'gate', { min: 0.05, max: 1, dp: 2, def: 1, show: PCT, hint: 'Less than 100% leaves a gap before the next note' }),
-      knob('Late by up to', r, 'loose', { min: 0, max: 1, dp: 2, def: 0, unit: 'steps', hint: 'Each note may fall this far behind its step: loose, like rain' }),
-    ),
-    row(
-      knob('Comes in from', r, 'fadeFrom', { min: 0, max: 1, dp: 2, def: 1, show: PCT, hint: 'With FADE STEPS above 0: the track starts each chord at this much of its loudness' }),
-      knob('Fade steps', r, 'fadeSteps', { min: 0, max: 64, int: true, def: 0, hint: '... and is at full loudness after about this many steps. 0: no fade' }),
+      knob('Loud', r, 'hi', { min: 0, max: 2, dp: 2, def: 1, show: times, hint: 'The loud hits are played at this many times the loudness' }),
+      knob('Soft', r, 'lo', { min: 0, max: 2, dp: 2, def: 0.55, show: times, hint: 'The soft hits are played at this many times the loudness' }),
+      knob('Fade in', r, 'fadeSteps', { min: 0, max: 64, int: true, def: 0, show: (v) => (v ? v + ' step' : 'OFF'), hint: 'With every chord the track comes in quietly, and is at its full loudness after about this many steps. 0: no fade' }),
+      knob('From', r, 'fadeFrom', { min: 0, max: 1, dp: 2, def: 1, show: PCT, hint: 'With FADE IN above 0: the track starts each chord at this much of its loudness' }),
     )));
-  body.push(group('PLACE OF EACH NOTE',
+  const second = group('SECOND NOTE',
     row(
-      pick('Notes go', r, 'pan', [['none', 'NOWHERE: ALL IN ONE PLACE'], ['alt', 'LEFT, RIGHT, LEFT, RIGHT'], ['random', 'ANYWHERE, BY CHANCE'], ['wave', 'SLOWLY FROM SIDE TO SIDE']]),
-      knob('How far', r, 'width', { min: 0, max: 1, dp: 2, def: 0.4, show: PCT }),
-      r.pan === 'wave' && knob('How fast', r, 'panRate', { min: 0.05, max: 3, dp: 2, def: 0.5 }),
-    )));
-  body.push(group('EXTRAS',
+      knob('Chance', r, 'again', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'How often a note is followed by a second one' }, drawWords),
+      knob('Pitch', r, 'againShift', { min: -12, max: 12, int: true, def: 1, unit: 'st', hint: 'How far above or below the first note it is' }, drawWords),
+      knob('After', r, 'againAfter', { min: 0.25, max: 8, dp: 2, def: 1.5, unit: 'step', hint: 'How many steps after the first note it comes' }, drawWords),
+      knob('Level', r, 'againLevel', { min: 0, max: 1.5, dp: 2, def: 0.7, hint: 'How loud it is beside the first note' }),
+    ));
+  const place = group([choose('Notes go', r, 'pan', [['none', 'PAN: NONE'], ['alt', 'PAN: L R L R'], ['random', 'PAN: CHANCE'], ['wave', 'PAN: SWEEP']], undefined, 'Where each note is put. None: all in one place. L R L R: left and right in turn. Chance: anywhere. Sweep: slowly from side to side.')],
     row(
-      knob('Second note', r, 'again', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'How often a note is followed by a second one' }, drawWords),
-      knob('Its pitch', r, 'againShift', { min: -12, max: 12, int: true, def: 1, unit: 'st' }, drawWords),
-      knob('After', r, 'againAfter', { min: 0.25, max: 8, dp: 2, def: 1.5, unit: 'steps' }, drawWords),
-      knob('Its level', r, 'againLevel', { min: 0, max: 1.5, dp: 2, def: 0.7 }),
-    ),
+      knob('Width', r, 'width', { min: 0, max: 1, dp: 2, def: 0.4, show: PCT, hint: 'How far to the sides the notes go' }),
+      knob('Rate', r, 'panRate', { min: 0.05, max: 3, dp: 2, def: 0.5, hint: 'With PAN: SWEEP, how fast it goes from side to side' }),
+    ));
+  const quick = group('BURST OF NOTES',
     row(
-      knob('Burst: fewest', burst, 'lo', { min: 1, max: 8, int: true, def: 1, hint: 'Several quick notes for each hit: at least this many' }, drawWords),
-      knob('Burst: most', burst, 'hi', { min: 1, max: 8, int: true, def: 1 }, drawWords),
-      knob('Burst gap', r, 'burstGap', { min: 0.02, max: 0.5, curve: 2, dp: 3, def: 0.09, show: SEC }),
-      knob('Burst spread', r, 'burstJitter', { min: 0, max: 12, dp: 1, def: 0, unit: 'st', hint: 'Each quick note is up to this many half steps off' }),
-      listField('Slide by', r, 'slide', { hint: 'Each note slides this many half steps while it sounds. With several numbers, one is picked each time. Empty: no slide' }, drawWords),
-    )));
+      knob('Fewest', burst, 'lo', { min: 1, max: 8, int: true, def: 1, hint: 'Several quick notes for each hit: at least this many' }, drawWords),
+      knob('Most', burst, 'hi', { min: 1, max: 8, int: true, def: 1, hint: '... and at most this many' }, drawWords),
+      knob('Gap', r, 'burstGap', { min: 0.02, max: 0.5, curve: 2, dp: 3, def: 0.09, show: SEC, hint: 'The time from one quick note to the next' }),
+      knob('Spread', r, 'burstJitter', { min: 0, max: 12, dp: 1, def: 0, unit: 'st', hint: 'Each quick note is up to this many half steps off' }),
+    ));
+  const timing = group('TIMING',
+    row(
+      knob('Gate', r, 'gate', { min: 0.05, max: 1, dp: 2, def: 1, show: PCT, hint: 'How much of the length of each note is sounded. Less than 100% leaves a gap before the next note' }),
+      knob('Loose', r, 'loose', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'Each note may fall behind its step by up to this much of a step: loose, like rain' }),
+    ));
+  body.push(pair(second, place), pair(quick, timing));
   return h('section', { class: 'panel p-rule' },
-    h('h2', {}, 'RULE'),
+    h('h2', {}, 'RULE', h('small', {}, tr.name)),
     wordsBox, ...body);
 }
 function drawEditor() {
   const tr = track(), ed = $('editor');
-  if (!tr) { ed.replaceChildren(); return; }
+  if (!tr) { ed.replaceChildren(); drawTry(); return; }
   // (the panels are made afresh, so the control that was being used is found again and given the keys back)
   const named = () => [...ed.querySelectorAll<HTMLElement>('[aria-label]')];
   const act = document.activeElement instanceof HTMLElement && ed.contains(document.activeElement) ? document.activeElement : null;
   const label = act?.getAttribute('aria-label') ?? null, nth = act && label ? named().filter((e) => e.getAttribute('aria-label') === label).indexOf(act) : -1;
-  const head = h('section', { class: 'panel p-name' },
-    row(h('h2', { style: 'margin:0' }, 'TRACK ' + (sel + 1)), textField('Name', tr, 'name', false, 28, drawTracks)));
-  ed.replaceChildren(head, soundPanel(tr), effectsPanel(tr), rulePanel(tr));
-  drawEnv();
+  ed.replaceChildren(soundPanel(tr), effectsPanel(tr), rulePanel(tr));
+  drawEnv(); drawTry();
   shown.step = -1;
   if (label && nth >= 0) named().filter((e) => e.getAttribute('aria-label') === label)[nth]?.focus({ preventScroll: true });
 }
@@ -691,10 +723,10 @@ function drawChords() {
     chordRows.push(r); t.append(r);
   });
   $('chords').replaceChildren(
-    h('h2', {}, 'CHORDS'),
-    h('div', { class: 'scroll' }, t),
-    h('div', { class: 'row', style: 'margin-top:6px' },
-      h('button', { onclick: () => { song.chords.push(copy(song.chords[song.chords.length - 1])); touched(); drawChords(); drawTracks(); } }, '+ Chord')));
+    h('div', { class: 'row head' },
+      h('h2', {}, 'CHORDS'),
+      h('button', { class: 'small', title: 'One more chord, the same as the last', onclick: () => { song.chords.push(copy(song.chords[song.chords.length - 1])); touched(); drawChords(); drawTracks(); } }, '+ Chord')),
+    h('div', { class: 'scroll' }, t));
 }
 function drawAll() { drawDeck(); drawPicker(); drawStatus(); drawSong(); drawTracks(); drawEditor(); drawChords(); }
 
