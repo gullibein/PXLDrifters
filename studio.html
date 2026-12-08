@@ -79,6 +79,7 @@
   .words { color: var(--white); background: var(--bg); border-left: 3px solid var(--yellow); padding: 5px 8px; margin: 0 0 6px; font-size: 12px; }
   .osc { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; padding: 3px 0; border-top: 1px dashed var(--line); }
   .osc:first-of-type { border-top: 0; padding-top: 0; }
+  #room { flex: 1 1 100px; min-width: 0; height: 104px; align-self: center; background: var(--bg); border: 1px solid var(--line); }
   #env { flex: 1 1 90px; min-width: 0; height: 60px; align-self: center; background: var(--bg); border: 1px solid var(--line); }
 
   /* the tracks and the arrangement */
@@ -122,7 +123,8 @@
   table.chords td { padding: 0; }
   table.chords th { font-size: 10px; color: var(--dim); text-align: left; font-weight: normal; letter-spacing: 1px; }
   table.chords input { width: 100%; padding: 2px 8px; }
-  table.chords td.n { color: var(--dim); width: 22px; text-align: right; }
+  table.chords td.n { color: var(--dim); text-align: right; }
+  table.chords th.n { width: 22px; } table.chords th.bass { width: 70px; } table.chords th.x { width: 30px; }
   table.chords tr.now td.n { color: var(--yellow); }
   /* the keys: the white ones side by side, the black ones lying over the joins between them */
   .keys { position: relative; display: flex; flex: 1 1 200px; min-width: 0; height: 62px; align-self: center; background: #000; border: 1px solid #000; }
@@ -136,7 +138,7 @@
   .pair.tight > #try { flex: 1 1 300px; }
   footer { margin-top: 14px; color: var(--dim); font-size: 12px; max-width: 860px; }
   footer b { color: var(--soft); font-weight: normal; }
-  /* on a wide screen the panels are fitted together: the rule beside the tracks, the chords under the effects */
+  /* on a wide screen the panels are fitted together: the rule beside the tracks, the chords under the effects, the reverb under the rule */
   @media (min-width: 1100px) {
     .board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto auto 1fr auto; gap: 12px; }
     .board .panel { margin: 0; }
@@ -146,7 +148,13 @@
     #editor > .p-rule { grid-column: 3; grid-row: 2 / 4; }
     #editor > .p-sound { grid-column: 1; grid-row: 3 / 5; }
     #editor > .p-effects { grid-column: 2; grid-row: 3; }
-    #chords { grid-column: 2 / 4; grid-row: 4; }
+    #chords { grid-column: 2; grid-row: 4; }
+    #reverb { grid-column: 3; grid-row: 4; }
+    /* (the chords have one column to themselves there, so their table is drawn tighter) */
+    table.chords { table-layout: fixed; border-spacing: 2px; }
+    table.chords input { padding: 2px 3px; font-size: 12px; }
+    table.chords th.n { width: 14px; } table.chords th.bass { width: 38px; } table.chords th.held { width: 37%; } table.chords th.x { width: 22px; }
+    table.chords button.small { padding: 1px 4px; }
   }
   @media (max-width: 560px) { h1 { font-size: 17px; letter-spacing: 2px; } .tname { width: 130px; max-width: 130px; } }
 </style>
@@ -188,6 +196,7 @@
   </section>
   <div class="cols" id="editor"></div>
   <section class="panel" id="chords"></section>
+  <section class="panel" id="reverb"></section>
   </div>
 
   <footer>

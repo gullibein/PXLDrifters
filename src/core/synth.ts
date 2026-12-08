@@ -72,7 +72,7 @@ export interface Song {
   sections: number; // chords to a round of the arrangement
   gain: number;
   echo: { steps: number; back: number; tone: number; level: number };
-  reverb: { size: number; mix: number };
+  reverb: Reverb;
   chords: Chord[];
   tracks: Track[];
 }
@@ -159,13 +159,55 @@ const usesFx = (m: Strip) => m.bits < 15.5 || m.down > 1 || m.grain > 0;
 /** Does this song need prepare() to sound as it should? */
 export const needsFx = (song: Song) => song.tracks.some((t) => usesFx(t.mix));
 
-/** A big empty room: a few seconds of noise dying away, for the reverb. */
-function room(ctx: BaseAudioContext, seconds: number): AudioBuffer {
-  const n = Math.max(64, Math.floor(ctx.sampleRate * seconds)), buf = ctx.createBuffer(2, n, ctx.sampleRate);
-  for (let c = 0; c < 2; c++) {
-    const d = buf.getChannelData(c);
-    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3.2);
+/** The reverb, one to a song: a room that every track sends some of its sound to (see the REVERB knob of its strip). */
+export interface Reverb {
+  level: number; // how loud the room answers (at 1, a steady sound sent to it at full comes back about as loud as it went in)
+  room: number; // 0 to 1, how big the room is: how late and how spread out its first echoes are, and how slowly it swells
+  decay: number; // seconds until the sound has died away (to a thousandth of what it was)
+  pre: number; // seconds before the room answers at all
+  damp: number; // 0 to 1: how much sooner the high sounds die away than the low
+  cut: number; // Hz: sounds lower than this are kept out of the room
+  width: number; // 0 to 1: from the middle only, to all around
+  early: number; // 0 to 1: how loud the first clear echoes off the walls are, beside the wash that follows
+}
+/** The first echoes of a room: when, as a part of the time they are spread over, and how strong, left and right. (Fixed, so that a room is the same every time, and the studio can draw it.) */
+const TAPS: [number, number, number][] = [[0.07, 0.9, 0.5], [0.14, -0.5, 0.8], [0.22, 0.7, -0.4], [0.31, -0.35, 0.6], [0.42, 0.5, 0.3], [0.53, -0.3, -0.45], [0.67, 0.35, 0.25], [0.82, -0.2, 0.3], [1, 0.2, -0.2]];
+/** the shape of a room in time, for building it and for drawing it: when its first echoes come (seconds, and how strong), how fast the wash swells, how long the whole of it is kept, and how the wash is dulled (above `bright` Hz it is quieter from the start, and that falls to `dull` of itself by the time the sound has died) */
+export function roomShape(r: Reverb) {
+  const room = clamp(r.room, 0, 1), decay = clamp(r.decay, 0.1, 20), spread = 0.012 + room * 0.11, damp = clamp(r.damp, 0, 1);
+  return { decay, bright: 16000 * Math.pow(0.3, damp), dull: Math.pow(0.015, damp), rise: 0.003 + room * 0.06, taps: TAPS.map(([t, l, rr]) => ({ t: t * spread, l, r: rr })), length: Math.min(14, decay * 0.9) + spread };
+}
+/**
+ * A room for the reverb, as the sound of one clap in it: a few clear echoes off the walls, then a wash of noise that
+ * swells and dies away, its high sounds sooner than its low. It is made to give back as much as it is given, so that
+ * the LEVEL of the reverb means the same for a small room as for a great hall.
+ */
+function room(ctx: BaseAudioContext, r: Reverb): AudioBuffer {
+  const sr = ctx.sampleRate, shape = roomShape(r), n = Math.max(64, Math.floor(sr * shape.length)), buf = ctx.createBuffer(2, n, sr);
+  const L = buf.getChannelData(0), R = buf.getChannelData(1);
+  const w = clamp(r.width, 0, 1), even = 1 / Math.sqrt((1 - w) * (1 - w) + w * w), damp = clamp(r.damp, 0, 1);
+  const fall = Math.exp(-6.908 / (shape.decay * sr)), swell = Math.exp(-1 / (shape.rise * sr)), dull = Math.pow(shape.dull, 1 / (shape.decay * sr)); // (each of them, from one sample to the next)
+  let env = 1, low = 1, fc = shape.bright, k = 1, yl = 0, yr = 0, wash = 0;
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * 2 - 1, b = Math.random() * 2 - 1, e = env * (1 - low);
+    let l = a * e, rr = (a * (1 - w) + b * w) * even * e;
+    if (damp > 0.004) {
+      if (i % 64 === 0) k = 1 - Math.exp((-2 * Math.PI * fc) / sr);
+      l = yl += k * (l - yl); rr = yr += k * (rr - yr);
+      fc *= dull;
+    }
+    L[i] = l; R[i] = rr; wash += l * l + rr * rr;
+    env *= fall; low *= swell;
   }
+  // the first echoes: single claps, with (at EARLY 1) half as much in them together as in all of the wash
+  const early = clamp(r.early, 0, 1), size = early * Math.sqrt((0.5 * wash / 2) / TAPS.reduce((x, t) => x + (t[1] * t[1] + t[2] * t[2]) / 2, 0));
+  if (early > 0) for (const t of shape.taps) { const i = Math.floor(t.t * sr); if (i < n) { L[i] += t.l * size; R[i] += (t.l * (1 - w) + t.r * w) * size; } }
+  // the end is faded, and the whole brought to the same strength whatever its length
+  const tail = Math.floor(n * 0.06);
+  let sum = 0;
+  for (let i = 0; i < n; i++) { const f = i > n - tail ? (n - i) / tail : 1; L[i] *= f; R[i] *= f; sum += L[i] * L[i] + R[i] * R[i]; }
+  const to = 1 / Math.sqrt(Math.max(1e-9, sum / 2));
+  for (let i = 0; i < n; i++) { L[i] *= to; R[i] *= to; }
   return buf;
 }
 function driveCurve(drive: number): Float32Array<ArrayBuffer> | null {
@@ -187,14 +229,17 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
   comp.threshold.value = -18; comp.ratio.value = 3; comp.attack.value = 0.05; comp.release.value = 0.5;
   master.connect(comp); comp.connect(out);
 
-  const reverb = ctx.createConvolver(), wet = ctx.createGain();
-  let roomSize = -1;
-  reverb.connect(wet); wet.connect(master);
+  // the reverb: what is sent to it loses its lowest sounds, waits a moment, and goes into the room
+  const reverbIn = ctx.createBiquadFilter(), reverbWait = ctx.createDelay(0.6), reverb = ctx.createConvolver(), wet = ctx.createGain();
+  let roomKey = '';
+  reverbIn.type = 'highpass'; reverbIn.Q.value = 0.5;
+  reverb.normalize = false; // (the room is brought to strength where it is made: see room)
+  reverbIn.connect(reverbWait); reverbWait.connect(reverb); reverb.connect(wet); wet.connect(master);
   // the echo: each note comes back a little later, duller every time
   const delay = ctx.createDelay(4), back = ctx.createGain(), dull = ctx.createBiquadFilter(), echo = ctx.createGain();
   dull.type = 'lowpass';
   delay.connect(dull); dull.connect(back); back.connect(delay);
-  delay.connect(echo); echo.connect(master); echo.connect(reverb);
+  delay.connect(echo); echo.connect(master); echo.connect(reverbIn);
 
   const noise = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate);
   { const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
@@ -220,7 +265,7 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
     let pan: StereoPannerNode | null = null, spin: Lfo | null = null;
     const dry = ctx.createGain(), toEcho = ctx.createGain(), toReverb = ctx.createGain();
     fader.connect(dry); fader.connect(toEcho); fader.connect(toReverb);
-    dry.connect(master); toEcho.connect(delay); toReverb.connect(reverb);
+    dry.connect(master); toEcho.connect(delay); toReverb.connect(reverbIn);
     const meter = live ? (ctx as AudioContext).createAnalyser() : null;
     if (meter) { meter.fftSize = 512; fader.connect(meter); }
     input.connect(fader);
@@ -294,8 +339,9 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
   function apply() {
     const now = ctx.currentTime, first = !applied;
     applied = true;
-    if (song.reverb.size !== roomSize) { roomSize = song.reverb.size; reverb.buffer = room(ctx, roomSize); }
-    set(wet.gain, song.reverb.mix, now, first);
+    const rv = song.reverb, key = [rv.room, rv.decay, rv.damp, rv.width, rv.early].join();
+    if (key !== roomKey) { roomKey = key; reverb.buffer = room(ctx, rv); } // (a new room is built only when its shape has changed)
+    set(wet.gain, rv.level, now, first); set(reverbIn.frequency, clamp(rv.cut, 10, 4000), now, first); set(reverbWait.delayTime, clamp(rv.pre, 0, 0.5), now, first);
     set(delay.delayTime, clamp(song.step * song.echo.steps, 0.01, 3.9), now, first);
     set(back.gain, Math.min(0.95, song.echo.back), now, first); set(dull.frequency, song.echo.tone, now, first); set(echo.gain, song.echo.level, now, first);
     if (on) master.gain.setTargetAtTime(VOL * song.gain, now, 0.1);

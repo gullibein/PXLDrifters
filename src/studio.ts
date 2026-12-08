@@ -1,7 +1,7 @@
 // The studio (studio.html): a synthesizer and mixer for changing the game's music. Every song is plain data (see
 // synth.ts): this page shows all of it as knobs, sliders, switches and grids, plays the song while it is changed,
 // and keeps the result in the browser, where the game and the jukebox find it (see allSongs in songs.ts).
-import { makeMusic, prepare, type Song, type Track, type Wave, type FType, type Mode, type Note, type Group } from './core/synth';
+import { makeMusic, prepare, roomShape, type Song, type Track, type Wave, type FType, type Mode, type Note, type Group } from './core/synth';
 import { SONGS, SOUNDS, allSongs, builtIn, saveSong, forgetSong, savedSongs, tidy, voice, rule, strip } from './core/songs';
 
 // Seconds of notes kept scheduled. While the page is being worked in: little enough that a change to a rule is soon
@@ -213,6 +213,7 @@ interface K {
   show?: (v: number) => string;
   hint?: string;
   late?: boolean; // only tell the music when the knob is let go (for changes that take a moment)
+  peek?: () => void; // called at every change, also while a late knob is still being turned
 }
 type Bag = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const COL = { bg: '#0c0d18', line: '#333c57', soft: '#94b0c2', navy: '#29366f', sky: '#41a6f6', cyan: '#73eff7', white: '#f4f4f4', yellow: '#ffcd75', green: '#a7f070', dim: '#566c86' };
@@ -251,7 +252,7 @@ function knob(label: string, obj: Bag, key: string, k: K, after?: () => void): H
     v = round(v);
     const was = obj[key];
     obj[key] = v;
-    paint();
+    paint(); k.peek?.();
     if ((v !== was || done) && (!k.late || done)) { touched(done); after?.(); }
   }
   let drag: { x: number; y: number; p: number } | null = null;
@@ -425,11 +426,6 @@ function drawSong() {
           knob('Repeats', song.echo, 'back', { min: 0, max: 0.92, dp: 2, def: 0.4, show: PCT, hint: 'How much of each echo comes back again' }),
           knob('Tone', song.echo, 'tone', { min: 200, max: 9000, log: true, dp: 0, def: 1700, show: HZ, hint: 'Each echo is duller than the last: lower is duller' }),
           knob('Level', song.echo, 'level', { min: 0, max: 1.5, dp: 2, def: 0.5 }),
-        )),
-      group('REVERB',
-        row(
-          knob('Size', song.reverb, 'size', { min: 0.2, max: 10, dp: 1, def: 3, curve: 1.6, late: true, show: SEC, hint: 'How long a sound rings on in the room' }),
-          knob('Level', song.reverb, 'mix', { min: 0, max: 1.5, dp: 2, def: 0.4 }),
         )),
       tryBox,
     ),
@@ -863,16 +859,16 @@ function drawEditor() {
 // ---------------------------------------------------------------- chords
 let chordRows: HTMLElement[] = [];
 function drawChords() {
-  const t = h('table', { class: 'chords' }, h('tr', {}, h('th', {}), h('th', { title: 'What the bass tracks play' }, 'BASS'), h('th', { title: 'What the chord tracks play' }, 'HELD NOTES'), h('th', { title: 'The six notes the other tracks pick from, lowest first. C4 is the middle of a piano; # is a sharp.' }, 'TUNE NOTES (1 TO 6)'), h('th', {})));
+  const t = h('table', { class: 'chords' }, h('tr', {}, h('th', { class: 'n' }), h('th', { class: 'bass', title: 'What the bass tracks play' }, 'BASS'), h('th', { class: 'held', title: 'What the chord tracks play' }, 'HELD NOTES'), h('th', { title: 'The six notes the other tracks pick from, lowest first. C4 is the middle of a piano; # is a sharp.' }, 'TUNE NOTES (1 TO 6)'), h('th', { class: 'x' })));
   chordRows = []; shown.chord = -1;
   song.chords.forEach((c, i) => {
     const bass = { get v() { return [c.bass]; }, set v(l: number[]) { c.bass = l[0]; } };
     const r = h('tr', {},
       h('td', { class: 'n' }, String(i + 1)),
-      h('td', { style: 'width:70px' }, listField('', bass, 'v', { names: true, min: 1 })),
+      h('td', {}, listField('', bass, 'v', { names: true, min: 1 })),
       h('td', {}, listField('', c, 'pad', { names: true, min: 1 })),
       h('td', {}, listField('', c, 'tones', { names: true, min: 1 })),
-      h('td', { style: 'width:30px' }, h('button', { class: 'small warn', title: 'Remove this chord', onclick: () => { if (song.chords.length < 2) return; song.chords.splice(i, 1); touched(); drawChords(); drawTracks(); } }, 'X')));
+      h('td', {}, h('button', { class: 'small warn', title: 'Remove this chord', onclick: () => { if (song.chords.length < 2) return; song.chords.splice(i, 1); touched(); drawChords(); drawTracks(); } }, 'X')));
     chordRows.push(r); t.append(r);
   });
   $('chords').replaceChildren(
@@ -881,7 +877,57 @@ function drawChords() {
       h('button', { class: 'small', title: 'One more chord, the same as the last', onclick: () => { song.chords.push(copy(song.chords[song.chords.length - 1])); touched(); drawChords(); drawTracks(); } }, '+ Chord')),
     h('div', { class: 'scroll' }, t));
 }
-function drawAll() { drawDeck(); drawPicker(); drawStatus(); drawSong(); drawTracks(); drawEditor(); drawChords(); }
+/** the reverb: the room the whole song is played in (each track sends to it with the REVERB knob of its effects) */
+let roomCanvas: HTMLCanvasElement | null = null;
+function drawReverb() {
+  const r = song.reverb, peek = drawRoom;
+  roomCanvas = h('canvas', { id: 'room', width: 60, height: 40, 'aria-hidden': 'true', title: 'The room answering one clap, as time goes by (to 15 seconds). White: the clap. Blue: the first echoes. Green: the wash dying away, and under it its high sounds' });
+  $('reverb').replaceChildren(
+    h('div', { class: 'row head' }, h('h2', { title: 'The room the whole song is played in. How much of each track goes to it is set by the REVERB knob of its effects' }, 'REVERB ', h('small', {}, 'The whole song'))),
+    h('div', { class: 'pair' },
+      h('div', { class: 'stack' },
+        row(
+          knob('Level', r, 'level', { min: 0, max: 2, dp: 2, def: 0.3, curve: 2, peek, hint: 'How loud the room answers. At 1, a sound sent to it at full comes back as loud as it went in' }),
+          knob('Size', r, 'room', { min: 0, max: 1, dp: 2, def: 0.4, show: PCT, late: true, peek, hint: 'How big the room is: how far apart its first echoes are, and how slowly the wash swells' }),
+          knob('Predelay', r, 'pre', { min: 0, max: 0.25, dp: 3, def: 0, curve: 2, show: SEC, peek, hint: 'How long before the room answers at all. Longer: the sound itself stays clear, and the room seems bigger' }),
+          knob('Decay', r, 'decay', { min: 0.2, max: 15, dp: 2, def: 3, curve: 2, show: SEC, late: true, peek, hint: 'How long until the sound has died away' })),
+        row(
+          knob('Damp', r, 'damp', { min: 0, max: 1, dp: 2, def: 0.2, show: PCT, late: true, peek, hint: 'How much sooner the high sounds die away than the low. 0%: a hall of glass. 100%: a hall of curtains' }),
+          knob('Low cut', r, 'cut', { min: 20, max: 1000, log: true, dp: 0, def: 20, show: HZ, hint: 'Sounds lower than this are kept out of the room, so that the bass does not turn it to mud' }),
+          knob('Width', r, 'width', { min: 0, max: 1, dp: 2, def: 1, show: PCT, late: true, hint: 'From the middle only, to all around' }),
+          knob('Early', r, 'early', { min: 0, max: 1, dp: 2, def: 0.3, show: PCT, late: true, peek, hint: 'How loud the first clear echoes off the walls are, beside the wash that follows them' }))),
+      roomCanvas));
+  drawRoom();
+}
+/** the picture of the room: one clap, and what comes back of it. Time runs to the right (the early part wider), loudness upwards */
+function drawRoom() {
+  const c = roomCanvas, r = song.reverb;
+  if (!c) return;
+  if (c.clientWidth > 8) { c.width = Math.round(c.clientWidth / 2); c.height = Math.round(c.clientHeight / 2); }
+  const g = c.getContext('2d')!, W = c.width, H = c.height, shape = roomShape(r), END = 16;
+  const X = (s: number) => 2 + Math.round(Math.sqrt(Math.min(s, END) / END) * (W - 5)), FLOOR = -54, TOP = 8;
+  const Y = (db: number) => 2 + Math.round(((TOP - db) / (TOP - FLOOR)) * (H - 7)), base = H - 4, up = r.level > 0 ? 20 * Math.log10(r.level) : -200;
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = COL.line; g.fillRect(1, base, W - 2, 1);
+  for (const s of [1, 2, 5, 10]) g.fillRect(X(s), base + 1, 1, 2); // (the seconds: 1, 2, 5 and 10)
+  g.fillStyle = COL.white; g.fillRect(X(0), Y(0), 1, base - Y(0)); // the clap itself
+  // the wash, one dot to every column: all of it, and (dimmer) its high sounds, which die sooner when it is damped
+  const wash = (s: number) => up - 6 + 20 * Math.log10(Math.max(1e-6, 1 - Math.exp(-s / shape.rise))) - (60 * s) / shape.decay;
+  for (let x = X(r.pre); x < W - 1; x++) {
+    const s = Math.pow((x - 2) / (W - 5), 2) * END - r.pre;
+    if (s < 0 || s > shape.length) continue;
+    const fc = shape.bright * Math.pow(shape.dull, s / shape.decay), all = wash(s), high = all - 10 * Math.log10(1 + Math.pow(4000 / fc, 2)) + 0.3;
+    if (all > FLOOR) { g.fillStyle = COL.navy; g.fillRect(x, Y(all), 1, base - Y(all)); }
+    if (high > FLOOR) { g.fillStyle = COL.sky; g.fillRect(x, Y(high), 1, 1); }
+    if (all > FLOOR) { g.fillStyle = COL.green; g.fillRect(x, Y(all), 1, 1); }
+  }
+  // the first echoes
+  if (r.early > 0 && r.level > 0) for (const t of shape.taps) {
+    const db = up - 3 + 20 * Math.log10(r.early * (Math.abs(t.l) + Math.abs(t.r)) / 1.4);
+    if (db > FLOOR) { g.fillStyle = COL.cyan; g.fillRect(X(r.pre + t.t), Y(db), 1, base - Y(db)); }
+  }
+}
+function drawAll() { drawDeck(); drawPicker(); drawStatus(); drawSong(); drawTracks(); drawEditor(); drawChords(); drawReverb(); }
 
 // ---------------------------------------------------------------- what moves while it plays
 let frames = 0, quietAt = 0, posText = '', timeText = '';

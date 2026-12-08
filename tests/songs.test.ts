@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { SONGS, SOUNDS, allSongs, builtIn, tidy, voice, rule, strip } from '../src/core/songs';
+import { SONGS, SOUNDS, allSongs, builtIn, tidy, voice, rule, strip, oldReverb } from '../src/core/songs';
+import { roomShape } from '../src/core/synth';
 
 describe('the songs that come with the game', () => {
   it('are sixteen, with different names, four of them for space', () => {
@@ -46,6 +47,29 @@ describe('tidying a song from outside', () => {
     expect(s.tracks[1].arr.length).toBe(s.sections);
     expect(s.chords[0].tones.length).toBeGreaterThan(0);
     expect(s.step).toBeGreaterThan(0);
+  });
+  it('turns a reverb as it used to be written (seconds of room, how much) into the same room', () => {
+    const base = { name: 'MINE', chords: [{ bass: 40 }], tracks: [{}] };
+    const old = tidy({ ...base, reverb: { size: 4, mix: 0.5 } })!.reverb;
+    expect(old).toEqual(oldReverb(4, 0.5));
+    expect(old.level).toBeCloseTo(0.2625, 2); // (the old room gave back the less the shorter it was: 0.2625 for each second, under a root)
+    expect(old.decay).toBeGreaterThan(4);
+    // one written as it is now is kept, and held in bounds
+    const now = tidy({ ...base, reverb: { level: 9, room: 0.7, decay: 5, pre: 0.08, damp: 0.5, cut: 200, width: 0.4, early: 0.1 } })!.reverb;
+    expect(now).toEqual({ level: 4, room: 0.7, decay: 5, pre: 0.08, damp: 0.5, cut: 200, width: 0.4, early: 0.1 });
+    // and one with nothing in it is a room all the same
+    const none = tidy(base)!.reverb;
+    for (const k of ['level', 'room', 'decay', 'pre', 'damp', 'cut', 'width', 'early'] as const) expect(Number.isFinite(none[k]), k).toBe(true);
+  });
+});
+describe('the room of the reverb', () => {
+  it('is bigger, longer and duller as its knobs say', () => {
+    const r = oldReverb(3, 0.4), small = roomShape({ ...r, room: 0 }), big = roomShape({ ...r, room: 1 });
+    expect(big.taps[big.taps.length - 1].t).toBeGreaterThan(small.taps[small.taps.length - 1].t * 5);
+    expect(big.rise).toBeGreaterThan(small.rise);
+    expect(roomShape({ ...r, decay: 8 }).length).toBeGreaterThan(roomShape({ ...r, decay: 2 }).length * 3);
+    expect(roomShape({ ...r, damp: 0 }).dull).toBe(1);
+    expect(roomShape({ ...r, damp: 1 }).bright).toBeLessThan(roomShape({ ...r, damp: 0 }).bright / 2);
   });
 });
 describe('the ready-made sounds', () => {

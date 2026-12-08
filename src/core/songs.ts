@@ -1,7 +1,7 @@
 // The songs that come with the game, as data for the engine in synth.ts, and the small library of sounds they are
 // made from. The studio page edits copies of these; what it saves is kept in the browser and takes the place of
 // the song of the same name (see allSongs below).
-import type { Song, Track, Voice, Rule, Strip, Osc, Wave, Chord, Note, Group } from './synth';
+import type { Song, Track, Voice, Rule, Strip, Osc, Wave, Chord, Note, Group, Reverb } from './synth';
 
 const o = (wave: Wave, level = 1, semi = 0, cents = 0): Osc => ({ wave, semi, cents, level });
 /** a voice, a rule and a mixer strip with everything at rest, changed by what is given */
@@ -86,6 +86,15 @@ interface Part { name: string; when: string; voice: Voice; rule: Rule; mix: Stri
 const T = (name: string, when: string, v: Voice, r: Rule, mix: Strip = DRY()): Part => ({ name, when, voice: v, rule: r, mix });
 /** a breath of wind that is hardly there, under everything */
 const WIND = (n: number, level: number) => T('WIND', '*', S.wind(), wholeChord(n, { mode: 'note', vel: level }), strip({ dry: 0, reverb: 1, fType: 'bandpass', cut: 520, q: 1.4, sweep: 260, rate: 0.041 }));
+/**
+ * The songs here give their reverb as it used to be set, by two numbers: seconds of room, and how much of it. This
+ * makes the same room of them with the reverb there is now: as loud (the old one was the quieter the shorter its
+ * room was, which the number makes up for), about as long to the ear, with a little of the damping a real room has.
+ */
+export const oldReverb = (seconds: number, much: number): Reverb => ({
+  level: +(0.2625 * Math.sqrt(seconds) * much).toFixed(3), room: +Math.max(0.1, Math.min(1, seconds / 8)).toFixed(2), decay: +(seconds * 1.3).toFixed(2),
+  pre: 0, damp: 0.2, cut: 20, width: 1, early: 0.3,
+});
 interface Plan {
   name: string; group: Group; about: string; step: number; steps: number; gain: number;
   echo: [number, number]; reverb: [number, number]; // [steps, how much comes back], [seconds, how much]
@@ -100,7 +109,7 @@ function song(p: Plan): Song {
   });
   return {
     name: p.name, group: p.group, about: p.about, step: p.step, steps: p.steps, sections: p.plan.length, gain: p.gain,
-    echo: { steps: p.echo[0], back: p.echo[1], tone: 1700, level: 0.5 }, reverb: { size: p.reverb[0], mix: p.reverb[1] }, chords: p.chords, tracks,
+    echo: { steps: p.echo[0], back: p.echo[1], tone: 1700, level: 0.5 }, reverb: oldReverb(p.reverb[0], p.reverb[1]), chords: p.chords, tracks,
   };
 }
 
@@ -556,6 +565,12 @@ export const SONGS: Song[] = [
 // ---------------------------------------------------------------- the player's own versions
 const KEY = 'pxldrifters-songs';
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+/** a reverb from a file or the browser's store: with every setting, and in bounds (one from before the reverb had a panel of its own is turned into the same room as it was) */
+function tidyReverb(raw: unknown): Reverb {
+  const r = (raw ?? {}) as Partial<Reverb> & { size?: number; mix?: number }, lim = (v: unknown, or: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, num(v, or)));
+  if (r.level === undefined && r.decay === undefined && (r.size !== undefined || r.mix !== undefined)) return oldReverb(lim(r.size, 3, 0.1, 12), lim(r.mix, 0.4, 0, 4));
+  return { level: lim(r.level, 0.3, 0, 4), room: lim(r.room, 0.4, 0, 1), decay: lim(r.decay, 3, 0.1, 20), pre: lim(r.pre, 0, 0, 0.5), damp: lim(r.damp, 0.2, 0, 1), cut: lim(r.cut, 20, 10, 4000), width: lim(r.width, 1, 0, 1), early: lim(r.early, 0.3, 0, 1) };
+}
 const num = (v: unknown, or: number) => (typeof v === 'number' && isFinite(v) ? v : or);
 const nums = (v: unknown, or: number[]) => (Array.isArray(v) ? v.map((x) => num(x, 0)) : or);
 /**
@@ -582,7 +597,7 @@ export function tidy(raw: unknown): Song | null {
     name: String(s.name ?? 'SONG').slice(0, 28), group: (['space', 'battle', 'planet', 'dark', 'danger'] as Group[]).includes(s.group as Group) ? s.group as Group : 'space', about: String(s.about ?? ''),
     step: Math.max(0.04, Math.min(2, num(s.step, 0.3))), steps: Math.max(1, Math.min(96, Math.round(num(s.steps, 16)))), sections, gain: Math.max(0, Math.min(4, num(s.gain, 1))),
     echo: { steps: num(s.echo?.steps, 2), back: num(s.echo?.back, 0.4), tone: num(s.echo?.tone, 1700), level: num(s.echo?.level, 0.5) },
-    reverb: { size: Math.max(0.1, Math.min(12, num(s.reverb?.size, 3))), mix: num(s.reverb?.mix, 0.4) }, chords, tracks,
+    reverb: tidyReverb(s.reverb), chords, tracks,
   };
 }
 /** what the player has saved in the studio, by song name */
