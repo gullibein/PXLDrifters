@@ -128,7 +128,7 @@ interface K {
   late?: boolean; // only tell the music when the knob is let go (for changes that take a moment)
 }
 type Bag = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-const COL = { bg: '#0c0d18', line: '#333c57', navy: '#29366f', sky: '#41a6f6', cyan: '#73eff7', white: '#f4f4f4', yellow: '#ffcd75', green: '#a7f070', dim: '#566c86' };
+const COL = { bg: '#0c0d18', line: '#333c57', soft: '#94b0c2', navy: '#29366f', sky: '#41a6f6', cyan: '#73eff7', white: '#f4f4f4', yellow: '#ffcd75', green: '#a7f070', dim: '#566c86' };
 /** A knob for the number obj[key]. */
 function knob(label: string, obj: Bag, key: string, k: K, after?: () => void): HTMLElement {
   const dp = k.dp ?? (k.int ? 0 : 2);
@@ -234,6 +234,17 @@ function listField(label: string, obj: Bag, key: string, o: { names?: boolean; h
   i.onkeydown = (e) => e.stopPropagation();
   return h('label', { class: 'field' + (o.wide ? ' wide' : ''), title: o.hint }, label, i);
 }
+/** a small picture for a button, from rows of '#' and '.' (each '#' is one square of it) */
+function icon(rows: string[], color = COL.white): HTMLCanvasElement {
+  const c = h('canvas', { width: rows[0].length, height: rows.length, 'aria-hidden': 'true', style: 'display:block;width:' + rows[0].length * 2 + 'px;height:' + rows.length * 2 + 'px' });
+  const g = c.getContext('2d')!;
+  g.fillStyle = color;
+  rows.forEach((r, y) => [...r].forEach((ch, x) => { if (ch === '#') g.fillRect(x, y, 1, 1); }));
+  return c;
+}
+const PLUS = ['.........', '....#....', '....#....', '....#....', '.#######.', '....#....', '....#....', '....#....', '.........'];
+const TWO = ['...######', '...#....#', '######..#', '#....#..#', '#....#..#', '#....####', '#....#...', '######...', '.........'];
+const GRIP = ['.....', '.#.#.', '.....', '.#.#.', '.....', '.#.#.', '.....', '.#.#.', '.....'];
 /** a box of controls with a heading (the heading may carry a control or two of its own) */
 const group = (title: Kid | Kid[], ...kids: Kid[]) => h('fieldset', { class: 'grp' }, h('legend', {}, ...(Array.isArray(title) ? title : [title])), ...kids);
 const row = (...kids: Kid[]) => h('div', { class: 'row' }, ...kids);
@@ -338,14 +349,18 @@ function drawTry() {
   if (!tryBox) return;
   const tr = track(), had = tryBox.contains(document.activeElement);
   const keys = h('div', { class: 'keys', title: 'Play a note with the sound of the chosen track' });
+  const WHITES = 22, LEAN: Record<number, number> = { 1: -0.08, 3: 0.08, 6: -0.1, 8: 0, 10: 0.1 }; // (three octaves from a C, and the C above; the black keys sit a little off the joins, as on a piano)
+  let whites = 0;
   for (let m = testNote; m <= testNote + 36; m++) {
-    const black = [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
-    keys.append(h('button', { class: black ? 'b' : '', 'aria-label': 'Play ' + noteName(m), title: noteName(m), onclick: () => { const t = track(); if (t) void ensure().then(() => cur?.audition(t, m)); } }));
+    const pc = ((m % 12) + 12) % 12, black = pc in LEAN;
+    const key = h('button', { class: black ? 'b' : '', 'aria-label': 'Play ' + noteName(m), title: noteName(m), onclick: () => { const t = track(); if (t) void ensure().then(() => cur?.audition(t, m)); } });
+    if (black) key.style.left = ((whites + LEAN[pc] - 0.3) / WHITES) * 100 + '%'; else whites++;
+    keys.append(key);
   }
-  const test = { get v() { return testNote; }, set v(n: number) { testNote = n; } };
+  const from = { get v() { return testNote / 12 - 1; }, set v(n: number) { testNote = (n + 1) * 12; } };
   tryBox.replaceChildren(
     h('legend', {}, 'TRY IT', tr && h('small', {}, tr.name)),
-    row(knob('From', test, 'v', { min: 12, max: 84, int: true, def: 48, show: noteName, late: true, hint: 'The lowest of the keys' }, drawTry), keys));
+    row(knob('From', from, 'v', { min: 1, max: 5, int: true, def: 3, show: (v) => 'C' + v, late: true, hint: 'The lowest of the keys' }, drawTry), keys));
   if (had) tryBox.querySelector('canvas')?.focus({ preventScroll: true });
 }
 
@@ -354,8 +369,8 @@ let heads: HTMLElement[] = [], meters: HTMLElement[] = [], trackRows: HTMLElemen
 function drawTracks() {
   const t = h('table', { class: 'tracks' }), n = song.sections, nc = Math.max(1, song.chords.length);
   heads = []; meters = []; trackRows = []; shown.part = -1;
-  const top = h('tr', {}, h('th', { colspan: 5, style: 'text-align:right;padding-right:6px' }, 'PART'));
-  const sub = h('tr', {}, h('th', { colspan: 5, style: 'text-align:right;padding-right:6px' }, 'CHORD'));
+  const top = h('tr', {}, h('th', { colspan: 6, style: 'text-align:right;padding-right:6px' }, 'PART'));
+  const sub = h('tr', {}, h('th', { colspan: 6, style: 'text-align:right;padding-right:6px' }, 'CHORD'));
   for (let i = 0; i < n; i++) {
     const th = h('th', {}, String(i + 1));
     heads.push(th); top.append(th); sub.append(h('th', {}, String((i % nc) + 1)));
@@ -372,7 +387,27 @@ function drawTracks() {
     vol.onchange = () => { touched(); if (i === sel) drawEditor(); };
     const bar = h('i'), meter = h('span', { class: 'meter' }, bar);
     meters.push(bar);
-    r.append(h('td', {}, nameB), h('td', {}, m), h('td', {}, s), h('td', {}, vol), h('td', {}, meter));
+    // (the handle: the track is dragged up or down the list by it, or moved with the arrow keys)
+    const grip = h('button', { class: 'grip', title: 'Drag to move the track up or down the list', 'aria-label': 'Move ' + tr.name + ' (arrow keys)' }, icon(GRIP, COL.soft));
+    let to = -1;
+    const mark = (k: number) => trackRows.forEach((x, j) => { x.classList.toggle('before', j === k); x.classList.toggle('after', k === trackRows.length && j === k - 1); });
+    grip.onpointerdown = (e) => { e.preventDefault(); grip.setPointerCapture(e.pointerId); grip.focus(); to = i; r.classList.add('drag'); };
+    grip.onpointermove = (e) => {
+      if (to < 0) return;
+      let k = 0; // (the gap it would go into: above the first track whose middle is below the pointer)
+      for (const x of trackRows) { const b = x.getBoundingClientRect(); if (e.clientY > b.top + b.height / 2) k++; }
+      to = k > i ? k - 1 : k;
+      mark(to === i ? -1 : k);
+    };
+    const drop = (keep: boolean) => { if (to < 0) return; const t2 = to; to = -1; r.classList.remove('drag'); mark(-1); if (keep) moveTrack(i, t2); };
+    grip.onpointerup = () => drop(true); grip.onpointercancel = () => drop(false);
+    grip.onkeydown = (e) => {
+      const d = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0, j = i + d;
+      if (!d) return;
+      e.preventDefault(); e.stopPropagation();
+      if (j >= 0 && j < song.tracks.length) { moveTrack(i, j); (trackRows[j]?.querySelector('.grip') as HTMLElement | null)?.focus(); }
+    };
+    r.append(h('td', {}, grip), h('td', {}, nameB), h('td', {}, m), h('td', {}, s), h('td', {}, vol), h('td', {}, meter));
     for (let k = 0; k < n; k++) {
       const c = h('button', { class: 'cell' + (tr.arr[k] === 'x' ? ' x' : ''), 'aria-label': tr.name + ', part ' + (k + 1), 'aria-pressed': tr.arr[k] === 'x' });
       c.onclick = () => {
@@ -385,23 +420,31 @@ function drawTracks() {
     trackRows.push(r); t.append(r);
   });
   $('tracks').replaceChildren(t);
-  const move = (d: number) => { const j = sel + d; if (j < 0 || j >= song.tracks.length) return; [song.tracks[sel], song.tracks[j]] = [song.tracks[j], song.tracks[sel]]; sel = j; touched(); drawTracks(); };
   const cur0 = track();
+  const name = cur0 && textField('Name', cur0, 'name', 'inline', 28, () => {
+    const here = document.activeElement?.getAttribute('aria-label') === 'Track name';
+    drawTracks(); drawEditor();
+    if (here) ($('trackbuttons').querySelector('input[type=text]') as HTMLElement | null)?.focus();
+  });
+  name?.querySelector('input')?.setAttribute('aria-label', 'Track name');
+  if (name) name.title = 'The name of the chosen track';
   $('trackbuttons').replaceChildren(
-    h('button', { onclick: () => {
+    h('button', { class: 'ic', title: 'New track', 'aria-label': 'New track', onclick: () => {
       song.tracks.push({ name: 'NEW TRACK', mute: false, solo: false, arr: 'x'.repeat(song.sections), voice: SOUNDS[4][1](), rule: rule({ pat: 'x...', seq: [0, 2, 4, 2], vel: 0.07 }), mix: strip({ echo: 1 }) });
       sel = song.tracks.length - 1; touched(); drawTracks(); drawEditor();
-    } }, '+ New track'),
-    h('button', { onclick: () => { const t0 = track(); if (!t0) return; const c = copy(t0); c.name = (c.name + ' 2').slice(0, 28); c.solo = false; song.tracks.splice(sel + 1, 0, c); sel++; touched(); drawTracks(); drawEditor(); } }, 'Duplicate'),
-    h('button', { onclick: () => move(-1), title: 'Move the track up the list' }, 'Up'),
-    h('button', { onclick: () => move(1), title: 'Move the track down the list' }, 'Down'),
-    h('button', { class: 'warn', onclick: () => { if (song.tracks.length < 2) return; song.tracks.splice(sel, 1); sel = clamp(sel, 0, song.tracks.length - 1); touched(); drawTracks(); drawEditor(); } }, 'Delete track'),
-    ...(cur0 ? [textField('Track name', cur0, 'name', 'inline wide', 28, () => {
-      const here = document.activeElement?.getAttribute('aria-label') === 'Track name';
-      drawTracks(); drawEditor();
-      if (here) ($('trackbuttons').querySelector('input[type=text]') as HTMLElement | null)?.focus();
-    })] : []),
+    } }, icon(PLUS)),
+    h('button', { class: 'ic', title: 'Duplicate the chosen track', 'aria-label': 'Duplicate track', onclick: () => { const t0 = track(); if (!t0) return; const c = copy(t0); c.name = (c.name + ' 2').slice(0, 28); c.solo = false; song.tracks.splice(sel + 1, 0, c); sel++; touched(); drawTracks(); drawEditor(); } }, icon(TWO)),
+    h('button', { class: 'warn', onclick: () => { if (song.tracks.length < 2) return; song.tracks.splice(sel, 1); sel = clamp(sel, 0, song.tracks.length - 1); touched(); drawTracks(); drawEditor(); }, title: 'Delete the chosen track', 'aria-label': 'Delete track' }, 'Del'),
+    ...(name ? [name] : []),
   );
+}
+/** the track at place `from` in the list goes to place `to` (the one being edited stays the one being edited) */
+function moveTrack(from: number, to: number) {
+  if (to === from || to < 0 || to >= song.tracks.length) return;
+  const [t] = song.tracks.splice(from, 1);
+  song.tracks.splice(to, 0, t);
+  if (sel === from) sel = to; else if (from < sel && to >= sel) sel--; else if (from > sel && to <= sel) sel++;
+  touched(); drawTracks();
 }
 
 // ---------------------------------------------------------------- the track being edited

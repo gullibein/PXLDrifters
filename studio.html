@@ -94,6 +94,16 @@
   input[type=range]::-moz-range-thumb { width: 8px; height: 14px; background: var(--cyan); border: 2px solid var(--white); border-radius: 0; cursor: ew-resize; }
   .meter { display: inline-block; width: 44px; height: 10px; background: var(--bg); border: 1px solid var(--line); vertical-align: middle; }
   .meter i { display: block; height: 100%; width: 0; background: var(--green); }
+  .grip { width: 16px; height: 24px; padding: 0; border: 0; background: none; cursor: grab; opacity: 0.55; touch-action: none; vertical-align: middle; }
+  .grip canvas { margin: 0 auto; }
+  .grip:hover, .grip:focus-visible { opacity: 1; background: none; }
+  tr.drag { opacity: 0.5; }
+  tr.drag .grip { cursor: grabbing; }
+  tr.before > td { box-shadow: 0 -2px 0 var(--yellow); }
+  tr.after > td { box-shadow: 0 2px 0 var(--yellow); }
+  button.ic { padding: 5px 7px; }
+  #trackbuttons { margin-left: auto; gap: 6px; flex-wrap: nowrap; }
+  #trackbuttons input { width: 170px; }
   .cell { display: inline-block; width: 18px; height: 18px; padding: 0; border: 1px solid var(--line); background: var(--bg); vertical-align: middle; cursor: pointer; }
   .cell.x { background: var(--sky); border-color: var(--cyan); }
   .cell.o { background: var(--teal); border-color: var(--sky); }
@@ -109,10 +119,14 @@
   table.chords input { width: 100%; padding: 2px 8px; }
   table.chords td.n { color: var(--dim); width: 22px; text-align: right; }
   table.chords tr.now td.n { color: var(--yellow); }
-  .keys { display: flex; gap: 1px; flex: 1 1 200px; min-width: 0; align-items: flex-start; align-self: center; }
-  .keys button { flex: 1 1 0; min-width: 0; height: 62px; padding: 0; border: 1px solid var(--line); background: var(--white); }
+  /* the keys: the white ones side by side, the black ones lying over the joins between them */
+  .keys { position: relative; display: flex; flex: 1 1 200px; min-width: 0; height: 62px; align-self: center; background: #000; border: 1px solid #000; }
+  .keys button { flex: 1 1 0; min-width: 0; height: 100%; padding: 0; border: 0; border-right: 1px solid #000; background: var(--white); box-shadow: inset 0 -3px 0 var(--soft); }
+  .keys button:last-child { border-right: 0; }
   .keys button:hover { background: var(--cyan); }
-  .keys button.b { background: #000; height: 40px; }
+  .keys button.b { position: absolute; top: 0; z-index: 1; width: 2.73%; height: 60%; background: #000; border: 1px solid #000; box-shadow: inset 0 -3px 0 var(--line); }
+  .keys button.b:hover { background: var(--blue); }
+  .keys button:active, .keys button.b:active { background: var(--yellow); }
   .pair.tight > #try { flex: 1 1 300px; }
   .keys button.b:hover { background: var(--blue); }
   .keys button:active { background: var(--yellow); }
@@ -160,9 +174,11 @@
   <div class="board">
   <section class="panel" id="songpanel"></section>
   <section class="panel" id="trackspanel">
-    <h2>TRACKS AND ARRANGEMENT <small>Click a track to edit</small></h2>
+    <div class="row head">
+      <h2>TRACKS AND ARRANGEMENT <small>Click a track to edit</small></h2>
+      <div class="row" id="trackbuttons"></div>
+    </div>
     <div class="scroll" id="tracks"></div>
-    <div class="row" id="trackbuttons" style="margin-top:6px"></div>
   </section>
   <div class="cols" id="editor"></div>
   <section class="panel" id="chords"></section>
