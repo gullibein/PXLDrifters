@@ -6,6 +6,8 @@ import { SONGS, SOUNDS, allSongs, builtIn, saveSong, forgetSong, savedSongs, tid
 
 const AHEAD = 0.7; // seconds of notes kept scheduled: little enough that a change to a rule is soon heard, enough that a busy page does not make the music stumble
 const KEY = 'pxldrifters-studio';
+const SLOT = Math.max(4, +(new URLSearchParams(location.search).get('slot') ?? 300)); // seconds to a song when playing them all ...
+const FADE = Math.min(8, SLOT / 3); // ... the last of which it spends dying away
 const $ = (id: string) => document.getElementById(id)!;
 type Kid = Node | string | null | false | undefined;
 /** make an element: h('div', { class: 'row', onclick }, child, 'text') */
@@ -39,20 +41,22 @@ let song: Song = copy(SONGS[0]);
 let sel = 0; // the track being edited
 let dirty = false;
 let past: string[] = [], future: string[] = [];
-let volume = 65, testNote = 48; // (testNote: the lowest of the keys for trying a sound)
+let volume = 65, all = false, testNote = 48; // (testNote: the lowest of the keys for trying a sound)
 try {
   const s = JSON.parse(localStorage.getItem(KEY) ?? '{}');
   if (s.volume >= 0 && s.volume <= 100) volume = +s.volume;
+  all = !!s.all;
   const first = allSongs().find((x) => x.name === s.song);
   if (first) song = first;
 } catch { /* no browser storage: start with the first song */ }
-const remember = () => { try { localStorage.setItem(KEY, JSON.stringify({ volume, song: song.name })); } catch { /* as above */ } };
+const remember = () => { try { localStorage.setItem(KEY, JSON.stringify({ volume, all, song: song.name })); } catch { /* as above */ } };
 const track = (): Track | undefined => song.tracks[sel];
 
 // ---------------------------------------------------------------- sound
 let ctx: AudioContext | null = null, out: GainNode | null = null, scope: AnalyserNode | null = null;
 let cur: ReturnType<typeof makeMusic> | null = null;
 let playing = false, needApply = false, starting: Promise<void> | null = null;
+let startAt = 0, fading = false; // playing them all: when this song's time began, and whether it is dying away to make room for the next
 let noWorklet = false; // this browser will not run the bit crusher and the grains
 /** the sound output and the player for the song (made at the first click: a browser will not make sound before one) */
 function ensure(): Promise<void> {
@@ -74,17 +78,19 @@ function ensure(): Promise<void> {
 function setVolume() { if (out && ctx) out.gain.setTargetAtTime((volume / 100) * 3, ctx.currentTime, 0.05); }
 async function play() {
   await ensure();
-  playing = true;
+  playing = true; startAt = ctx!.currentTime;
   cur!.frame(ctx!.currentTime, true, AHEAD);
   drawDeck();
 }
 function stop() {
   playing = false;
+  if (fading) swap(true); // (it was dying away to make room for the next song: here it is again, for the next PLAY)
   if (ctx && cur) cur.frame(ctx.currentTime, false);
   drawDeck();
 }
 /** the song is another object now (another song, or a step back): a new player for it, carrying on where the old one was */
 function swap(keepPlace: boolean) {
+  fading = false;
   if (!ctx || !cur) return;
   const at = keepPlace ? cur.where()?.section ?? 0 : 0;
   cur.end(ctx.currentTime, 0.04);
@@ -95,8 +101,23 @@ function swap(keepPlace: boolean) {
 function tick() {
   if (!playing || !ctx || !cur) return;
   if (ctx.state !== 'running') { void ctx.resume().catch(() => {}); return; }
-  cur.frame(ctx.currentTime, true, AHEAD);
+  const now = ctx.currentTime;
+  if (all) {
+    // playing them all: a song dies away at the end of its time and the next one starts. One with changes that are
+    // not saved is held (they would be lost), and moves on once they are saved.
+    if (dirty) { if (fading) swap(true); }
+    else if (fading) { if (now - startAt >= SLOT) { nextSong(); return; } }
+    else if (now - startAt >= SLOT - FADE) { startAt = now - (SLOT - FADE); fading = true; cur.end(now, FADE / 4); return; }
+  } else if (fading) swap(true);
+  if (!fading) cur.frame(now, true, AHEAD);
 }
+/** the songs in the order of the list at the top */
+const inOrder = () => { const l = allSongs(); return GROUPS.flatMap(([g]) => l.filter((x) => x.group === g)); };
+function nextSong() {
+  const l = inOrder(), next = l[(l.findIndex((x) => x.name === song.name) + 1) % l.length];
+  if (next) { load(next, true); remember(); }
+}
+const clock = (sec: number) => Math.floor(sec / 60) + ':' + String(Math.floor(sec % 60)).padStart(2, '0');
 
 // ---------------------------------------------------------------- changes
 /** something was changed (done: the change is complete, so it becomes a step that UNDO goes back over) */
@@ -110,7 +131,7 @@ function touched(done = true) {
 }
 function load(s: Song, fresh: boolean) {
   song = s; sel = clamp(sel, 0, Math.max(0, song.tracks.length - 1));
-  if (fresh) { past = [JSON.stringify(song)]; future = []; dirty = false; sel = 0; }
+  if (fresh) { past = [JSON.stringify(song)]; future = []; dirty = false; sel = 0; if (ctx) startAt = ctx.currentTime; }
   swap(!fresh);
   drawAll();
 }
@@ -259,12 +280,16 @@ const SEC = (v: number) => (v < 1 ? Math.round(v * 1000) + ' ms' : +v.toFixed(2)
 const PCT = (v: number) => Math.round(v * 100) + '%';
 
 let shown = { part: -1, chord: -1, step: -1 }; // what the moving marks on the page show now
+let thenName = ''; // playing them all: the song that comes after this one
 let mine = new Set(Object.keys(savedSongs())); // the names of the songs saved in this browser
 
 // ---------------------------------------------------------------- the top bar
 function drawDeck() {
   $('play').textContent = playing ? 'Stop' : 'Play';
   $('play').classList.toggle('on', playing);
+  $('all').classList.toggle('on', all);
+  $('all').setAttribute('aria-pressed', String(all));
+  $('all').title = 'Plays every song in turn, ' + (SLOT % 60 ? SLOT + ' seconds' : SLOT / 60 + ' minutes') + ' each, round and round. A song with changes that are not saved is held until they are saved.';
 }
 function drawStatus() {
   const own = !SONGS.some((s) => s.name === song.name), kept = mine.has(song.name);
@@ -290,6 +315,8 @@ function drawPicker() {
     if (og.children.length) s.append(og);
   }
   if (!list.some((x) => x.name === song.name)) s.append(h('option', { value: song.name }, song.name + '  (not saved)'));
+  const l = inOrder();
+  thenName = l[(l.findIndex((x) => x.name === song.name) + 1) % l.length]?.name ?? '';
   s.value = song.name;
 }
 function save() {
@@ -359,7 +386,7 @@ function drawTry() {
   }
   const from = { get v() { return testNote / 12 - 1; }, set v(n: number) { testNote = (n + 1) * 12; } };
   tryBox.replaceChildren(
-    h('legend', {}, 'TRY IT', tr && h('small', {}, tr.name)),
+    h('legend', {}, 'KEYBOARD', tr && h('small', {}, tr.name)),
     row(knob('From', from, 'v', { min: 1, max: 5, int: true, def: 3, show: (v) => 'C' + v, late: true, hint: 'The lowest of the keys' }, drawTry), keys));
   if (had) tryBox.querySelector('canvas')?.focus({ preventScroll: true });
 }
@@ -774,7 +801,7 @@ function drawChords() {
 function drawAll() { drawDeck(); drawPicker(); drawStatus(); drawSong(); drawTracks(); drawEditor(); drawChords(); }
 
 // ---------------------------------------------------------------- what moves while it plays
-let frames = 0, quietAt = 0, posText = '';
+let frames = 0, quietAt = 0, posText = '', timeText = '';
 function frame(t: number) {
   requestAnimationFrame(frame);
   if (needApply) { needApply = false; cur?.apply(); }
@@ -782,6 +809,14 @@ function frame(t: number) {
   const w = playing && ctx ? cur?.where(ctx.outputLatency || 0) ?? null : null;
   const text = w ? 'PART ' + (w.part + 1) + '  CHORD ' + (w.chord + 1) + '  STEP ' + String(w.step + 1).padStart(2, ' ') : '';
   if (text !== posText) $('pos').textContent = posText = text;
+  // (playing them all: how far into its time the song is, and what comes after it)
+  const held = all && playing && dirty;
+  const tt = !all || !playing || !ctx ? '' : held ? 'HELD: NOT SAVED' : clock(Math.min(SLOT, ctx.currentTime - startAt)) + ' / ' + clock(SLOT);
+  if (tt !== timeText) {
+    const e = $('time');
+    e.textContent = timeText = tt; e.classList.toggle('held', held);
+    e.title = held ? 'This song has changes that are not saved: it goes on playing until they are saved' : tt ? 'Then: ' + thenName : '';
+  }
   const part = w ? w.part : -1, chord = w ? w.chord : -1, step = w ? w.step : -1;
   if (part !== shown.part) heads.forEach((e, i) => e.classList.toggle('now', i === part));
   if (chord !== shown.chord) chordRows.forEach((e, i) => e.classList.toggle('now', i === chord));
@@ -806,7 +841,17 @@ const scopeData = new Float32Array(1024);
 
 // ---------------------------------------------------------------- buttons and keys
 $('play').onclick = () => (playing ? stop() : void play());
-$('rewind').onclick = () => { cur?.rewind(0); if (playing && ctx) cur?.frame(ctx.currentTime, true, AHEAD); };
+$('all').onclick = () => {
+  all = !all; remember(); drawDeck();
+  if (all && !playing) void play(); // (turning it on is also the button that starts it)
+  else if (all && ctx) startAt = ctx.currentTime; // the song that is playing gets its full time from now
+};
+$('rewind').onclick = () => {
+  if (fading) swap(true);
+  if (ctx) startAt = ctx.currentTime; // (playing them all: the song has its time again)
+  cur?.rewind(0);
+  if (playing && ctx) cur?.frame(ctx.currentTime, true, AHEAD);
+};
 $('save').onclick = save;
 $('undo').onclick = undo;
 $('redo').onclick = redo;
@@ -854,7 +899,7 @@ past = [JSON.stringify(song)];
 drawAll();
 requestAnimationFrame(frame);
 (window as unknown as Record<string, unknown>).__studio = {
-  state: () => ({ song: song.name, tracks: song.tracks.length, sel, dirty, playing, ctx: ctx?.state, where: cur?.where() ?? null, past: past.length }),
+  state: () => ({ song: song.name, tracks: song.tracks.length, sel, dirty, playing, all, fading, at: ctx ? ctx.currentTime - startAt : 0, ctx: ctx?.state, where: cur?.where() ?? null, past: past.length }),
   song: () => song,
   level: () => { if (!scope) return 0; const d = new Float32Array(1024); scope.getFloatTimeDomainData(d); return Math.sqrt(d.reduce((a, v) => a + v * v, 0) / d.length); },
   levels: () => song.tracks.map((t) => cur?.level(t) ?? 0),

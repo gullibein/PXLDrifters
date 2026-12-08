@@ -89,6 +89,8 @@ prices, a battle bar on two rows.
   back in plain words; the song's tempo, echo, reverb and chords. SAVE keeps the song in the browser (the game
   and the jukebox on the same site then play that version), EXPORT and IMPORT move songs as files, and BACK TO
   ORIGINAL throws the changes away. A song saved under a new name is added to the jukebox's list.
+  PLAY ALL goes through every song in turn, five minutes each, as the jukebox does (a song with changes that are
+  not saved is held until they are saved).
 - `src/core/music.ts` — the game's side of it. So far the game plays only the four calm pieces (title, space, orbit,
   the landing map, stations): the **MUSIC list on the title screen** picks one (the ticked piece is playing, ticking
   another changes to it at once, unticking turns the music off), and the choice is kept between visits. Fights and

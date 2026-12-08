@@ -49,6 +49,9 @@
   #status.dirty { color: var(--orange); }
   #status.saved { color: var(--green); }
   #pos { color: var(--cyan); font-variant-numeric: tabular-nums; min-width: 17ch; }
+  #time { color: var(--yellow); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #time.held { color: var(--orange); font-size: 11px; letter-spacing: 1px; }
+  #time:empty { display: none; }
   canvas { image-rendering: pixelated; }
   #scope { width: 128px; height: 32px; background: var(--bg); border: 2px solid var(--line); }
 
@@ -155,9 +158,10 @@
       <select id="song" aria-label="Song"></select>
       <button id="play">Play</button>
       <button id="rewind" title="Start again from the first part">|&lt;</button>
+      <button id="all" aria-pressed="false">Play all</button>
+      <span id="time"></span>
       <span id="pos"></span>
       <canvas id="scope" width="64" height="16" aria-hidden="true"></canvas>
-      <label class="row" style="gap:4px;font-size:11px;letter-spacing:1px;color:var(--dim)">LISTEN <input id="vol" type="range" min="0" max="100" value="65" aria-label="Listening volume"></label>
     </div>
     <div class="row">
       <button id="save" title="Keep this song in this browser. The game and the jukebox on this site then play it your way.">Save</button>
@@ -168,6 +172,7 @@
       <button id="import" title="Open a song file">Import</button>
       <input id="file" type="file" accept=".json,application/json" hidden>
       <span id="status" class="grow"></span>
+      <label class="row" style="gap:4px;font-size:11px;letter-spacing:1px;color:var(--dim)">LISTEN <input id="vol" type="range" min="0" max="100" value="65" aria-label="Listening volume"></label>
     </div>
   </section>
 
