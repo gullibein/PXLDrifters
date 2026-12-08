@@ -505,13 +505,16 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
       for (const v of scratch) peak = Math.max(peak, Math.abs(v));
       return peak;
     },
-    /** one note of a track, now (studio: to hear a sound while shaping it) */
+    /**
+     * One note of a track, now (the studio's keyboard, which has a player to itself: this opens the way out for the
+     * note and what rings on after it, and nothing else is to be waiting behind it).
+     */
     audition(tr: Track, m: number) {
       const s = strips.get(tr), now = ctx.currentTime;
       if (!s) return;
-      master.gain.cancelScheduledValues(now); master.gain.setTargetAtTime(VOL * song.gain, now, 0.02);
-      sound(tr.voice, s.input, hz(m), now + 0.02, 0.6, tr.rule.vel, null, 0);
-      if (!on) master.gain.setTargetAtTime(0, now + 4, 0.5);
+      master.gain.cancelScheduledValues(now); master.gain.setTargetAtTime(VOL * song.gain, now, 0.01);
+      sound(tr.voice, s.input, hz(m), now + 0.01, 0.6, tr.rule.vel, null, 0);
+      if (!on) master.gain.setTargetAtTime(0, now + 15, 1);
     },
   };
 }

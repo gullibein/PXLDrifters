@@ -116,6 +116,38 @@ function tick() {
   } else if (fading) swap(true);
   if (!fading) cur.frame(now, true, AHEAD);
 }
+// ---------------------------------------------------------------- the keyboard
+// The keyboard has a small player of its own, apart from the song's, holding only the chosen track: its sound and
+// its effects, with the song's echo and reverb. So a key always sounds, whether the song is playing or not and
+// whether the track is switched off in the mixer or not, and nothing of the song comes out with it.
+const KEY_LEVEL = 0.16; // a key is at least as loud as a note played this loud (a quiet track is brought up to it)
+let keysPlayer: ReturnType<typeof makeMusic> | null = null, keysSong: Song | null = null, keysTrack: Track | null = null, keysOf: Track | null = null;
+let keysIdle = 0;
+/** the keyboard's player follows the chosen track and what has been changed in it */
+function keysFollow(): Track | null {
+  const tr = track();
+  if (!ctx || !out || !tr) return null;
+  if (!keysTrack || keysOf !== tr) { keysTrack = { name: tr.name, mute: false, solo: false, arr: '', voice: tr.voice, rule: tr.rule, mix: { ...tr.mix } }; keysOf = tr; }
+  keysTrack.voice = tr.voice; keysTrack.rule = tr.rule;
+  Object.assign(keysTrack.mix, tr.mix, { vol: 1 }); // (the fader of the mixer is left out of it, like its OFF and SOLO)
+  const gain = song.gain * clamp(KEY_LEVEL / Math.max(0.005, tr.rule.vel), 1, 10);
+  if (!keysSong) keysSong = { ...song, tracks: [] };
+  Object.assign(keysSong, { step: song.step, steps: song.steps, echo: song.echo, reverb: song.reverb, chords: song.chords, gain, tracks: [keysTrack] });
+  if (!keysPlayer) keysPlayer = makeMusic(ctx, out, keysSong, true); else keysPlayer.apply();
+  return keysTrack;
+}
+/** a key of the keyboard is pressed */
+function pressKey(m: number) {
+  void ensure().then(() => {
+    const t = keysFollow();
+    if (!t || !keysPlayer || !ctx) return;
+    keysPlayer.audition(t, m);
+    // (left alone for a while, the keyboard's player is put away, to spare the machine)
+    clearTimeout(keysIdle);
+    keysIdle = window.setTimeout(() => { if (ctx) keysPlayer?.end(ctx.currentTime, 0.1); keysPlayer = null; keysTrack = null; keysOf = null; }, 40000);
+  });
+}
+
 /** the page went into the background, or came back in front: how far ahead the music is scheduled follows */
 function attend() {
   const was = AHEAD;
@@ -392,7 +424,7 @@ function drawTry() {
   let whites = 0;
   for (let m = testNote; m <= testNote + 36; m++) {
     const pc = ((m % 12) + 12) % 12, black = pc in LEAN;
-    const key = h('button', { class: black ? 'b' : '', 'aria-label': 'Play ' + noteName(m), title: noteName(m), onclick: () => { const t = track(); if (t) void ensure().then(() => cur?.audition(t, m)); } });
+    const key = h('button', { class: black ? 'b' : '', 'aria-label': 'Play ' + noteName(m), title: noteName(m), onpointerdown: (e: PointerEvent) => { if (e.button === 0) pressKey(m); }, onclick: (e: MouseEvent) => { if (e.detail === 0) pressKey(m); } }); // (it sounds as it is pressed, not when it is let go; the click is for a key pressed from the computer's keyboard)
     if (black) key.style.left = ((whites + LEAN[pc] - 0.3) / WHITES) * 100 + '%'; else whites++;
     keys.append(key);
   }
@@ -816,7 +848,7 @@ function drawAll() { drawDeck(); drawPicker(); drawStatus(); drawSong(); drawTra
 let frames = 0, quietAt = 0, posText = '', timeText = '';
 function frame(t: number) {
   requestAnimationFrame(frame);
-  if (needApply) { needApply = false; cur?.apply(); }
+  if (needApply) { needApply = false; cur?.apply(); if (keysPlayer) keysFollow(); }
   if (playing) quietAt = t + 2500; // (after STOP the meters are watched a little longer, while the sound dies away)
   const w = playing && ctx ? cur?.where(ctx.outputLatency || 0) ?? null : null;
   const text = w ? 'PART ' + (w.part + 1) + '  CHORD ' + (w.chord + 1) + '  STEP ' + String(w.step + 1).padStart(2, ' ') : '';
@@ -919,6 +951,7 @@ requestAnimationFrame(frame);
   song: () => song,
   level: () => { if (!scope) return 0; const d = new Float32Array(1024); scope.getFloatTimeDomainData(d); return Math.sqrt(d.reduce((a, v) => a + v * v, 0) / d.length); },
   levels: () => song.tracks.map((t) => cur?.level(t) ?? 0),
+  keys: () => (keysPlayer && keysTrack ? keysPlayer.level(keysTrack) : 0),
   /** a song rendered off line, for checking the effects by machine */
   test: async (s: Song, seconds: number) => {
     const c = new OfflineAudioContext(2, 44100 * seconds, 44100);
