@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { SONGS, SOUNDS, allSongs, builtIn, tidy, voice, rule, strip, oldReverb } from '../src/core/songs';
+import { SONGS, WRITTEN, SOUNDS, allSongs, builtIn, tidy, tune, voice, rule, strip, oldReverb } from '../src/core/songs';
+import { TUNED } from '../src/core/tuned';
 import { roomShape } from '../src/core/synth';
 
 describe('the songs that come with the game', () => {
@@ -63,6 +64,31 @@ describe('tidying a song from outside', () => {
     // and as it is now: each track's own room is kept, and held in bounds
     const now = tidy({ ...base, tracks: [{ mix: { reverb: 9, room: 0.7, decay: 50, pre: 0.08, damp: 0.5, lowCut: 200, wide: 0.4, early: 0.1 } }] })!;
     expect(now.tracks[0].mix).toEqual(strip({ reverb: 4, room: 0.7, decay: 20, pre: 0.08, damp: 0.5, lowCut: 200, wide: 0.4, early: 0.1 }));
+  });
+});
+describe('what the studio changed in the songs', () => {
+  it('is laid over the songs as they are written', () => {
+    const base = WRITTEN[0], first = base.tracks[0].name, last = base.tracks[base.tracks.length - 1].name;
+    expect(tune(base)).toBe(base);
+    const t = tune(base, { song: { gain: 0.5 }, order: [last, 'NEW ONE', first], tracks: { [first]: { arr: '.x', mix: { vol: 0.3 }, voice: { a: 0.5 } }, 'NEW ONE': { rule: { pat: 'x..' } } } });
+    expect(t.gain).toBe(0.5);
+    expect(t.step).toBe(base.step);
+    expect(t.tracks.map((x) => x.name)).toEqual([last, 'NEW ONE', first]);
+    expect(t.tracks[2].mix).toEqual({ ...base.tracks[0].mix, vol: 0.3 });
+    expect(t.tracks[2].voice).toEqual({ ...base.tracks[0].voice, a: 0.5 });
+    expect(t.tracks[2].arr).toBe('.x');
+    expect(t.tracks[2].rule).toEqual(base.tracks[0].rule);
+    expect(t.tracks[1]).toEqual({ name: 'NEW ONE', mute: false, solo: false, arr: 'x'.repeat(base.sections), voice: voice(), rule: rule({ pat: 'x..' }), mix: strip() });
+    expect(base.tracks[0].mix.vol).not.toBe(0.3); // (the written song is left as it was)
+  });
+  it('names only songs and tracks there are', () => {
+    for (const [name, t] of Object.entries(TUNED)) {
+      const base = WRITTEN.find((s) => s.name === name);
+      expect(base, name).toBeTruthy();
+      const made = SONGS.find((s) => s.name === name)!;
+      for (const k of Object.keys(t.tracks ?? {})) expect(made.tracks.some((x) => x.name === k), name + ': ' + k).toBe(true);
+      expect(made.tracks.every((x) => x.arr.length === made.sections), name).toBe(true);
+    }
   });
 });
 describe('the room of the reverb', () => {

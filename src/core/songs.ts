@@ -2,6 +2,7 @@
 // made from. The studio page edits copies of these; what it saves is kept in the browser and takes the place of
 // the song of the same name (see allSongs below).
 import type { Song, Track, Voice, Rule, Strip, Osc, Wave, Chord, Note, Group } from './synth';
+import { TUNED } from './tuned';
 
 const o = (wave: Wave, level = 1, semi = 0, cents = 0): Osc => ({ wave, semi, cents, level });
 /** a voice, a rule and a mixer strip with everything at rest, changed by what is given */
@@ -149,8 +150,11 @@ const FIRST_LIGHT_TUNE: Note[][] = [
   [[0, 74, 8], [8, 79, 4], [12, 83, 4]],
 ];
 
-/** the songs that come with the game (see allSongs for these with the player's own changes) */
-export const SONGS: Song[] = [
+/**
+ * The songs as they were first written, here. They are not played like this: every one has since been worked on by
+ * ear in the studio, and what was changed there is laid over these (see TUNED, and tune below).
+ */
+export const WRITTEN: Song[] = [
   // ------------------------------------------------------------ space, orbit, stations
   song({
     name: 'DRIFT', group: 'space', about: 'Calm and wide: slow chords, a soft sequencer line, far-off bells.',
@@ -565,6 +569,26 @@ export const SONGS: Song[] = [
     ],
   }),
 ];
+
+/** What the studio changed in a song: settings of the song itself, its tracks in their new order (where tracks were added, removed or moved), and for a track whatever is different in it. */
+export interface Tuned {
+  song?: Partial<Omit<Song, 'tracks'>>;
+  order?: string[];
+  tracks?: Record<string, { arr?: string; mute?: boolean; voice?: Partial<Voice>; rule?: Partial<Rule>; mix?: Partial<Strip> }>;
+}
+/** a song with the studio's changes laid over it (a track the song did not have starts as an empty one) */
+export function tune(base: Song, t?: Tuned): Song {
+  if (!t) return base;
+  const top = { ...base, ...t.song };
+  const tracks = (t.order ?? base.tracks.map((x) => x.name)).map((name): Track => {
+    const b = base.tracks.find((x) => x.name === name) ?? { name, mute: false, solo: false, arr: 'x'.repeat(top.sections), voice: voice(), rule: rule(), mix: strip() };
+    const o = t.tracks?.[name];
+    return o ? { ...b, arr: o.arr ?? b.arr, mute: o.mute ?? b.mute, voice: { ...b.voice, ...o.voice }, rule: { ...b.rule, ...o.rule }, mix: { ...b.mix, ...o.mix } } : b;
+  });
+  return { ...top, tracks };
+}
+/** the songs that come with the game (see allSongs for these with the player's own changes) */
+export const SONGS: Song[] = WRITTEN.map((s) => tune(s, TUNED[s.name]));
 
 // ---------------------------------------------------------------- the player's own versions
 const KEY = 'pxldrifters-songs';

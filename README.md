@@ -82,6 +82,11 @@ prices, a battle bar on two rows.
   - Battle: RED ALERT (driving), DOGFIGHT (fast, arcade-like), IRON TIDE (a heavy march), LAST STAND (urgent, in seven).
   - A peaceful planet: MEADOW, TIDEPOOLS, DUNE WALK, FIRST LIGHT.
   - Dark or unknown ground: THE DEEP, OLD SECRETS. Immediate danger: HUNTED, RUN!
+- `src/core/tuned.ts`, `tools/take-songs.ts` — the songs are worked on by ear in the studio, and what was changed
+  there is kept apart from how they are written: `songs.ts` has the songs as first written (`WRITTEN`), `tuned.ts`
+  has whatever the studio changed in each (made by the tool, not by hand), and the game plays the one laid over the
+  other (`SONGS`). To make the songs of a studio file (EXPORT ALL) the game's own:
+  `npx vite-node tools/take-songs.ts <file>` — it checks that each song comes out exactly as in the file.
 - `studio.html`, `src/studio.ts` — **the studio**: a page of its own (built to `dist/studio.html`, published at
   `/studio.html`) for changing the music while it plays. A mixer row for every track (off, solo, volume, level
   meter) with the arrangement beside it (in which parts of the song the track plays); for the chosen track,
