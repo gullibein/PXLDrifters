@@ -27,7 +27,7 @@ export function initAudio() {
   if (ac && ac.state === 'suspended') ac.resume().catch(() => {});
 }
 
-type Sfx = 'shoot' | 'hit' | 'pick' | 'ui' | 'boom' | 'dig' | 'bad' | 'good' | 'jump' | 'zap' | 'hop';
+type Sfx = 'shoot' | 'hit' | 'pick' | 'ui' | 'boom' | 'dig' | 'bad' | 'good' | 'jump' | 'zap' | 'hop' | 'alarm';
 const DEFS: Record<Sfx, [OscillatorType, number, number, number, number]> = {
   // wave, start Hz, end Hz, seconds, volume
   shoot: ['square', 880, 220, 0.09, 0.05],
@@ -41,6 +41,7 @@ const DEFS: Record<Sfx, [OscillatorType, number, number, number, number]> = {
   good: ['square', 523, 1046, 0.22, 0.05],
   jump: ['sine', 200, 1600, 0.7, 0.07],
   hop: ['square', 300, 520, 0.07, 0.04],
+  alarm: ['square', 990, 940, 0.09, 0.05],
 };
 
 export function sfx(kind: Sfx) {

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { SONGS, WRITTEN, SOUNDS, allSongs, builtIn, tidy, tune, voice, rule, strip, oldReverb } from '../src/core/songs';
 import { TUNED } from '../src/core/tuned';
 import { roomShape } from '../src/core/synth';
+import { pickPiece } from '../src/core/music';
 
 describe('the songs that come with the game', () => {
   it('are sixteen, with different names, four of them for space', () => {
@@ -104,5 +105,16 @@ describe('the room of the reverb', () => {
 describe('the ready-made sounds', () => {
   it('all make something to hear', () => {
     for (const [name, make] of SOUNDS) { const v = make(); expect(v.oscs.length + v.noise, name).toBeGreaterThan(0); }
+  });
+});
+describe('the piece the game picks', () => {
+  it('is never the one that played last, where there is another', () => {
+    const names = ['A', 'B', 'C'];
+    for (let i = 0; i < 40; i++) expect(pickPiece(names, 'B', () => i / 40)).not.toBe('B');
+    expect(pickPiece(['A'], 'A')).toBe('A');
+    expect(names).toContain(pickPiece(names, undefined, () => 0.99));
+  });
+  it('has something for every scene', () => {
+    for (const g of ['space', 'battle', 'planet', 'dark', 'danger']) expect(SONGS.some((s) => s.group === g), g).toBe(true);
   });
 });

@@ -431,7 +431,7 @@ game.dbg.foeHp = (n: number) => { if (foe) foe.hp = n; };
 export const battleMode: Mode = {
   canPause: () => true,
   help: 'battle',
-  music: '',
+  music: 'battle',
   resume() {
     // back from the ship control panel: a newly armed weapon takes a moment to come on line, and a different
     // kind of missile has to be charged up from nothing

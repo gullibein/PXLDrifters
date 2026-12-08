@@ -33,6 +33,8 @@ export interface GameState {
   gadgets: GadgetId[]; gadget: GadgetId | null;
   /** while landed: the id of the crew member who went down in the lander, and the column of ground the lander stands on */
   explorer?: number; landX?: number;
+  /** what is left in the lander's tank, out of 100 (it is filled aboard the ship, before every trip down) */
+  landerFuel?: number;
   /** life forms the astronaut has been close enough to log: `planet id:name` */
   lifeLog: string[];
 }

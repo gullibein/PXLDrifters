@@ -1,6 +1,6 @@
 // Mode C: side-view planet surface. One of the crew flies the lander down and sets it on the ground, then
 // steps out to walk, jetpack, dig for minerals, meet the locals, and build + run a colony. The cross-section shows the base above and the tunnels below.
-import { g, ui as gui, view, rect, wrap, text, textW, panel, button, bar, draw, outline, hover, clicked, narrow, PAL, LH } from '../core/gfx';
+import { g, ui as gui, view, rect, wrap, text, textW, panel, button, bar, draw, drawRot, outline, hover, clicked, narrow, PAL, LH } from '../core/gfx';
 import { down, pressed, setTouchBtns, touch, gest } from '../core/input';
 import { sfx } from '../core/audio';
 import { RNG, hash2 } from '../core/rng';
@@ -90,6 +90,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   let zapsFired = 0;
   let groundT = 0; // how long she has had her feet on the ground
   let wantUse = false; // the on-screen prompt button was pressed
+  let airLow = false, beepT = 0, dangerT = 0; // the air warning; and seconds the music of danger still has to run
   let openBase = false; // open the base panel on the next frame (so the key that asked for it does not also press a button in it)
   let jumpBuf = 0; // a jump pressed a moment before landing still counts
   let lastHp = 100, flashT = 9; // damage flash: time since the red tint last started
@@ -108,6 +109,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   let wxRamp = 0, wxTime = 0, flash = 0;
   game.dbg.astro = () => ({ jet: pl.jet, o2: pl.o2, ground: pl.ground, pack, temp, hp: pl.hp, erupting, bombs: bombs.length, vents, x: pl.x, y: pl.y });
   game.dbg.hurt = (n: number) => { pl.hp -= n; };
+  game.dbg.air = (n: number) => { pl.o2 = n; };
   game.dbg.flash = () => flashT;
   game.dbg.erupt = () => { eruptT = 4.5; };
   game.dbg.zapCount = () => zapsFired;
@@ -186,8 +188,21 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   function liftOff() {
     deposit();
     ui = 'none';
-    ld = { x: shipTx * 8, y: shipGY * 8 - LANDER_H, vx: 0, vy: 0, fuel: 100, burn: false, side: 0, hops: 0, up: true, sat: true };
+    if (tank() <= 0) return askTow();
+    ld = { x: shipTx * 8, y: shipGY * 8 - LANDER_H, vx: 0, vy: 0, heat: 0, hot: false, tilt: 0, burn: false, side: 0, hops: 0, up: true, sat: true };
     sfx('ui');
+  }
+  /** The tank is empty: the lander cannot fly. A tow brings it and its pilot back up to the ship, for a price. */
+  function askTow() {
+    const cost = Math.min(TOW, Math.floor(st.credits));
+    push(dialog({
+      title: 'OUT OF FUEL',
+      text: `The lander's tank is empty: it cannot fly. A tow ship can bring it and ${who.name} back up to orbit${cost >= TOW ? ` for ${TOW} credits.` : cost > 0 ? `. It costs ${TOW} credits: they will take the ${cost} you have.` : '. You have no credits: this once they do it for nothing.'}`,
+      choices: [
+        { label: cost ? `Call the tow (${cost} credits)` : 'Call the tow', go: () => { st.credits = Math.max(0, st.credits - cost); toast(cost ? `TOWED BACK TO ORBIT: -${cost} CREDITS` : 'TOWED BACK TO ORBIT', PAL.o); st.landerFuel = 100; launch(); return null; } },
+        { label: 'Not yet', cancel: true, go: () => null },
+      ],
+    }));
   }
   /** Step back out of a lander that has not left the ground. */
   function stepOut() {
@@ -341,9 +356,14 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   const SOFT = 40 + 4 * who.skills.pilot, HARD = 85 + 4 * who.skills.pilot; // touchdown speeds (pixels a second); a good pilot gets more leeway
   const gLand = 20 + 22 * def.gravity;
   // (`up`: it is on its way back to orbit; `sat`: it has not left the ground yet)
-  let ld: { x: number; y: number; vx: number; vy: number; fuel: number; burn: boolean; side: number; hops: number; up?: boolean; sat?: boolean } | null = drop
-    ? { x: TW * 4 - 7 + (Math.random() - 0.5) * 70, y: skyGY * 8 - 185, vx: (Math.random() < 0.5 ? -1 : 1) * (8 + Math.random() * 10), vy: 10, fuel: 100, burn: false, side: 0, hops: 0 }
+  // Its engines run hot: held too long they overheat, cut out, and have to cool before they fire again. Its fuel
+  // is another matter: one tank, filled aboard the ship, has to last the way down and the way back up (st.landerFuel).
+  let ld: { x: number; y: number; vx: number; vy: number; heat: number; hot: boolean; tilt: number; burn: boolean; side: number; hops: number; up?: boolean; sat?: boolean } | null = drop
+    ? { x: TW * 4 - 7 + (Math.random() - 0.5) * 70, y: skyGY * 8 - 185, vx: (Math.random() < 0.5 ? -1 : 1) * (8 + Math.random() * 10), vy: 10, heat: 0, hot: false, tilt: 0, burn: false, side: 0, hops: 0 }
     : null;
+  if (drop) st.landerFuel = 100;
+  const tank = () => st.landerFuel ?? 100;
+  const TOW = 120; // credits for having a lander with an empty tank towed back up to the ship
   let camFrac = drop ? 0.34 : 0.5; // how far down the view the explorer (or the lander) is kept
   let outT = 0, outFrom = 0; // stepping out of the lander: seconds left, and where the explorer starts from
   if (ld) { pl.x = ld.x + 4; pl.y = ld.y + 3; }
@@ -372,6 +392,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
     else { toast('SOFT LANDING!', PAL.l); sfx('good'); if (giveXp(who, 8)) toast(who.name + ' LEVELLED UP!', PAL.l); }
     pl.hp = Math.min(pl.hp, back);
     lastHp = pl.hp;
+    if (tank() <= 0) toast('THE LANDER IS OUT OF FUEL: IT WILL HAVE TO BE TOWED BACK UP', PAL.r);
     outT = 1; outFrom = shipTx * 8 + 5;
     pl.x = outFrom; pl.y = shipGY * 8 - PH; pl.vx = pl.vy = 0; pl.face = 1; pl.ground = true;
     save();
@@ -386,10 +407,20 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       sfx('jump');
       puff(l.x + 2, l.y + LANDER_H, 8, biome.rock[2], 50); puff(l.x + 13, l.y + LANDER_H, 8, biome.rock[2], 50);
     }
-    const main = J && l.fuel > 0, side = l.fuel > 0 ? (R ? 1 : 0) - (L ? 1 : 0) : 0;
-    if ((J || L || R) && l.fuel <= 0) toast('THE LANDER IS OUT OF FUEL!', PAL.r, 6);
+    const fuel = tank(), can = fuel > 0 && !l.hot;
+    const main = J && can, side = can ? (R ? 1 : 0) - (L ? 1 : 0) : 0;
+    if ((J || L || R) && fuel <= 0) toast('THE LANDER IS OUT OF FUEL!', PAL.r, 6);
     l.burn = main; l.side = side;
-    l.fuel = Math.max(0, l.fuel - ((main ? 16 : 0) + (side ? 4 : 0)) * dt);
+    st.landerFuel = Math.max(0, fuel - ((main ? 3.2 : 0) + (side ? 0.8 : 0)) * dt);
+    // heat: the main engine cannot be held for much more than nine seconds on end. Overheated, everything cuts out
+    // and the vents open, until it is half cool again (about two seconds)
+    if (l.hot) { l.heat -= 25 * dt; if (l.heat <= 50) l.hot = false; }
+    else {
+      l.heat = Math.max(0, l.heat + ((main ? 11 : -8) + (side ? 3 : 0)) * dt);
+      if (l.heat >= 100) { l.heat = 100; l.hot = true; sfx('bad'); toast('THE ENGINES HAVE OVERHEATED! THEY CUT OUT UNTIL THEY COOL', PAL.r, 4); }
+    }
+    // it leans a little into a sideways move
+    l.tilt += (Math.max(-0.2, Math.min(0.2, side * 0.11 + (l.vx / 70) * 0.1)) - l.tilt) * Math.min(1, dt * 7);
     l.vy = Math.max(-70, Math.min(190, l.vy + (gLand - (main ? 105 : 0)) * dt));
     l.vx = Math.max(-70, Math.min(70, l.vx + side * 50 * dt));
     if (def.atmo !== 'none') l.vx *= Math.max(0, 1 - 0.25 * dt); // air takes the edge off a sideways drift
@@ -411,7 +442,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         if (ok !== undefined) return touchDown(ok, speed, false);
         // nowhere to stand here: it hops off toward the nearest level ground (out of fuel, or after too many hops, it slides there)
         const pad = nearestPad(c);
-        if (l.fuel <= 0 || ++l.hops > 8) return touchDown(pad, speed, true);
+        if (tank() <= 0 || ++l.hops > 8) return touchDown(pad, speed, true);
         const under = tileAt(Math.floor((nx + 7) / 8), Math.floor((foot + 2) / 8));
         toast(under === T.WATER ? 'CANNOT LAND ON WATER' : under === T.LAVA ? 'CANNOT LAND ON LAVA' : 'TOO UNEVEN TO LAND HERE: FIND LEVEL GROUND', PAL.y, 6);
         l.vy = -Math.max(30, Math.min(60, l.vy * 0.4)); l.vx = (Math.sign(pad * 8 - nx) || 1) * 22;
@@ -431,7 +462,8 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
 
   const self: Mode = {
     canPause: () => ui === 'none',
-    music: '',
+    // a gentle world, a harsh or airless one, or (for as long as it lasts, and a little after) immediate danger
+    get music() { return dangerT > 0 ? 'danger' : def.atmo === 'none' || def.type === 'lava' || def.type === 'toxic' || def.type === 'barren' ? 'dark' : 'planet'; },
     get help() { return ld ? 'landing' : 'planet'; },
     update(dt) {
       st.time += dt; time += dt;
@@ -695,6 +727,17 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         pl.o2 -= dt;
         if (pl.o2 <= 0) { pl.o2 = 0; pl.hp -= 12 * dt; toast('OUT OF AIR! SWIM UP', PAL.r, 5); }
       } else pl.o2 = Math.min(o2Cap(st), pl.o2 + 45 * dt); // and fills again at the first breath
+      // the last quarter of the air: a warning, and a beep that gets quicker as it runs out
+      const low = pl.o2 < o2Cap(st) * 0.25;
+      if (low) {
+        const diving = breathable, msg = diving ? 'AIR IS RUNNING OUT: SWIM UP!' : 'OXYGEN IS RUNNING OUT: GET BACK TO THE LANDER' + (ps.structs.some((s) => s.type === 'habitat') ? ' OR A HABITAT' : '');
+        if (!airLow) { sfx('bad'); beepT = 0.6; }
+        if (pl.o2 > 0) toast(msg, PAL.r, 12);
+        if ((beepT -= dt) <= 0) { sfx('alarm'); beepT = pl.o2 < o2Cap(st) * 0.1 ? 0.45 : 1.1; }
+      }
+      airLow = low;
+      // immediate danger (it decides the music): badly hurt, nearly out of air, or a giant worm closing in
+      dangerT = pl.hp < 35 || low || worms.near > 0.3 ? 20 : Math.max(0, dangerT - dt);
       if (here === T.LAVA || tileAt(cx, Math.floor((pl.y + PH - 1) / 8)) === T.LAVA) { pl.hp -= 45 * dt; pl.hurt = 0.2; }
       if (here === T.WATER && def.type === 'toxic') { pl.hp -= 7 * dt; toast('THE SLUDGE BURNS! GET OUT', PAL.o, 8); }
       // out in the weather: what falls from the sky reaches anyone with nothing solid over their head, however deep
@@ -854,7 +897,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         const lx = Math.round(ld.x) - camX, ly = Math.round(ld.y) - camY, c = Math.round(ld.x / 8), ok = padAt(c);
         const gy = Math.min(topRow(c), topRow(c + 1)) * 8 - camY;
         if (!ld.up && Math.floor(time * 5) % 2) { rect(c * 8 - camX, gy - 1, 3, 1, ok ? PAL.l : PAL.r); rect(c * 8 + 13 - camX, gy - 1, 3, 1, ok ? PAL.l : PAL.r); }
-        draw(landerSprite(), lx, ly);
+        if (Math.abs(ld.tilt) > 0.02) drawRot(landerSprite(), lx + LANDER_W / 2, ly + LANDER_H / 2, ld.tilt, 128); else draw(landerSprite(), lx, ly);
         if (ld.burn) for (const j of LANDER_JETS) { const n = 2 + Math.floor(Math.random() * 3); rect(lx + j, ly + LANDER_H, 1, n, PAL.y); rect(lx + j, ly + LANDER_H + n, 1, 1, PAL.o); }
         if (ld.side) rect(ld.side > 0 ? lx - 2 : lx + LANDER_W, ly + 8, 2, 1, Math.random() < 0.5 ? PAL.y : PAL.w);
       }
@@ -973,8 +1016,10 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         if (ld) {
           const sp = Math.round(Math.hypot(ld.vx, ld.vy)), c = Math.round(ld.x / 8);
           const alt = Math.max(0, Math.round((Math.min(topRow(c), topRow(c + 1)) * 8 - (ld.y + LANDER_H)) / 4));
-          text('FUEL', 26, 3, ld.fuel < 20 && Math.floor(time * 4) % 2 ? PAL.r : PAL.o, 2); bar(29, 3, 30, 6, ld.fuel / 100, ld.fuel < 20 ? PAL.r : PAL.o);
-          text(`SPEED ${sp}`, 66, 3, sp <= SOFT ? PAL.l : sp <= HARD ? PAL.y : PAL.r);
+          const fuel = tank(), blink = Math.floor(time * 4) % 2 === 1;
+          text('FUEL', 20, 3, fuel < 25 && blink ? PAL.r : PAL.o, 2); bar(23, 3, 22, 6, fuel / 100, fuel < 25 ? PAL.r : PAL.o);
+          text('HEAT', 67, 3, (ld.hot || ld.heat > 75) && blink ? PAL.r : PAL.y, 2); bar(70, 3, 22, 6, ld.heat / 100, ld.hot || ld.heat > 75 ? PAL.r : PAL.y);
+          text(`SPEED ${sp}`, 98, 3, sp <= SOFT ? PAL.l : sp <= HARD ? PAL.y : PAL.r);
           text(`ALT ${alt}M`, W - 3, 3, PAL.w, 2);
           const how = touch.on ? ['HOLD A FINGER DOWN: ENGINE', 'SLIDE IT SIDEWAYS: SIDE JETS'] : [];
           const tips = (ld.sat ? [touch.on ? 'HOLD A FINGER DOWN TO TAKE OFF' : 'HOLD W TO TAKE OFF'] : ld.up ? how.concat('CLIMB TO THE TOP OF THE SKY') : how.concat('SET DOWN GENTLY ON LEVEL GROUND')).flatMap((l) => wrap(l, W - 8));
@@ -992,7 +1037,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       const bw = slim ? 16 : 20, o2x = 15 + bw, jx = o2x + (slim ? 39 : 40);
       text('{', 3, 3, PAL.r); bar(11, 3, bw, 6, pl.hp / 100, pl.hp < 35 ? PAL.r : PAL.g);
       if (breathable && pl.o2 >= o2Cap(st) - 0.01) text('AIR OK', o2x, 3, PAL.l);
-      else { text('O2', o2x + 11, 3, PAL.a, 2); bar(o2x + 14, 3, bw, 6, pl.o2 / o2Cap(st), pl.o2 < o2Cap(st) * 0.25 ? PAL.r : PAL.a); }
+      else { const low = pl.o2 < o2Cap(st) * 0.25; text('O2', o2x + 11, 3, low ? (Math.floor(time * 4) % 2 ? PAL.r : PAL.w) : PAL.a, 2); bar(o2x + 14, 3, bw, 6, pl.o2 / o2Cap(st), low ? PAL.r : PAL.a); }
       text('JET', jx + 17, 3, pl.jet < 20 && Math.floor(time * 4) % 2 ? PAL.r : PAL.o, 2); bar(jx + 20, 3, bw, 6, pl.jet / 100, pl.jet < 20 ? PAL.r : PAL.o);
       text(`PACK ${packN()}/${packCap(st)}`, slim ? 3 : 121, row2, packN() >= packCap(st) ? PAL.y : PAL.w);
       // thermometer: red = too hot for the suit, blue = too cold, yellow = getting close
@@ -1035,7 +1080,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       }
       if (ui === 'none') {
         const here = tileAt(Math.floor((pl.x + 3) / 8), Math.floor((pl.y + 4) / 8));
-        const hint = nearShip() ? 'BOARD THE LANDER' : here === T.PLANT ? 'PICK PLANT' : here === T.WATER && def.type !== 'toxic' ? 'COLLECT WATER' : petTarget() ? 'SAY HELLO' : atStruct() ? 'OPEN BASE' : '';
+        const hint = nearShip() ? (tank() <= 0 ? 'CALL FOR A TOW' : 'BOARD THE LANDER') : here === T.PLANT ? 'PICK PLANT' : here === T.WATER && def.type !== 'toxic' ? 'COLLECT WATER' : petTarget() ? 'SAY HELLO' : atStruct() ? 'OPEN BASE' : '';
         // the prompt is a real button: click or tap it, or press E
         if (hint) { const label = (touch.on ? '' : 'E: ') + hint, w = textW(label) + 10; if (button(W / 2 - w / 2, H / 2 + 20, w, 13, label)) wantUse = true; }
       }
