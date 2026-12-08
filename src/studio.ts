@@ -4,7 +4,12 @@
 import { makeMusic, prepare, type Song, type Track, type Wave, type FType, type Mode, type Note, type Group } from './core/synth';
 import { SONGS, SOUNDS, allSongs, builtIn, saveSong, forgetSong, savedSongs, tidy, voice, rule, strip } from './core/songs';
 
-const AHEAD = 0.7; // seconds of notes kept scheduled: little enough that a change to a rule is soon heard, enough that a busy page does not make the music stumble
+// Seconds of notes kept scheduled. While the page is being worked in: little enough that a change to a rule is soon
+// heard, enough that a busy page does not make the music stumble. A page in the background gets to run only now and
+// then (seconds apart, on a slow machine with much else to do), so there the music is scheduled far ahead; when the
+// page is in front again, what was scheduled beyond the next moment is taken back (see trim in synth.ts).
+const NEAR = 0.7, UNWATCHED = 3, AWAY = 12;
+let AHEAD = NEAR;
 const KEY = 'pxldrifters-studio';
 const SLOT = Math.max(4, +(new URLSearchParams(location.search).get('slot') ?? 300)); // seconds to a song when playing them all ...
 const FADE = Math.min(8, SLOT / 3); // ... the last of which it spends dying away
@@ -110,6 +115,13 @@ function tick() {
     else if (now - startAt >= SLOT - FADE) { startAt = now - (SLOT - FADE); fading = true; cur.end(now, FADE / 4); return; }
   } else if (fading) swap(true);
   if (!fading) cur.frame(now, true, AHEAD);
+}
+/** the page went into the background, or came back in front: how far ahead the music is scheduled follows */
+function attend() {
+  const was = AHEAD;
+  AHEAD = document.hidden ? AWAY : document.hasFocus() ? NEAR : UNWATCHED;
+  if (AHEAD < was && playing && ctx && cur && !fading) cur.trim(ctx.currentTime, AHEAD);
+  tick();
 }
 /** the songs in the order of the list at the top */
 const inOrder = () => { const l = allSongs(); return GROUPS.flatMap(([g]) => l.filter((x) => x.group === g)); };
@@ -889,6 +901,9 @@ document.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLElement && /^(BUTTON|INPUT|SELECT|CANVAS)$/.test(e.target.tagName)) return;
   if (e.code === 'Space') { e.preventDefault(); if (playing) stop(); else void play(); }
 });
+document.addEventListener('visibilitychange', attend);
+window.addEventListener('focus', attend);
+window.addEventListener('blur', attend);
 window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
 try {
   const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 80);'], { type: 'text/javascript' })));
@@ -896,10 +911,11 @@ try {
 } catch { /* no workers here: the page's own timer below does it alone */ }
 setInterval(tick, 150);
 past = [JSON.stringify(song)];
+attend();
 drawAll();
 requestAnimationFrame(frame);
 (window as unknown as Record<string, unknown>).__studio = {
-  state: () => ({ song: song.name, tracks: song.tracks.length, sel, dirty, playing, all, fading, at: ctx ? ctx.currentTime - startAt : 0, ctx: ctx?.state, where: cur?.where() ?? null, past: past.length }),
+  state: () => ({ ahead: AHEAD, song: song.name, tracks: song.tracks.length, sel, dirty, playing, all, fading, at: ctx ? ctx.currentTime - startAt : 0, ctx: ctx?.state, where: cur?.where() ?? null, past: past.length }),
   song: () => song,
   level: () => { if (!scope) return 0; const d = new Float32Array(1024); scope.getFloatTimeDomainData(d); return Math.sqrt(d.reduce((a, v) => a + v * v, 0) / d.length); },
   levels: () => song.tracks.map((t) => cur?.level(t) ?? 0),

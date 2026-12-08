@@ -378,6 +378,7 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
     }
     if (side !== null) { const p = ctx.createStereoPanner(); p.pan.value = clamp(side, -1, 1); last.connect(p); last = p; }
     last.connect(to);
+    if (live && stepT >= 0) notes.push({ t: stepT, node: last });
   }
 
   // ---- a track's rule, for one step
@@ -430,11 +431,17 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
   let section = 0, step = 0, nextT = 0;
   const scratch = new Float32Array(512);
   const marks: { t: number; section: number; step: number }[] = []; // (studio: what was scheduled for when, to show where the music is)
+  let notes: { t: number; node: AudioNode }[] = [], stepT = -1; // (studio: the notes that are scheduled, by the time of their step, so that they can be taken back: see trim)
   function playStep(t: number) {
-    if (live) { marks.push({ t, section, step }); if (marks.length > 400) marks.splice(0, 200); }
+    if (live) {
+      marks.push({ t, section, step }); if (marks.length > 600) marks.splice(0, 200);
+      if (notes.length > 300) { const now = ctx.currentTime; notes = notes.filter((n) => n.t > now); }
+      stepT = t;
+    }
     const n = Math.max(1, song.chords.length), ch = song.chords[section % n];
     if (ch) for (const tr of song.tracks) if (at([...tr.arr], section % Math.max(1, song.sections), '.') === 'x') playTrack(tr, ch, section % n, step, t);
     if (++step >= song.steps) { step = 0; section++; }
+    stepT = -1;
   }
   apply();
   return {
@@ -453,6 +460,19 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
       if (!on) return;
       if (nextT < now - 0.3) { if (step) { step = 0; section++; } nextT = now + 0.1; } // the page was asleep for a while
       while (nextT < now + ahead) { playStep(nextT); nextT += song.step; }
+    },
+    /**
+     * (studio) Takes back the notes scheduled for later than `keep` seconds from now, and carries on from there. A
+     * page in the background schedules far ahead, to play on unbroken; back in front, a change is to be heard at once.
+     */
+    trim(now: number, keep = 0.3) {
+      const i = marks.findIndex((m) => m.t > now + keep);
+      if (!on || i < 0) return;
+      const cut = marks[i];
+      for (const n of notes) if (n.t >= cut.t) n.node.disconnect();
+      notes = notes.filter((n) => n.t < cut.t);
+      section = cut.section; step = cut.step; nextT = cut.t;
+      marks.length = i;
     },
     /** Another piece is to play: this one goes on while it dies away (over about four times `fade` seconds), and is then put away. */
     end(now: number, fade = 0.25) {
