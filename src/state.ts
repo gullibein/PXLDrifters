@@ -122,7 +122,7 @@ export const reloadRate = (s: GameState) => [1, 1.12, 1.25, 1.4][lvl(s, 'reactor
 export const jetBurn = (s: GameState) => [110, 60, 30, 14][lvl(s, 'jetpack')];
 /** How hard the jetpack pushes (1 = the standard pack) and how fast its tank refills while you stand on the ground. */
 export const jetLift = (s: GameState) => [0.7, 0.85, 1, 1.15][lvl(s, 'jetpack')];
-export const jetCharge = (s: GameState) => [7, 9, 12, 16][lvl(s, 'jetpack')];
+export const jetCharge = (s: GameState) => [14, 18, 24, 32][lvl(s, 'jetpack')];
 /** How fast the drill cuts, as a multiple of a tile's base digging time. */
 export const drillSpeed = (s: GameState) => [0.6, 1.1, 1.8, 2.8][lvl(s, 'drill')];
 /** Has the astronaut got a zapper at all? */

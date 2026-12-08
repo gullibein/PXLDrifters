@@ -10,7 +10,7 @@ import { Bag, RES, RES_IDS, ResId, STRUCTS, STRUCT_IDS, StructId, OBJECTIVES, MA
 import { addCargo, bagText, bagTotal, cargoCap, cargoUsed, o2Cap, packCap, planetSave, suitRange, jetBurn, jetLift, jetCharge, drillSpeed, zapper, hasZapper, Struct, explorerOf, giveXp, LostPack } from '../state';
 import { pauseButton, pauseMode } from './pause';
 import { colonyCatchUp, colonyInfo, colonyStep, colonists } from '../colony';
-import { astronaut, BIOMES, AIRLESS, hills, landerSprite, LANDER_W, LANDER_H, LANDER_JETS, suitColor, structSprite, tileSet, chip, treeSprite, creatureSprite } from '../art';
+import { astronaut, BIOMES, AIRLESS, hills, landerSprite, LANDER_W, LANDER_H, LANDER_JETS, suitColor, structSprite, tileSet, chip, treeSprite, creatureSprite, faunaOf } from '../art';
 import { dialog, crewRow, shipScreen } from './screens';
 import { SKILL_SHORT } from '../data';
 import { portrait } from '../art';
@@ -147,7 +147,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   // ---- wildlife: see wildlife.ts for how each kind of alien behaves
   const wild = makeWildlife({
     def, surface, get shipTx() { return shipTx; }, grav, tileAt, setTile, pl, say, puff,
-    safe: () => nearShip() || !!inStruct(['habitat']),
+    safe: () => !!ld || outT > 0 || nearShip() || !!inStruct(['habitat']), // (nothing gets at her inside the lander)
     noDig: (tx, ty) => protectedTile(tx, ty) || Math.abs(tx - shipTx) < 8 || ps.structs.some((s) => tx >= s.x - 1 && tx <= s.x + 3 && ty >= s.y - 2 && ty <= s.y + 2),
   });
   // ---- giant worms (some harsh worlds): see worm.ts
@@ -438,8 +438,10 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       camFrac += ((ld ? (ld.up ? (ld.sat ? 0.5 : 0.64) : 0.34) : 0.5) - camFrac) * Math.min(1, dt * 2.5);
       if (ld || outT > 0) {
         // coming down in the lander, then stepping out of it: nothing else can be done until the explorer is on the ground
+        // (or sitting in it, or flying it up: the creatures of the place go on about their lives all the while)
         colonyStep(st, def, ps, dt, stormOn);
         ps.lastT = st.time;
+        wild.update(dt);
         if (ld) {
           let L = down('ArrowLeft', 'KeyA'), R = down('ArrowRight', 'KeyD'), J = down('ArrowUp', 'KeyW', 'Space');
           if (gest.n >= 1) {
@@ -760,7 +762,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       for (const p of smoke) { p.x += p.vx * dt; p.y += p.vy * dt; p.t -= dt; }
       smoke = smoke.filter((p) => p.t > 0);
       if (safe) pl.hp = Math.min(100, pl.hp + 12 * dt);
-      if (!jet) pl.jet = Math.min(100, pl.jet + (safe ? 60 : pl.ground ? jetCharge(st) : 0) * dt);
+      if (!jet) pl.jet = Math.min(100, pl.jet + (safe ? 120 : pl.ground ? jetCharge(st) : 0) * dt);
       if (pl.hp <= 0) rescue();
       // taking damage tints the whole screen red for a moment; under steady damage, once a second
       flashT += dt;
@@ -1151,7 +1153,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       para('BETTER GEAR IS SOLD AT A STATION SHIPYARD', PAL.d);
     } else if (infoTab === 3) {
       // ---- the creatures of this world that you have logged, each with its picture
-      const kinds = def.fauna.filter((f, i) => def.fauna.findIndex((q) => q.name === f.name) === i), seen = kinds.filter((f) => st.lifeLog.includes(lifeKey(f)));
+      const shown = faunaOf(def), kinds = shown.filter((f, i) => shown.findIndex((q) => q.name === f.name) === i), seen = kinds.filter((f) => st.lifeLog.includes(lifeKey(f)));
       if (!kinds.length) para('NO LIFE HERE', PAL.s);
       else {
         para(`${seen.length} OF ${kinds.length} LIFE FORMS LOGGED HERE`, PAL.w);

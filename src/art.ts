@@ -1,7 +1,7 @@
 // All artwork is generated in code so the whole game shares one palette and one pixel scale.
 import { PAL, sprite, flipX, mk, pxCircle, turn90, rotated } from './core/gfx';
 import { hash2, noise2, fbm } from './core/rng';
-import { PlanetDef, PlanetType, T, Lifeform, genPlanetMap, MW, MH, REGION } from './gen';
+import { PlanetDef, PlanetType, T, Lifeform, genPlanetMap, MW, MH, REGION, LIFE_COLORS } from './gen';
 import { ResId, RES, StructId } from './data';
 import { ALIENS } from './aliens';
 
@@ -613,6 +613,27 @@ export function astronaut(frame: number, left: boolean, suit: string = PAL.o): C
 }
 /** The colour of a crew member's overalls (the same one their portrait wears). */
 export const suitColor = (c: { hue: number }) => SUIT[c.hue % 5];
+
+/**
+ * A world's creatures as they are shown on it. One that lives above ground and would be the colour of the sky there
+ * (a blue bird with wings of exactly the high sky's blue is a ball with no wings) is given the next colouring in
+ * the list that has nothing of that sky in it. Which colouring a species was given is not changed anywhere else.
+ */
+export function faunaOf(def: PlanetDef): Lifeform[] {
+  return memoFauna.get(def) ?? (() => {
+    const sky = def.type === 'gas' ? [] : def.atmo === 'none' ? AIRLESS.sky : BIOMES[def.type].sky;
+    const lost = (p: [string, string]) => sky.includes(p[0]) || sky.includes(p[1]);
+    const out = def.fauna.map((lf) => {
+      const at = LIFE_COLORS.findIndex((p) => p[0] === lf.c1 && p[1] === lf.c2);
+      if (lf.zone !== 'surface' || at < 0 || !lost([lf.c1, lf.c2])) return lf;
+      for (let i = 1; i < LIFE_COLORS.length; i++) { const p = LIFE_COLORS[(at + i) % LIFE_COLORS.length]; if (!lost(p)) return { ...lf, c1: p[0], c2: p[1] }; }
+      return lf;
+    });
+    memoFauna.set(def, out);
+    return out;
+  })();
+}
+const memoFauna = new WeakMap<PlanetDef, Lifeform[]>();
 
 export function creatureSprite(lf: Pick<Lifeform, 'kind' | 'look' | 'temper' | 'c1' | 'c2'>, frame: number, left: boolean): Cv {
   return memo(`alien:${lf.kind}:${lf.look}:${lf.temper}:${lf.c1}:${lf.c2}:${frame}:${left}`, () => {

@@ -110,7 +110,7 @@ const TEMP_RANGE: Record<Exclude<PlanetType, 'gas'>, [number, number]> = {
   garden: [8, 24], desert: [36, 62], ice: [-95, -45], lava: [110, 190], toxic: [30, 52], barren: [-85, 25],
 };
 const VOLCANIC_CHANCE: Record<Exclude<PlanetType, 'gas'>, number> = { garden: 0.15, desert: 0.25, ice: 0.15, lava: 1, toxic: 0.3, barren: 0.2 };
-const LIFE_COLORS: [string, string][] = [['#a7f070', '#38b764'], ['#ff77a8', '#b13e53'], ['#73eff7', '#3b5dc9'], ['#ffcd75', '#ef7d57'], ['#f4f4f4', '#94b0c2'], ['#c28b5a', '#8b5a3c'], ['#b13e53', '#5d275d']];
+export const LIFE_COLORS: [string, string][] = [['#a7f070', '#38b764'], ['#ff77a8', '#b13e53'], ['#73eff7', '#3b5dc9'], ['#ffcd75', '#ef7d57'], ['#f4f4f4', '#94b0c2'], ['#c28b5a', '#8b5a3c'], ['#b13e53', '#5d275d']];
 const FIRE_COLORS: [string, string][] = [['#b13e53', '#ef7d57'], ['#ef7d57', '#ffcd75'], ['#5d275d', '#ef7d57']];
 // how likely each kind is to be gentle, wary or aggressive
 const TEMPERS: Record<AlienKind, [Lifeform['temper'], number][]> = {

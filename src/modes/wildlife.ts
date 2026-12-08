@@ -12,7 +12,7 @@ import { PlanetDef, Lifeform, T, TW, TH, TILE_INFO, isSolid } from '../gen';
 import { ResId } from '../data';
 import { alienSize } from '../aliens';
 import { climbStep } from '../climb';
-import { creatureSprite } from '../art';
+import { creatureSprite, faunaOf } from '../art';
 
 export interface Crit {
   lf: Lifeform; x: number; y: number; w: number; h: number; vx: number; vy: number; dir: number;
@@ -82,7 +82,7 @@ export function makeWildlife(ctx: WildCtx) {
   const standable = (tx: number, ty: number, w: number, h: number) =>
     free(tx, ty) && solidT(tx, ty + 1) && (w <= 8 || (free(tx + 1, ty) && solidT(tx + 1, ty + 1))) && (h <= 8 || free(tx, ty - 1));
 
-  for (const lf of def.fauna) {
+  for (const lf of faunaOf(def)) {
     const { w, h } = alienSize(lf.kind, lf.look), kind = lf.kind;
     if (lf.zone === 'lava') {
       // lavalings: the open tops of lava pools (craters, lava seas, deep pockets)
