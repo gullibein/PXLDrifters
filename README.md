@@ -85,10 +85,10 @@ prices, a battle bar on two rows.
 - `studio.html`, `src/studio.ts` — **the studio**: a page of its own (built to `dist/studio.html`, published at
   `/studio.html`) for changing the music while it plays. A mixer row for every track (off, solo, volume, level
   meter) with the arrangement beside it (in which parts of the song the track plays); for the chosen track,
-  knobs for its SOUND and its EFFECTS, and its RULE as a rhythm grid, chances and note-picking settings, said
-  back in plain words; the song's tempo, echo and chords; and the REVERB, the one room the whole song is played in
-  (level, size, predelay, decay, damping, low cut, width and first echoes, with a picture of the room answering a
-  clap; how much of a track goes to it is that track's own REVERB knob). SAVE keeps the song in the browser (the game
+  knobs for its SOUND and its EFFECTS, its RULE as a rhythm grid, chances and note-picking settings, said back in
+  plain words, and its REVERB: a room of its own (level, size, predelay, decay, damping, low cut, width and first
+  echoes, with a picture of the room answering a clap; tracks whose rooms are the same share one, to spare the
+  machine); the song's tempo, echo and chords. SAVE keeps the song in the browser (the game
   and the jukebox on the same site then play that version), EXPORT and IMPORT move songs as files, and BACK TO
   ORIGINAL throws the changes away. A song saved under a new name is added to the jukebox's list.
   PLAY ALL goes through every song in turn, five minutes each, as the jukebox does (a song with changes that are

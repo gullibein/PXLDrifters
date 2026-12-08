@@ -48,23 +48,26 @@ describe('tidying a song from outside', () => {
     expect(s.chords[0].tones.length).toBeGreaterThan(0);
     expect(s.step).toBeGreaterThan(0);
   });
-  it('turns a reverb as it used to be written (seconds of room, how much) into the same room', () => {
-    const base = { name: 'MINE', chords: [{ bass: 40 }], tracks: [{}] };
-    const old = tidy({ ...base, reverb: { size: 4, mix: 0.5 } })!.reverb;
-    expect(old).toEqual(oldReverb(4, 0.5));
-    expect(old.level).toBeCloseTo(0.2625, 2); // (the old room gave back the less the shorter it was: 0.2625 for each second, under a root)
-    expect(old.decay).toBeGreaterThan(4);
-    // one written as it is now is kept, and held in bounds
-    const now = tidy({ ...base, reverb: { level: 9, room: 0.7, decay: 5, pre: 0.08, damp: 0.5, cut: 200, width: 0.4, early: 0.1 } })!.reverb;
-    expect(now).toEqual({ level: 4, room: 0.7, decay: 5, pre: 0.08, damp: 0.5, cut: 200, width: 0.4, early: 0.1 });
-    // and one with nothing in it is a room all the same
-    const none = tidy(base)!.reverb;
-    for (const k of ['level', 'room', 'decay', 'pre', 'damp', 'cut', 'width', 'early'] as const) expect(Number.isFinite(none[k]), k).toBe(true);
+  it('gives every track the room its song used to have, when the reverb was one room for the whole song', () => {
+    const base = { name: 'MINE', chords: [{ bass: 40 }] }, room = oldReverb(4, 0.5);
+    // as it was at first: seconds of room and how much, and for each track how much of it went there
+    const old = tidy({ ...base, reverb: { size: 4, mix: 0.5 }, tracks: [{ mix: { reverb: 1 } }, { mix: { reverb: 0.5 } }, {}] })!;
+    expect('reverb' in old).toBe(false);
+    expect(old.tracks[0].mix).toEqual(strip(room));
+    expect(old.tracks[0].mix.reverb).toBeCloseTo(0.2625, 2); // (the old room gave back the less the shorter it was: 0.2625 for each second, under a root)
+    expect(old.tracks[1].mix.reverb).toBeCloseTo(old.tracks[0].mix.reverb / 2, 2);
+    expect(old.tracks[2].mix).toEqual(strip({ ...room, reverb: 0 })); // (no reverb, but in the same room when it is turned up)
+    // as it was for a while: one room with all its settings
+    const mid = tidy({ ...base, reverb: { level: 0.5, room: 0.7, decay: 5, pre: 0.08, damp: 0.5, cut: 200, width: 0.4, early: 0.1 }, tracks: [{ mix: { reverb: 0.8 } }] })!;
+    expect(mid.tracks[0].mix).toEqual(strip({ reverb: 0.4, room: 0.7, decay: 5, pre: 0.08, damp: 0.5, lowCut: 200, wide: 0.4, early: 0.1 }));
+    // and as it is now: each track's own room is kept, and held in bounds
+    const now = tidy({ ...base, tracks: [{ mix: { reverb: 9, room: 0.7, decay: 50, pre: 0.08, damp: 0.5, lowCut: 200, wide: 0.4, early: 0.1 } }] })!;
+    expect(now.tracks[0].mix).toEqual(strip({ reverb: 4, room: 0.7, decay: 20, pre: 0.08, damp: 0.5, lowCut: 200, wide: 0.4, early: 0.1 }));
   });
 });
 describe('the room of the reverb', () => {
   it('is bigger, longer and duller as its knobs say', () => {
-    const r = oldReverb(3, 0.4), small = roomShape({ ...r, room: 0 }), big = roomShape({ ...r, room: 1 });
+    const r = strip(oldReverb(3, 0.4)), small = roomShape({ ...r, room: 0 }), big = roomShape({ ...r, room: 1 });
     expect(big.taps[big.taps.length - 1].t).toBeGreaterThan(small.taps[small.taps.length - 1].t * 5);
     expect(big.rise).toBeGreaterThan(small.rise);
     expect(roomShape({ ...r, decay: 8 }).length).toBeGreaterThan(roomShape({ ...r, decay: 2 }).length * 3);

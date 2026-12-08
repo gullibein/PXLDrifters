@@ -1,7 +1,7 @@
 // The songs that come with the game, as data for the engine in synth.ts, and the small library of sounds they are
 // made from. The studio page edits copies of these; what it saves is kept in the browser and takes the place of
 // the song of the same name (see allSongs below).
-import type { Song, Track, Voice, Rule, Strip, Osc, Wave, Chord, Note, Group, Reverb } from './synth';
+import type { Song, Track, Voice, Rule, Strip, Osc, Wave, Chord, Note, Group } from './synth';
 
 const o = (wave: Wave, level = 1, semi = 0, cents = 0): Osc => ({ wave, semi, cents, level });
 /** a voice, a rule and a mixer strip with everything at rest, changed by what is given */
@@ -15,7 +15,7 @@ export const rule = (r: Partial<Rule> = {}): Rule => ({
   fadeFrom: 1, fadeSteps: 0, again: 0, againShift: 1, againAfter: 1.5, againLevel: 0.7, burst: [1, 1], burstGap: 0.09, burstJitter: 0, slide: [], ...r,
 });
 export const strip = (m: Partial<Strip> = {}): Strip => ({
-  vol: 1, pan: 0, dry: 1, echo: 0, reverb: 0, fType: 'none', cut: 1000, q: 0.7, sweep: 0, rate: 0.027, smooth: 0,
+  vol: 1, pan: 0, dry: 1, echo: 0, reverb: 0, room: 0.4, decay: 3, pre: 0, damp: 0.2, lowCut: 20, wide: 1, early: 0.3, fType: 'none', cut: 1000, q: 0.7, sweep: 0, rate: 0.027, smooth: 0,
   drive: 0, bits: 16, down: 1, wow: 0, flutter: 0, chorus: 0, spin: 0, spinRate: 0.3, grain: 0, size: 0.12, spray: 0.3, pitch: 0, ...m,
 });
 
@@ -87,14 +87,17 @@ const T = (name: string, when: string, v: Voice, r: Rule, mix: Strip = DRY()): P
 /** a breath of wind that is hardly there, under everything */
 const WIND = (n: number, level: number) => T('WIND', '*', S.wind(), wholeChord(n, { mode: 'note', vel: level }), strip({ dry: 0, reverb: 1, fType: 'bandpass', cut: 520, q: 1.4, sweep: 260, rate: 0.041 }));
 /**
- * The songs here give their reverb as it used to be set, by two numbers: seconds of room, and how much of it. This
- * makes the same room of them with the reverb there is now: as loud (the old one was the quieter the shorter its
- * room was, which the number makes up for), about as long to the ear, with a little of the damping a real room has.
+ * The songs here give their reverb as it used to be set: one room for the whole song, by two numbers (seconds of
+ * room, and how much of it), and for each track how much of it goes there. Every track now has a room of its own,
+ * and this makes the same room for each of them: as loud (the old one was the quieter the shorter its room was,
+ * which the number makes up for), about as long to the ear, with a little of the damping a real room has.
  */
-export const oldReverb = (seconds: number, much: number): Reverb => ({
-  level: +(0.2625 * Math.sqrt(seconds) * much).toFixed(3), room: +Math.max(0.1, Math.min(1, seconds / 8)).toFixed(2), decay: +(seconds * 1.3).toFixed(2),
-  pre: 0, damp: 0.2, cut: 20, width: 1, early: 0.3,
+export const oldReverb = (seconds: number, much: number): Pick<Strip, 'reverb' | 'room' | 'decay' | 'pre' | 'damp' | 'lowCut' | 'wide' | 'early'> => ({
+  reverb: +(0.2625 * Math.sqrt(seconds) * much).toFixed(3), room: +Math.max(0.1, Math.min(1, seconds / 8)).toFixed(2), decay: +(seconds * 1.3).toFixed(2),
+  pre: 0, damp: 0.2, lowCut: 20, wide: 1, early: 0.3,
 });
+/** a track's strip in the one room its song used to have: `sent` is how much of the track went there */
+const inRoom = (m: Strip, sent: number, r: ReturnType<typeof oldReverb>): Strip => ({ ...m, ...r, reverb: +(sent * r.reverb).toFixed(3) });
 interface Plan {
   name: string; group: Group; about: string; step: number; steps: number; gain: number;
   echo: [number, number]; reverb: [number, number]; // [steps, how much comes back], [seconds, how much]
@@ -102,14 +105,15 @@ interface Plan {
   chords: Chord[]; parts: Part[];
 }
 function song(p: Plan): Song {
+  const was = oldReverb(p.reverb[0], p.reverb[1]);
   const tracks: Track[] = p.parts.map((t) => {
     const [yes, no = ''] = t.when === '*' ? ['', ''] : t.when.split('!');
     const arr = p.plan.map((k) => ([...yes].every((c) => k.includes(c)) && ![...no].some((c) => k.includes(c)) ? 'x' : '.')).join('');
-    return { name: t.name, mute: false, solo: false, arr, voice: t.voice, rule: t.rule, mix: t.mix };
+    return { name: t.name, mute: false, solo: false, arr, voice: t.voice, rule: t.rule, mix: inRoom(t.mix, t.mix.reverb, was) };
   });
   return {
     name: p.name, group: p.group, about: p.about, step: p.step, steps: p.steps, sections: p.plan.length, gain: p.gain,
-    echo: { steps: p.echo[0], back: p.echo[1], tone: 1700, level: 0.5 }, reverb: oldReverb(p.reverb[0], p.reverb[1]), chords: p.chords, tracks,
+    echo: { steps: p.echo[0], back: p.echo[1], tone: 1700, level: 0.5 }, chords: p.chords, tracks,
   };
 }
 
@@ -565,12 +569,6 @@ export const SONGS: Song[] = [
 // ---------------------------------------------------------------- the player's own versions
 const KEY = 'pxldrifters-songs';
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
-/** a reverb from a file or the browser's store: with every setting, and in bounds (one from before the reverb had a panel of its own is turned into the same room as it was) */
-function tidyReverb(raw: unknown): Reverb {
-  const r = (raw ?? {}) as Partial<Reverb> & { size?: number; mix?: number }, lim = (v: unknown, or: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, num(v, or)));
-  if (r.level === undefined && r.decay === undefined && (r.size !== undefined || r.mix !== undefined)) return oldReverb(lim(r.size, 3, 0.1, 12), lim(r.mix, 0.4, 0, 4));
-  return { level: lim(r.level, 0.3, 0, 4), room: lim(r.room, 0.4, 0, 1), decay: lim(r.decay, 3, 0.1, 20), pre: lim(r.pre, 0, 0, 0.5), damp: lim(r.damp, 0.2, 0, 1), cut: lim(r.cut, 20, 10, 4000), width: lim(r.width, 1, 0, 1), early: lim(r.early, 0.3, 0, 1) };
-}
 const num = (v: unknown, or: number) => (typeof v === 'number' && isFinite(v) ? v : or);
 const nums = (v: unknown, or: number[]) => (Array.isArray(v) ? v.map((x) => num(x, 0)) : or);
 /**
@@ -578,13 +576,22 @@ const nums = (v: unknown, or: number[]) => (Array.isArray(v) ? v.map((x) => num(
  * saved by an older version of the page, or edited by hand, cannot stop the music. Returns null if it is no song.
  */
 export function tidy(raw: unknown): Song | null {
-  const s = raw as Partial<Song> | null;
+  const s = raw as (Partial<Song> & { reverb?: Record<string, unknown> }) | null;
   if (!s || typeof s !== 'object' || !Array.isArray(s.tracks) || !Array.isArray(s.chords) || !s.chords.length) return null;
   const chords: Chord[] = s.chords.map((c) => ({ bass: num(c?.bass, 36), pad: nums(c?.pad, [48, 55, 60]), tones: nums(c?.tones, [60, 62, 64, 67, 69, 72]) }));
   for (const c of chords) { if (!c.pad.length) c.pad = [48]; if (!c.tones.length) c.tones = [60]; }
   const sections = Math.max(1, Math.min(64, Math.round(num(s.sections, 8))));
+  // (a song from when the reverb was one room for the whole song: every track is given that room for its own)
+  const lim = (v: unknown, or: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, num(v, or)));
+  const o = s.reverb && typeof s.reverb === 'object' ? s.reverb : null;
+  const was = !o ? null : o.level !== undefined || o.decay !== undefined
+    ? { reverb: num(o.level, 0.3), room: num(o.room, 0.4), decay: num(o.decay, 3), pre: num(o.pre, 0), damp: num(o.damp, 0.2), lowCut: num(o.cut, 20), wide: num(o.width, 1), early: num(o.early, 0.3) }
+    : oldReverb(lim(o.size, 3, 0.1, 12), lim(o.mix, 0.4, 0, 4));
   const tracks: Track[] = s.tracks.slice(0, 32).map((t, i) => {
-    const v = { ...voice(), ...(t?.voice ?? {}) }, r = { ...rule(), ...(t?.rule ?? {}) }, m = { ...strip(), ...(t?.mix ?? {}) };
+    const v = { ...voice(), ...(t?.voice ?? {}) }, r = { ...rule(), ...(t?.rule ?? {}) };
+    let m = { ...strip(), ...(t?.mix ?? {}) };
+    if (was && t?.mix?.decay === undefined) m = inRoom(m, num(m.reverb, 0), was);
+    Object.assign(m, { reverb: lim(m.reverb, 0, 0, 4), room: lim(m.room, 0.4, 0, 1), decay: lim(m.decay, 3, 0.1, 20), pre: lim(m.pre, 0, 0, 0.5), damp: lim(m.damp, 0.2, 0, 1), lowCut: lim(m.lowCut, 20, 10, 4000), wide: lim(m.wide, 1, 0, 1), early: lim(m.early, 0.3, 0, 1) });
     v.oscs = (Array.isArray(v.oscs) ? v.oscs : []).slice(0, 4).map((x) => ({ wave: (['sine', 'triangle', 'sawtooth', 'square'] as Wave[]).includes(x?.wave) ? x.wave : 'sine', semi: num(x?.semi, 0), cents: num(x?.cents, 0), level: num(x?.level, 1) }));
     for (const k of ['seq', 'offs', 'stack', 'walk', 'home', 'len', 'burst', 'slide'] as const) r[k] = nums(r[k], []);
     if (r.burst.length < 2) r.burst = [1, 1];
@@ -597,7 +604,7 @@ export function tidy(raw: unknown): Song | null {
     name: String(s.name ?? 'SONG').slice(0, 28), group: (['space', 'battle', 'planet', 'dark', 'danger'] as Group[]).includes(s.group as Group) ? s.group as Group : 'space', about: String(s.about ?? ''),
     step: Math.max(0.04, Math.min(2, num(s.step, 0.3))), steps: Math.max(1, Math.min(96, Math.round(num(s.steps, 16)))), sections, gain: Math.max(0, Math.min(4, num(s.gain, 1))),
     echo: { steps: num(s.echo?.steps, 2), back: num(s.echo?.back, 0.4), tone: num(s.echo?.tone, 1700), level: num(s.echo?.level, 0.5) },
-    reverb: tidyReverb(s.reverb), chords, tracks,
+    chords, tracks,
   };
 }
 /** what the player has saved in the studio, by song name */

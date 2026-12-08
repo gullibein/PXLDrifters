@@ -119,7 +119,7 @@ function tick() {
 }
 // ---------------------------------------------------------------- the keyboard
 // The keyboard has a small player of its own, apart from the song's, holding only the chosen track: its sound and
-// its effects, with the song's echo and reverb. So a key always sounds, whether the song is playing or not and
+// its effects and its reverb, with the song's echo. So a key always sounds, whether the song is playing or not and
 // whether the track is switched off in the mixer or not, and nothing of the song comes out with it.
 const KEY_LEVEL = 0.16; // a key is at least as loud as a note played this loud (a quiet track is brought up to it)
 let keysPlayer: ReturnType<typeof makeMusic> | null = null, keysSong: Song | null = null, keysTrack: Track | null = null, keysOf: Track | null = null;
@@ -133,7 +133,7 @@ function keysFollow(): Track | null {
   Object.assign(keysTrack.mix, tr.mix, { vol: 1 }); // (the fader of the mixer is left out of it, like its OFF and SOLO)
   const gain = song.gain * clamp(KEY_LEVEL / Math.max(0.005, tr.rule.vel), 1, 10);
   if (!keysSong) keysSong = { ...song, tracks: [] };
-  Object.assign(keysSong, { step: song.step, steps: song.steps, echo: song.echo, reverb: song.reverb, chords: song.chords, gain, tracks: [keysTrack] });
+  Object.assign(keysSong, { step: song.step, steps: song.steps, echo: song.echo, chords: song.chords, gain, tracks: [keysTrack] });
   if (!keysPlayer) keysPlayer = makeMusic(ctx, out, keysSong, true); else keysPlayer.apply();
   return keysTrack;
 }
@@ -687,7 +687,6 @@ function effectsPanel(tr: Track): HTMLElement {
         knob('Pan', m, 'pan', { min: -1, max: 1, dp: 2, def: 0, show: (v) => (Math.abs(v) < 0.005 ? 'MIDDLE' : (v < 0 ? 'L ' : 'R ') + Math.round(Math.abs(v) * 100)) }),
         knob('Dry', m, 'dry', { min: 0, max: 1.5, dp: 2, def: 1, hint: 'How much of the track is heard as it is. At 0 only its echo and reverb are heard: far away' }),
         knob('Echo', m, 'echo', { min: 0, max: 1.5, dp: 2, def: 0, hint: 'How much of the track goes to the echo' }),
-        knob('Reverb', m, 'reverb', { min: 0, max: 1.5, dp: 2, def: 0, hint: 'How much of the track goes to the reverb' }),
       )),
     group(['FILTER', choose('Kind', m, 'fType', FILTERS, undefined, FILTER_HINT)],
       row(
@@ -845,13 +844,13 @@ function rulePanel(tr: Track): HTMLElement {
 }
 function drawEditor() {
   const tr = track(), ed = $('editor');
-  if (!tr) { ed.replaceChildren(); drawTry(); return; }
+  if (!tr) { roomCanvas = null; ed.replaceChildren(); drawTry(); return; }
   // (the panels are made afresh, so the control that was being used is found again and given the keys back)
   const named = () => [...ed.querySelectorAll<HTMLElement>('[aria-label]')];
   const act = document.activeElement instanceof HTMLElement && ed.contains(document.activeElement) ? document.activeElement : null;
   const label = act?.getAttribute('aria-label') ?? null, nth = act && label ? named().filter((e) => e.getAttribute('aria-label') === label).indexOf(act) : -1;
-  ed.replaceChildren(soundPanel(tr), effectsPanel(tr), rulePanel(tr));
-  drawEnv(); drawTry();
+  ed.replaceChildren(soundPanel(tr), effectsPanel(tr), rulePanel(tr), reverbPanel(tr));
+  drawEnv(); drawRoom(); drawTry();
   shown.step = -1;
   if (label && nth >= 0) named().filter((e) => e.getAttribute('aria-label') === label)[nth]?.focus({ preventScroll: true });
 }
@@ -877,36 +876,38 @@ function drawChords() {
       h('button', { class: 'small', title: 'One more chord, the same as the last', onclick: () => { song.chords.push(copy(song.chords[song.chords.length - 1])); touched(); drawChords(); drawTracks(); } }, '+ Chord')),
     h('div', { class: 'scroll' }, t));
 }
-/** the reverb: the room the whole song is played in (each track sends to it with the REVERB knob of its effects) */
+/** the chosen track's reverb: a room of its own */
 let roomCanvas: HTMLCanvasElement | null = null;
-function drawReverb() {
-  const r = song.reverb, peek = drawRoom;
+const ROOM = ['room', 'decay', 'pre', 'damp', 'lowCut', 'wide', 'early'] as const;
+function reverbPanel(tr: Track): HTMLElement {
+  const m = tr.mix, peek = drawRoom;
   roomCanvas = h('canvas', { id: 'room', width: 60, height: 40, 'aria-hidden': 'true', title: 'The room answering one clap, as time goes by (to 15 seconds). White: the clap. Blue: the first echoes. Green: the wash dying away, and under it its high sounds' });
-  $('reverb').replaceChildren(
-    h('div', { class: 'row head' }, h('h2', { title: 'The room the whole song is played in. How much of each track goes to it is set by the REVERB knob of its effects' }, 'REVERB ', h('small', {}, 'The whole song'))),
+  return h('section', { class: 'panel p-reverb' },
+    h('div', { class: 'row head' },
+      h('h2', {}, 'REVERB', h('small', {}, tr.name)),
+      h('button', { class: 'small', style: 'margin-left:auto', title: 'Put every track in this room (each keeps its own level)', onclick: () => { for (const t of song.tracks) for (const k of ROOM) t.mix[k] = m[k]; touched(); } }, 'Room to all')),
     h('div', { class: 'pair' },
       h('div', { class: 'stack' },
         row(
-          knob('Level', r, 'level', { min: 0, max: 2, dp: 2, def: 0.3, curve: 2, peek, hint: 'How loud the room answers. At 1, a sound sent to it at full comes back as loud as it went in' }),
-          knob('Size', r, 'room', { min: 0, max: 1, dp: 2, def: 0.4, show: PCT, late: true, peek, hint: 'How big the room is: how far apart its first echoes are, and how slowly the wash swells' }),
-          knob('Predelay', r, 'pre', { min: 0, max: 0.25, dp: 3, def: 0, curve: 2, show: SEC, peek, hint: 'How long before the room answers at all. Longer: the sound itself stays clear, and the room seems bigger' }),
-          knob('Decay', r, 'decay', { min: 0.2, max: 15, dp: 2, def: 3, curve: 2, show: SEC, late: true, peek, hint: 'How long until the sound has died away' })),
+          knob('Level', m, 'reverb', { min: 0, max: 2, dp: 2, def: 0, curve: 2, peek, hint: 'How loud the room answers. At 0 the track has no reverb; at 1 it comes back from the room as loud as it went in' }),
+          knob('Size', m, 'room', { min: 0, max: 1, dp: 2, def: 0.4, show: PCT, late: true, peek, hint: 'How big the room is: how far apart its first echoes are, and how slowly the wash swells' }),
+          knob('Predelay', m, 'pre', { min: 0, max: 0.25, dp: 3, def: 0, curve: 2, show: SEC, peek, hint: 'How long before the room answers at all. Longer: the sound itself stays clear, and the room seems bigger' }),
+          knob('Decay', m, 'decay', { min: 0.2, max: 15, dp: 2, def: 3, curve: 2, show: SEC, late: true, peek, hint: 'How long until the sound has died away. (Tracks with the same room share it; many different long rooms at once are heavy work for the machine)' })),
         row(
-          knob('Damp', r, 'damp', { min: 0, max: 1, dp: 2, def: 0.2, show: PCT, late: true, peek, hint: 'How much sooner the high sounds die away than the low. 0%: a hall of glass. 100%: a hall of curtains' }),
-          knob('Low cut', r, 'cut', { min: 20, max: 1000, log: true, dp: 0, def: 20, show: HZ, hint: 'Sounds lower than this are kept out of the room, so that the bass does not turn it to mud' }),
-          knob('Width', r, 'width', { min: 0, max: 1, dp: 2, def: 1, show: PCT, late: true, hint: 'From the middle only, to all around' }),
-          knob('Early', r, 'early', { min: 0, max: 1, dp: 2, def: 0.3, show: PCT, late: true, peek, hint: 'How loud the first clear echoes off the walls are, beside the wash that follows them' }))),
+          knob('Damp', m, 'damp', { min: 0, max: 1, dp: 2, def: 0.2, show: PCT, late: true, peek, hint: 'How dull the room is, and how much sooner its high sounds die away than its low. 0%: a hall of glass. 100%: a hall of curtains' }),
+          knob('Low cut', m, 'lowCut', { min: 20, max: 1000, log: true, dp: 0, def: 20, show: HZ, hint: 'Sounds lower than this are kept out of the room, so that a bass does not turn it to mud' }),
+          knob('Width', m, 'wide', { min: 0, max: 1, dp: 2, def: 1, show: PCT, late: true, hint: 'From the middle only, to all around' }),
+          knob('Early', m, 'early', { min: 0, max: 1, dp: 2, def: 0.3, show: PCT, late: true, peek, hint: 'How loud the first clear echoes off the walls are, beside the wash that follows them' }))),
       roomCanvas));
-  drawRoom();
 }
 /** the picture of the room: one clap, and what comes back of it. Time runs to the right (the early part wider), loudness upwards */
 function drawRoom() {
-  const c = roomCanvas, r = song.reverb;
-  if (!c) return;
+  const c = roomCanvas, r = track()?.mix;
+  if (!c || !r) return;
   if (c.clientWidth > 8) { c.width = Math.round(c.clientWidth / 2); c.height = Math.round(c.clientHeight / 2); }
   const g = c.getContext('2d')!, W = c.width, H = c.height, shape = roomShape(r), END = 16;
   const X = (s: number) => 2 + Math.round(Math.sqrt(Math.min(s, END) / END) * (W - 5)), FLOOR = -54, TOP = 8;
-  const Y = (db: number) => 2 + Math.round(((TOP - db) / (TOP - FLOOR)) * (H - 7)), base = H - 4, up = r.level > 0 ? 20 * Math.log10(r.level) : -200;
+  const Y = (db: number) => 2 + Math.round(((TOP - db) / (TOP - FLOOR)) * (H - 7)), base = H - 4, up = r.reverb > 0 ? 20 * Math.log10(r.reverb) : -200;
   g.clearRect(0, 0, W, H);
   g.fillStyle = COL.line; g.fillRect(1, base, W - 2, 1);
   for (const s of [1, 2, 5, 10]) g.fillRect(X(s), base + 1, 1, 2); // (the seconds: 1, 2, 5 and 10)
@@ -922,12 +923,12 @@ function drawRoom() {
     if (all > FLOOR) { g.fillStyle = COL.green; g.fillRect(x, Y(all), 1, 1); }
   }
   // the first echoes
-  if (r.early > 0 && r.level > 0) for (const t of shape.taps) {
+  if (r.early > 0 && r.reverb > 0) for (const t of shape.taps) {
     const db = up - 3 + 20 * Math.log10(r.early * (Math.abs(t.l) + Math.abs(t.r)) / 1.4);
     if (db > FLOOR) { g.fillStyle = COL.cyan; g.fillRect(X(r.pre + t.t), Y(db), 1, base - Y(db)); }
   }
 }
-function drawAll() { drawDeck(); drawPicker(); drawStatus(); drawSong(); drawTracks(); drawEditor(); drawChords(); drawReverb(); }
+function drawAll() { drawDeck(); drawPicker(); drawStatus(); drawSong(); drawTracks(); drawEditor(); drawChords(); }
 
 // ---------------------------------------------------------------- what moves while it plays
 let frames = 0, quietAt = 0, posText = '', timeText = '';
