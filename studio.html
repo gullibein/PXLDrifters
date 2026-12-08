@@ -87,6 +87,8 @@
   table.tracks td, table.tracks th { padding: 0; white-space: nowrap; font-weight: normal; }
   table.tracks th { font-size: 10px; color: var(--dim); text-align: center; }
   table.tracks th.now { color: var(--bg); background: var(--yellow); }
+  .part { width: 18px; padding: 1px 0; border: 0; background: none; color: inherit; font-size: 10px; letter-spacing: 0; cursor: pointer; }
+  .part:hover { color: var(--white); background: var(--blue); }
   .tname { width: 190px; max-width: 190px; overflow: hidden; text-overflow: ellipsis; text-align: left; padding: 3px 6px; font-size: 12px; text-transform: none; letter-spacing: 0; border-color: var(--line); background: var(--bg); }
   tr.sel .tname { border-color: var(--yellow); color: var(--yellow); background: var(--navy); }
   .ms { width: 24px; padding: 3px 0; font-size: 11px; border-color: var(--line); background: var(--bg); }
@@ -129,10 +131,9 @@
   .keys button:hover { background: var(--cyan); }
   .keys button.b { position: absolute; top: 0; z-index: 1; width: 2.73%; height: 60%; background: #000; border: 1px solid #000; box-shadow: inset 0 -3px 0 var(--line); }
   .keys button.b:hover { background: var(--blue); }
-  .keys button:active, .keys button.b:active { background: var(--yellow); }
+  .keys button.down, .keys button.b.down, .keys button.down:hover { background: var(--yellow); }
+  .keys { touch-action: none; cursor: pointer; }
   .pair.tight > #try { flex: 1 1 300px; }
-  .keys button.b:hover { background: var(--blue); }
-  .keys button:active { background: var(--yellow); }
   footer { margin-top: 14px; color: var(--dim); font-size: 12px; max-width: 860px; }
   footer b { color: var(--soft); font-weight: normal; }
   /* on a wide screen the panels are fitted together: the rule beside the tracks, the chords under the effects */

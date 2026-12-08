@@ -12,7 +12,9 @@ const PIECES = allSongs(); // (with the changes saved in the studio, if there ar
 const params = new URLSearchParams(location.search);
 const SLOT = Math.max(4, +(params.get('slot') ?? 300)); // seconds to a piece when playing them all
 const FADE = Math.min(8, SLOT / 3); // ... the last of which it spends dying away
-const AHEAD = 8; // seconds of notes kept scheduled
+// Seconds of notes kept scheduled: more for a page in the background, which gets to run less often, but not much
+// more, because every note that waits its turn costs the sound thread a little.
+const ahead = () => (document.hidden ? 3 : 1.5);
 const GROUPS: [Group, string][] = [
   ['space', 'SPACE, ORBIT AND STATIONS'],
   ['battle', 'BATTLE'],
@@ -61,7 +63,7 @@ function start(i: number) {
   if (needsFx(PIECES[index]) && !fx) { cur = null; void prepare(c).then(() => { fx = true; if (index === (i + PIECES.length) % PIECES.length) start(i); }); return; } // (its effects have to be loaded first)
   cur = makeMusic(c, out!, PIECES[index]);
   playing = true; fading = false; startAt = now;
-  cur.frame(now, true, AHEAD);
+  cur.frame(now, true, ahead());
   remember(); draw();
 }
 function stop() {
@@ -76,7 +78,7 @@ function tick() {
   const now = ctx.currentTime, at = now - startAt;
   if (all && at >= SLOT) { start(index + 1); return; }
   if (all && !fading && at >= SLOT - FADE) { fading = true; cur?.end(now, FADE / 4); cur = null; }
-  cur?.frame(now, true, AHEAD);
+  cur?.frame(now, true, ahead());
 }
 
 // ---------------------------------------------------------------- the page

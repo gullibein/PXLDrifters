@@ -288,6 +288,7 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
   }
   const strips = new Map<Track, ReturnType<typeof makeStrip>>();
   const walks = new Map<Track, number>();
+  let down = 0; // (studio: keys of the keyboard held just now)
   let applied = false, on = false;
   /** Set every knob of the mix to what the song says now (the studio calls this whenever something is changed). */
   function apply() {
@@ -308,8 +309,9 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
   }
 
   // ---- one note of a voice
-  function sound(v: Voice, to: AudioNode, f: number, t: number, hold: number, vel: number, side: number | null, slide: number) {
-    const g = ctx.createGain(), a = Math.max(0.001, v.a);
+  // (`held`: the note is held until it is let go, see press: what comes back is then the way to let it go)
+  function sound(v: Voice, to: AudioNode, f: number, t: number, hold: number, vel: number, side: number | null, slide: number, held = false): ((now: number) => void) | null {
+    const g = ctx.createGain(), a = Math.max(0.001, v.a), srcs: AudioScheduledSourceNode[] = [];
     let end: number, off = t;
     g.gain.setValueAtTime(0, t);
     g.gain.linearRampToValueAtTime(vel, t + a);
@@ -329,7 +331,7 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
       const lp = ctx.createBiquadFilter();
       lp.type = v.fType; lp.Q.value = v.q; lp.frequency.value = v.cut;
       if (v.fEnv !== 1) {
-        const settle = v.fDec > 0 ? v.fDec : Math.max(0.02, end - t - v.fAtk);
+        const settle = v.fDec > 0 ? v.fDec : Math.max(0.02, (held ? t + a + 0.6 : end) - t - v.fAtk);
         if (v.fAtk > 0) { lp.frequency.setValueAtTime(v.cut * 0.5, t); lp.frequency.linearRampToValueAtTime(v.cut * v.fEnv, t + v.fAtk); } else lp.frequency.setValueAtTime(v.cut * v.fEnv, t);
         lp.frequency.exponentialRampToValueAtTime(v.cut, t + v.fAtk + settle);
       }
@@ -340,7 +342,8 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
     if (v.pFlip > 0 && Math.random() < v.pFlip) { from = 1 / from; toR = 1 / toR; }
     const bend = from !== 1 || toR !== 1;
     const lfo = v.vib > 0 || v.trem > 0 ? ctx.createOscillator() : null, vibBy = v.vib > 0 ? ctx.createGain() : null;
-    if (lfo) { lfo.frequency.value = v.lfoRate; lfo.start(t); lfo.stop(stop); }
+    let ender: AudioScheduledSourceNode | null = null; // (one of the note's sources: when it has finished, so has the note)
+    if (lfo) { lfo.frequency.value = v.lfoRate; lfo.start(t); lfo.stop(stop); srcs.push(lfo); }
     if (lfo && vibBy) {
       const cents = 1200 * Math.log2(1 + v.vib);
       if (v.lfoDelay > 0) { vibBy.gain.setValueAtTime(0, t); vibBy.gain.setValueAtTime(0, t + v.lfoDelay); vibBy.gain.linearRampToValueAtTime(cents, t + v.lfoDelay + 0.35); } else vibBy.gain.value = cents;
@@ -357,7 +360,7 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
         if (bend) { n.frequency.setValueAtTime(fo * from, t); n.frequency.exponentialRampToValueAtTime(fo * toR, t + Math.max(0.005, v.pTime)); }
         if (slide) { n.frequency.setValueAtTime(fo * toR, t + (off - t) * 0.45); n.frequency.exponentialRampToValueAtTime(fo * toR * Math.pow(2, slide / 12), off + (end - off) * 0.55); }
         if (vibBy) vibBy.connect(n.detune);
-        n.connect(dest); n.start(t); n.stop(stop);
+        n.connect(dest); n.start(t); n.stop(stop); ender = n; srcs.push(n);
       }
     }
     if (v.noise > 0) {
@@ -368,7 +371,7 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
         nf.type = v.nType; nf.frequency.value = clamp(v.nTrack ? f * v.nFreq : v.nFreq, 20, 18000); nf.Q.value = v.nQ;
         s.connect(nf); nf.connect(lv);
       } else s.connect(lv);
-      lv.connect(g); s.start(t, Math.random() * 3); s.stop(stop);
+      lv.connect(g); s.start(t, Math.random() * 3); s.stop(stop); ender = s; srcs.push(s);
     }
     let last: AudioNode = g;
     if (lfo && v.trem > 0) {
@@ -377,8 +380,22 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
       last.connect(am); last = am;
     }
     if (side !== null) { const p = ctx.createStereoPanner(); p.pan.value = clamp(side, -1, 1); last.connect(p); last = p; }
+    if (!ender) return null; // (a voice with nothing in it)
     last.connect(to);
+    // A finished note is taken out of the chain at once. Left to the browser, what is left of it (its filter, its
+    // envelope) stays wired in, and goes on costing the sound thread a little, until the browser next tidies up its
+    // memory: seldom, for a page in the background, so that there they pile up until the sound breaks up.
+    const done = last;
+    ender.onended = () => done.disconnect();
     if (live && stepT >= 0) notes.push({ t: stepT, node: last });
+    if (!held || v.s <= 0.001) return null; // (a struck note dies away by itself: there is nothing to let go)
+    return (now: number) => {
+      // let go: not before the note has come in, then away over its release
+      const at = Math.max(now, t + a), r = Math.max(0.005, v.r);
+      if (g.gain.cancelAndHoldAtTime) g.gain.cancelAndHoldAtTime(at); else g.gain.cancelScheduledValues(at);
+      g.gain.setTargetAtTime(0, at, r / 4);
+      for (const n of srcs) n.stop(at + r * 1.5 + 0.05);
+    };
   }
 
   // ---- a track's rule, for one step
@@ -496,6 +513,23 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
     },
     /** go to the start of a part of the round (the first, unless told otherwise) */
     rewind(to = 0) { section = Math.max(0, to); step = 0; marks.length = 0; nextT = Math.min(nextT, ctx.currentTime + 0.1); },
+    /**
+     * (studio) The same at once, while it plays: what is sounding is hushed, what was scheduled is taken back, and
+     * the part starts a moment later. (What rings on in the echo and the reverb is left to ring.)
+     */
+    jump(now: number, to: number) {
+      const sounding = notes.filter((n) => n.t <= now);
+      for (const n of notes) if (n.t > now) n.node.disconnect();
+      notes = [];
+      if (on && sounding.length) {
+        master.gain.cancelScheduledValues(now);
+        master.gain.setTargetAtTime(0, now, 0.01);
+        master.gain.setTargetAtTime(VOL * song.gain, now + 0.06, 0.02);
+        setTimeout(() => { for (const n of sounding) n.node.disconnect(); }, 50);
+      } else for (const n of sounding) n.node.disconnect();
+      section = Math.max(0, to); step = 0; marks.length = 0; walks.clear();
+      nextT = now + (on && sounding.length ? 0.08 : 0.02);
+    },
     /** how loud a track is just now, 0 to 1 (studio only) */
     level(tr: Track) {
       const m = strips.get(tr)?.meter;
@@ -515,6 +549,22 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
       master.gain.cancelScheduledValues(now); master.gain.setTargetAtTime(VOL * song.gain, now, 0.01);
       sound(tr.voice, s.input, hz(m), now + 0.01, 0.6, tr.rule.vel, null, 0);
       if (!on) master.gain.setTargetAtTime(0, now + 15, 1);
+    },
+    /** A key goes down (the same, held): the note sounds until what this gives back is called. A struck sound dies away by itself. */
+    press(tr: Track, m: number): () => void {
+      const s = strips.get(tr), now = ctx.currentTime;
+      if (!s) return () => {};
+      master.gain.cancelScheduledValues(now); master.gain.setTargetAtTime(VOL * song.gain, now, 0.01);
+      const off = sound(tr.voice, s.input, hz(m), now + 0.005, 600, tr.rule.vel, null, 0, true);
+      down++;
+      let let_go = false;
+      return () => {
+        if (let_go) return;
+        let_go = true; down--;
+        const t = ctx.currentTime;
+        off?.(t);
+        if (!on && down <= 0) { master.gain.cancelScheduledValues(t); master.gain.setTargetAtTime(0, t + 15, 1); } // (the way out closes when the last key has rung out)
+      };
     },
   };
 }

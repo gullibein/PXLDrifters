@@ -5,11 +5,12 @@ import { makeMusic, prepare, type Song, type Track, type Wave, type FType, type 
 import { SONGS, SOUNDS, allSongs, builtIn, saveSong, forgetSong, savedSongs, tidy, voice, rule, strip } from './core/songs';
 
 // Seconds of notes kept scheduled. While the page is being worked in: little enough that a change to a rule is soon
-// heard, enough that a busy page does not make the music stumble. A page in the background gets to run only now and
-// then (seconds apart, on a slow machine with much else to do), so there the music is scheduled far ahead; when the
-// page is in front again, what was scheduled beyond the next moment is taken back (see trim in synth.ts).
-const NEAR = 0.7, UNWATCHED = 3, AWAY = 12;
-let AHEAD = NEAR;
+// heard, enough that a busy page does not make the music stumble. A page in the background may get to run only now
+// and then, so there the music is scheduled further ahead: but not far, because every note that waits its turn
+// costs the sound thread a little (twelve seconds of them cost three times the music itself). When the page is in
+// front again, what was scheduled beyond the next moment is taken back (see trim in synth.ts).
+const NEAR = 0.7, UNWATCHED = 1.5, AWAY = 2.5;
+let AHEAD = NEAR, forced = 0;
 const KEY = 'pxldrifters-studio';
 const SLOT = Math.max(4, +(new URLSearchParams(location.search).get('slot') ?? 300)); // seconds to a song when playing them all ...
 const FADE = Math.min(8, SLOT / 3); // ... the last of which it spends dying away
@@ -136,22 +137,43 @@ function keysFollow(): Track | null {
   if (!keysPlayer) keysPlayer = makeMusic(ctx, out, keysSong, true); else keysPlayer.apply();
   return keysTrack;
 }
-/** a key of the keyboard is pressed */
-function pressKey(m: number) {
+const held = new Map<number, (() => void) | null>(); // the keys that are down, each with the way to let its note go (none yet: its sound has not started)
+let keyButtons = new Map<number, HTMLElement>();
+/** a key goes down: its note sounds until the key is let go (a struck sound dies away by itself) */
+function keyDown(m: number) {
+  if (held.has(m)) return;
+  held.set(m, null);
+  keyButtons.get(m)?.classList.add('down');
+  clearTimeout(keysIdle);
   void ensure().then(() => {
     const t = keysFollow();
-    if (!t || !keysPlayer || !ctx) return;
-    keysPlayer.audition(t, m);
-    // (left alone for a while, the keyboard's player is put away, to spare the machine)
-    clearTimeout(keysIdle);
-    keysIdle = window.setTimeout(() => { if (ctx) keysPlayer?.end(ctx.currentTime, 0.1); keysPlayer = null; keysTrack = null; keysOf = null; }, 40000);
+    if (!t || !keysPlayer) return;
+    if (!held.has(m)) keysPlayer.audition(t, m); // (let go before the sound was ready, the first time: a short note all the same)
+    else if (!held.get(m)) held.set(m, keysPlayer.press(t, m));
   });
 }
+function keyUp(m: number) {
+  if (!held.has(m)) return;
+  held.get(m)?.();
+  held.delete(m);
+  keyButtons.get(m)?.classList.remove('down');
+  // (left alone for a while, the keyboard's player is put away, to spare the machine)
+  clearTimeout(keysIdle);
+  if (!held.size) keysIdle = window.setTimeout(() => { if (held.size) return; if (ctx) keysPlayer?.end(ctx.currentTime, 0.1); keysPlayer = null; keysTrack = null; keysOf = null; }, 40000);
+}
+// The computer's keys, laid out as a piano the way music programs do it: the bottom row of letters is the white
+// keys of the first octave shown, with the black keys on the row above it; the row from Q is the second octave,
+// with its black keys among the numbers. (By the place of the key, so it is the same on every keyboard layout.)
+const TYPED: Record<string, number> = {
+  KeyZ: 0, KeyS: 1, KeyX: 2, KeyD: 3, KeyC: 4, KeyV: 5, KeyG: 6, KeyB: 7, KeyH: 8, KeyN: 9, KeyJ: 10, KeyM: 11, Comma: 12, KeyL: 13, Period: 14, Semicolon: 15, Slash: 16,
+  KeyQ: 12, Digit2: 13, KeyW: 14, Digit3: 15, KeyE: 16, KeyR: 17, Digit5: 18, KeyT: 19, Digit6: 20, KeyY: 21, Digit7: 22, KeyU: 23, KeyI: 24, Digit9: 25, KeyO: 26, Digit0: 27, KeyP: 28,
+};
+const typed = new Map<string, number>(); // the computer's keys that are down, and the note of each
 
 /** the page went into the background, or came back in front: how far ahead the music is scheduled follows */
 function attend() {
   const was = AHEAD;
-  AHEAD = document.hidden ? AWAY : document.hasFocus() ? NEAR : UNWATCHED;
+  AHEAD = forced > 0 ? forced : document.hidden ? AWAY : document.hasFocus() ? NEAR : UNWATCHED;
   if (AHEAD < was && playing && ctx && cur && !fading) cur.trim(ctx.currentTime, AHEAD);
   tick();
 }
@@ -419,12 +441,20 @@ let tryBox: HTMLElement | null = null;
 function drawTry() {
   if (!tryBox) return;
   const tr = track(), had = tryBox.contains(document.activeElement);
-  const keys = h('div', { class: 'keys', title: 'Play a note with the sound of the chosen track' });
+  const keys = h('div', { class: 'keys', title: 'Plays the sound of the chosen track, for as long as a key is held. With the mouse, or with the computer\'s keys: Z S X D C V G B H N J M for the first octave, Q 2 W 3 E R 5 T 6 Y 7 U for the second.' });
+  // (the mouse: a key sounds while the button is down, and sliding along the keys goes from one to the next)
+  let mouse = -1;
+  const under = (e: PointerEvent) => { const el = document.elementFromPoint(e.clientX, e.clientY); return el instanceof HTMLElement && keys.contains(el) && el.dataset.m ? +el.dataset.m : -1; };
+  keys.onpointerdown = (e) => { if (e.button !== 0) return; const m = under(e); if (m < 0) return; e.preventDefault(); keys.setPointerCapture(e.pointerId); mouse = m; keyDown(m); };
+  keys.onpointermove = (e) => { if (mouse < 0) return; const m = under(e); if (m >= 0 && m !== mouse) { keyUp(mouse); mouse = m; keyDown(m); } };
+  keys.onpointerup = keys.onpointercancel = keys.onlostpointercapture = () => { if (mouse >= 0) { keyUp(mouse); mouse = -1; } };
+  keyButtons = new Map();
   const WHITES = 22, LEAN: Record<number, number> = { 1: -0.08, 3: 0.08, 6: -0.1, 8: 0, 10: 0.1 }; // (three octaves from a C, and the C above; the black keys sit a little off the joins, as on a piano)
   let whites = 0;
   for (let m = testNote; m <= testNote + 36; m++) {
     const pc = ((m % 12) + 12) % 12, black = pc in LEAN;
-    const key = h('button', { class: black ? 'b' : '', 'aria-label': 'Play ' + noteName(m), title: noteName(m), onpointerdown: (e: PointerEvent) => { if (e.button === 0) pressKey(m); }, onclick: (e: MouseEvent) => { if (e.detail === 0) pressKey(m); } }); // (it sounds as it is pressed, not when it is let go; the click is for a key pressed from the computer's keyboard)
+    const key = h('button', { class: (black ? 'b' : '') + (held.has(m) ? ' down' : ''), 'data-m': m, 'aria-label': 'Play ' + noteName(m), title: noteName(m), onclick: (e: MouseEvent) => { if (e.detail === 0) { keyDown(m); setTimeout(() => keyUp(m), 300); } } }); // (the click: a key pressed with ENTER)
+    keyButtons.set(m, key);
     if (black) key.style.left = ((whites + LEAN[pc] - 0.3) / WHITES) * 100 + '%'; else whites++;
     keys.append(key);
   }
@@ -443,7 +473,7 @@ function drawTracks() {
   const top = h('tr', {}, h('th', { colspan: 6, style: 'text-align:right;padding-right:6px' }, 'PART'));
   const sub = h('tr', {}, h('th', { colspan: 6, style: 'text-align:right;padding-right:6px' }, 'CHORD'));
   for (let i = 0; i < n; i++) {
-    const th = h('th', {}, String(i + 1));
+    const th = h('th', {}, h('button', { class: 'part', title: 'Play from part ' + (i + 1), 'aria-label': 'Play from part ' + (i + 1), onclick: () => goPart(i) }, String(i + 1)));
     heads.push(th); top.append(th); sub.append(h('th', {}, String((i % nc) + 1)));
   }
   t.append(top, sub);
@@ -508,6 +538,15 @@ function drawTracks() {
     h('button', { class: 'warn', onclick: () => { if (song.tracks.length < 2) return; song.tracks.splice(sel, 1); sel = clamp(sel, 0, song.tracks.length - 1); touched(); drawTracks(); drawEditor(); }, title: 'Delete the chosen track', 'aria-label': 'Delete track' }, 'Del'),
     ...(name ? [name] : []),
   );
+}
+/** the music goes to the start of a part, at once (and starts, if it was not playing) */
+function goPart(i: number) {
+  void ensure().then(() => {
+    if (!cur || !ctx) return;
+    if (fading) swap(true);
+    cur.jump(ctx.currentTime, i);
+    if (playing) cur.frame(ctx.currentTime, true, AHEAD); else void play();
+  });
 }
 /** the track at place `from` in the list goes to place `to` (the one being edited stays the one being edited) */
 function moveTrack(from: number, to: number) {
@@ -893,7 +932,7 @@ $('all').onclick = () => {
 $('rewind').onclick = () => {
   if (fading) swap(true);
   if (ctx) startAt = ctx.currentTime; // (playing them all: the song has its time again)
-  cur?.rewind(0);
+  if (ctx) cur?.jump(ctx.currentTime, 0);
   if (playing && ctx) cur?.frame(ctx.currentTime, true, AHEAD);
 };
 $('save').onclick = save;
@@ -930,9 +969,17 @@ vol.oninput = () => { volume = +vol.value; setVolume(); remember(); };
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); return; }
+  // (the computer's keys as a piano: everywhere but where something is being typed or picked from a list)
+  if (e.code in TYPED && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName))) {
+    e.preventDefault();
+    if (!e.repeat && !typed.has(e.code)) { const m = testNote + TYPED[e.code]; typed.set(e.code, m); keyDown(m); }
+    return;
+  }
   if (e.target instanceof HTMLElement && /^(BUTTON|INPUT|SELECT|CANVAS)$/.test(e.target.tagName)) return;
   if (e.code === 'Space') { e.preventDefault(); if (playing) stop(); else void play(); }
 });
+document.addEventListener('keyup', (e) => { const m = typed.get(e.code); if (m !== undefined) { typed.delete(e.code); if (![...typed.values()].includes(m)) keyUp(m); } });
+window.addEventListener('blur', () => { for (const m of [...held.keys()]) keyUp(m); typed.clear(); }); // (a key let go while the page is not looking would never be heard of)
 document.addEventListener('visibilitychange', attend);
 window.addEventListener('focus', attend);
 window.addEventListener('blur', attend);
@@ -952,6 +999,8 @@ requestAnimationFrame(frame);
   level: () => { if (!scope) return 0; const d = new Float32Array(1024); scope.getFloatTimeDomainData(d); return Math.sqrt(d.reduce((a, v) => a + v * v, 0) / d.length); },
   levels: () => song.tracks.map((t) => cur?.level(t) ?? 0),
   keys: () => (keysPlayer && keysTrack ? keysPlayer.level(keysTrack) : 0),
+  /** (for measuring) how far ahead the music is scheduled, whatever the page is doing */
+  ahead: (n: number) => { forced = n; attend(); },
   /** a song rendered off line, for checking the effects by machine */
   test: async (s: Song, seconds: number) => {
     const c = new OfflineAudioContext(2, 44100 * seconds, 44100);
