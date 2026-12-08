@@ -994,13 +994,38 @@ $('revert').onclick = () => {
   remember();
 };
 $('export').onclick = () => download(song.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '.pxlsong.json', JSON.stringify(song, null, 1));
+// every song in one file, as it is now: the saved versions, the open song with its changes whether saved or not, and the rest as they come with the game
+$('exportall').onclick = () => {
+  const songs = allSongs().map((s) => (s.name === song.name ? copy(song) : s));
+  if (!songs.some((s) => s.name === song.name)) songs.push(copy(song));
+  for (const s of songs) for (const t of s.tracks) t.solo = false;
+  download('pxldrifters-all-songs.json', JSON.stringify({ pxldrifters: 'songs', songs }, null, 1));
+};
 $('import').onclick = () => ($('file') as HTMLInputElement).click();
 ($('file') as HTMLInputElement).onchange = async (e) => {
   const f = (e.target as HTMLInputElement).files?.[0];
   (e.target as HTMLInputElement).value = '';
   if (!f) return;
-  let s: Song | null = null;
-  try { s = tidy(JSON.parse(await f.text())); } catch { s = null; }
+  let s: Song | null = null, raw: unknown = null;
+  try { raw = JSON.parse(await f.text()); } catch { raw = null; }
+  // a file of all the songs (see EXPORT ALL): each of them is kept in this browser, in place of the one of its name
+  const many = Array.isArray(raw) ? raw : Array.isArray((raw as { songs?: unknown } | null)?.songs) ? (raw as { songs: unknown[] }).songs : null;
+  if (many) {
+    const list = many.map(tidy).filter((x): x is Song => !!x);
+    if (!list.length) { alert('There are no songs from this studio in that file.'); return; }
+    if (!confirm('Take in the ' + list.length + ' songs of this file? Each is kept in this browser in place of the song of the same name' + (dirty ? ', and the changes to ' + song.name + ' that are not saved will be lost' : '') + '.')) return;
+    let kept = 0;
+    for (const x of list) {
+      for (const t of x.tracks) t.solo = false;
+      const original = builtIn(x.name);
+      // (one that is just as it comes with the game needs no keeping)
+      if (original && JSON.stringify(tidy(original)) === JSON.stringify(x)) forgetSong(x.name); else if (saveSong(x)) kept++; else { alert('This browser would not keep ' + x.name + '.'); break; }
+    }
+    load(allSongs().find((x) => x.name === song.name) ?? allSongs()[0], true); remember();
+    alert(list.length + ' songs taken in' + (kept < list.length ? ' (' + (list.length - kept) + ' of them just as they come with the game)' : '') + '.');
+    return;
+  }
+  s = tidy(raw);
   if (!s) { alert('That file is not a song from this studio.'); return; }
   if (dirty && !confirm('Open ' + s.name + '? The changes to ' + song.name + ' that are not saved will be lost.')) return;
   load(s, true); dirty = true; drawPicker(); drawStatus();

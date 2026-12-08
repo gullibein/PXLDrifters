@@ -89,7 +89,7 @@ prices, a battle bar on two rows.
   plain words, and its REVERB: a room of its own (level, size, predelay, decay, damping, low cut, width and first
   echoes, with a picture of the room answering a clap; tracks whose rooms are the same share one, to spare the
   machine); the song's tempo, echo and chords. SAVE keeps the song in the browser (the game
-  and the jukebox on the same site then play that version), EXPORT and IMPORT move songs as files, and BACK TO
+  and the jukebox on the same site then play that version), EXPORT and IMPORT move songs as files (EXPORT ALL writes every song into one file as it is now, and IMPORT of that file takes them all in), and BACK TO
   ORIGINAL throws the changes away. A song saved under a new name is added to the jukebox's list.
   PLAY ALL goes through every song in turn, five minutes each, as the jukebox does (a song with changes that are
   not saved is held until they are saved).
