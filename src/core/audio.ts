@@ -1,12 +1,15 @@
-// Tiny chiptune-style sound effects synthesised with WebAudio (no asset files).
+// The page's sound: what is switched on and off, and the sound effects (synthesised with WebAudio: no asset files).
+import { makeMusic } from './synth';
+import { SOUND_FX, type Sfx } from './sounds';
 let ac: AudioContext | null = null;
 /** What the player has switched on and off (kept between visits, apart from the saved game). */
-export const audio = { muted: false, music: true };
+export const audio = { muted: false, music: true, synth: true }; // (synth: the sound effects are made with the music's synthesizer)
 const SETTINGS_KEY = 'pxldrifters-settings';
 try {
   const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}');
   audio.muted = !!s.muted;
   audio.music = s.music !== false;
+  audio.synth = s.synth !== false;
 } catch { /* no browser storage: the settings last for this visit */ }
 export function saveSettings() {
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(audio)); } catch { /* as above */ }
@@ -26,8 +29,11 @@ export function initAudio() {
   if (ac && ac.state === 'suspended') ac.resume().catch(() => {});
 }
 
-type Sfx = 'shoot' | 'hit' | 'pick' | 'ui' | 'boom' | 'dig' | 'bad' | 'good' | 'jump' | 'zap' | 'hop' | 'alarm';
-const DEFS: Record<Sfx, [OscillatorType, number, number, number, number]> = {
+// ---- the sound effects
+// They are made with the synthesizer the music is made with (sounds.ts), so that the two sound of a piece. The
+// sounds the game had before (one oscillator each, sliding from one pitch to another) are kept, and SOUND FX on the
+// pause screen goes back to them (SOUND FX: OLD).
+const CLASSIC: Record<Sfx, [OscillatorType, number, number, number, number]> = {
   // wave, start Hz, end Hz, seconds, volume
   shoot: ['square', 880, 220, 0.09, 0.05],
   zap: ['sawtooth', 1200, 300, 0.12, 0.05],
@@ -42,19 +48,27 @@ const DEFS: Record<Sfx, [OscillatorType, number, number, number, number]> = {
   hop: ['square', 300, 520, 0.07, 0.04],
   alarm: ['square', 990, 940, 0.09, 0.05],
 };
-
-export function sfx(kind: Sfx) {
-  if (!ac || audio.muted || ac.state !== 'running') return;
-  const [wave, f0, f1, dur, vol] = DEFS[kind];
-  const t = ac.currentTime;
-  const o = ac.createOscillator();
-  const gn = ac.createGain();
+/** a sound as the game had it before, into any output (the play-tests measure the new ones against these) */
+export function classic(c: BaseAudioContext, kind: Sfx, t = c.currentTime) {
+  const [wave, f0, f1, dur, vol] = CLASSIC[kind];
+  const o = c.createOscillator();
+  const gn = c.createGain();
   o.type = wave;
   o.frequency.setValueAtTime(f0, t);
   o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
   gn.gain.setValueAtTime(vol, t);
   gn.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(gn).connect(ac.destination);
+  o.connect(gn).connect(c.destination);
   o.start(t);
   o.stop(t + dur + 0.02);
 }
+let player: ReturnType<typeof makeMusic> | null = null;
+export function sfx(kind: Sfx) {
+  if (!ac || audio.muted || ac.state !== 'running') return;
+  if (!audio.synth) { classic(ac, kind); return; }
+  player ??= makeMusic(ac, ac.destination, SOUND_FX);
+  const tr = SOUND_FX.tracks.find((t) => t.name === kind);
+  if (tr) player.strike(tr);
+}
+/** call every frame: the sounds' player is taken out of the sound output when nothing has sounded for a while (it then costs nothing) */
+export function soundsFrame() { if (ac && player) player.frame(ac.currentTime, false); }

@@ -1,13 +1,14 @@
 import { describe, it, expect, vi } from 'vitest';
 import { SONGS, WRITTEN, SOUNDS, allSongs, builtIn, tidy, tune, voice, rule, strip, oldReverb } from '../src/core/songs';
 import { TUNED } from '../src/core/tuned';
-import { roomShape, patience } from '../src/core/synth';
+import { roomShape, patience, type Song } from '../src/core/synth';
+import { SOUND_FX } from '../src/core/sounds';
 import { pickPiece } from '../src/core/music';
 
 describe('the songs that come with the game', () => {
   it('are sixteen, with different names, four of them for space', () => {
-    expect(SONGS.length).toBe(26);
-    expect(new Set(SONGS.map((s) => s.name)).size).toBe(26);
+    expect(SONGS.length).toBe(25);
+    expect(new Set(SONGS.map((s) => s.name)).size).toBe(25);
     expect(SONGS.filter((s) => s.group === 'space').map((s) => s.name)).toEqual(['DRIFT', 'DEEP FIELD', 'STARLANES', 'NEBULA', 'LONG WAVE', 'SLOW ORBIT']);
   });
   it('have an arrangement square for every part, and rules the engine can read', () => {
@@ -120,10 +121,13 @@ describe('the piece the game picks', () => {
 });
 
 describe('the radio', () => {
-  it('has its static, crackle and whistle on one track only, and in two pieces only (it marks the whole piece)', () => {
-    const noisy = SONGS.map((s) => s.tracks.filter((t) => t.mix.hiss > 0 || t.mix.crackle > 0 || t.mix.whine > 0).length);
-    expect(Math.max(...noisy)).toBe(1);
-    expect(SONGS.filter((_, i) => noisy[i]).map((s) => s.name)).toEqual(['LONG WAVE', 'DEAD SIGNAL']);
+  const noisy = (list: Song[]) => list.map((s) => s.tracks.filter((t) => t.mix.hiss > 0 || t.mix.crackle > 0 || t.mix.whine > 0).length);
+  it('has its static, crackle and whistle on one track of a piece at most (it marks the whole piece)', () => {
+    expect(Math.max(...noisy(SONGS))).toBe(1);
+  });
+  it('is written into two pieces only (a piece tuned in the studio may have been given it there)', () => {
+    const n = noisy(WRITTEN);
+    expect(WRITTEN.filter((_, i) => n[i]).map((s) => s.name)).toEqual(['LONG WAVE', 'DEAD SIGNAL']);
   });
 });
 
@@ -141,5 +145,20 @@ describe('how far ahead a page that is not looked at schedules', () => {
     for (let i = 0; i < 6000; i++) { now += 100; waited(); } // (ten minutes of prompt turns: forgotten)
     expect(waited()).toBe(1.5);
     clock.mockRestore();
+  });
+});
+
+describe('the sound effects', () => {
+  const KINDS = ['shoot', 'hit', 'pick', 'ui', 'boom', 'dig', 'bad', 'good', 'jump', 'zap', 'hop', 'alarm'];
+  it('are a track each of one song the studio could read', () => {
+    expect(SOUND_FX.tracks.map((t) => t.name).sort()).toEqual([...KINDS].sort());
+    expect(tidy(JSON.parse(JSON.stringify(SOUND_FX)))?.tracks.length).toBe(KINDS.length);
+  });
+  it('need nothing that has to be loaded first (no bit crusher, grains or radio), and sound at once', () => {
+    for (const t of SOUND_FX.tracks) {
+      const m = t.mix;
+      expect(m.bits >= 16 && m.down <= 1 && m.grain === 0 && m.hiss === 0 && m.crackle === 0 && m.whine === 0 && m.band === 0, t.name).toBe(true);
+      expect(t.rule.pat[0], t.name).toBeTruthy();
+    }
   });
 });

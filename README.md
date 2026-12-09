@@ -20,7 +20,7 @@ Every push to `main` runs the tests, builds the game and publishes it to GitHub 
 
 ## Controls
 
-The long lines of key instructions that used to cover the screen at the start of a flight, a landing or a fight are gone (the on-screen prompts and buttons still show their key, as in `E: DOCK`): the controls are in the help. `Esc` (or the small pause button in the HUD, which is what a touch screen uses) **pauses** the game wherever you are flying, landing, walking or fighting: everything stands still, and the pause screen has RESUME, SOUND on/off, MUSIC on/off, HELP and TIPS. The help is a few pages covering every screen, opens at the page for the screen you paused, and lists keys on a keyboard and gestures on a touch screen. TIPS shows a game tip at random, and another as often as you ask. Sound and music settings are kept between visits, apart from the saved game. Where a screen has a panel open, `Esc` closes that first.
+The long lines of key instructions that used to cover the screen at the start of a flight, a landing or a fight are gone (the on-screen prompts and buttons still show their key, as in `E: DOCK`): the controls are in the help. `Esc` (or the small pause button in the HUD, which is what a touch screen uses) **pauses** the game wherever you are flying, landing, walking or fighting: everything stands still, and the pause screen has RESUME, SOUND on/off, MUSIC on/off, SOUND FX new/old, HELP and TIPS. The help is a few pages covering every screen, opens at the page for the screen you paused, and lists keys on a keyboard and gestures on a touch screen. TIPS shows a game tip at random, and another as often as you ask. Sound and music settings are kept between visits, apart from the saved game. Where a screen has a panel open, `Esc` closes that first.
 
 | Where  | Keys |
 | ------ | ---- |
@@ -79,18 +79,26 @@ prices, a battle bar on two rows.
   loudspeaker), FADING (the station comes and goes, and the noise swells as it does) and SQUELCH (at 0 the noise
   never stops; turned up it is hushed while the track itself is silent, so a track that plays nothing audible can
   bring static in and out with the arrangement). Static and whistle mark a whole piece as "heard over a radio", so
-  they are on one track only, in two pieces only (LONG WAVE and DEAD SIGNAL). The bit crusher, the grains and the radio run in an audio
+  they are on one track of a piece at most, and written into two pieces only (LONG WAVE and DEAD SIGNAL; DEEP FIELD has them on its wind, as it was tuned in the studio). The bit crusher, the grains and the radio run in an audio
   worklet (`prepare`). In the game and the jukebox a strip is built from only the effects its track uses.
-- `src/core/songs.ts`, `src/core/songs2.ts`, `src/core/kit.ts` — the twenty-six songs that come with the game as
+- `src/core/sounds.ts`, `src/core/audio.ts` — the sound effects. They are made with the synthesizer the music is
+  made with, so that the two sound of a piece: each of the twelve (a shot, a hit, an explosion, the drill, a
+  pick-up, a button...) is a track with a voice, a rule and a mixer strip, and all of them are one "song" that is
+  never played as a song. A sound is one of its tracks played through once (`strike` in `synth.ts`), in one small
+  room, with the music's echo. What a rule leaves to chance (a pitch never quite the same, an explosion of two
+  or three bursts) keeps a sound heard many times a minute from being the same each time. The player of the
+  sounds is out of the sound output about eight seconds after the last one. The sounds the game had before (one
+  oscillator each) are kept: SOUND FX on the pause screen switches between NEW and OLD, and the choice is kept.
+- `src/core/songs.ts`, `src/core/songs2.ts`, `src/core/kit.ts` — the twenty-five songs that come with the game as
   that data, all balanced to about the same loudness, the library of ready-made sounds they are built from
   (`kit.ts`), and the player's own versions (`allSongs`: what the studio saves in the browser takes the place of
-  the song of the same name). `songs.ts` has the first sixteen; `songs2.ts` has two more for every scene, written
+  the song of the same name). `songs.ts` has the first sixteen; `songs2.ts` has more for every scene (two each, one for battle), written
   with the whole mixer in mind (every track in a room of its own choosing, and the crusher, tape, grains, chorus,
   auto-pan and radio as part of the sound).
   - Space, orbit and stations: DRIFT, DEEP FIELD, STARLANES, NEBULA, LONG WAVE (a tune coming through radio
     static), SLOW ORBIT (a figure of glass notes that circles the listener once with every chord).
   - Battle: RED ALERT (driving), DOGFIGHT (fast, arcade-like), IRON TIDE (a heavy march), LAST STAND (urgent, in
-    seven), BROADSIDE (torn bass, crushed lead, other ships calling), BOARDING PARTY (a pirate jig in six-eight).
+    seven), BROADSIDE (torn bass, crushed lead, other ships calling).
   - A peaceful planet: MEADOW, TIDEPOOLS, DUNE WALK, FIRST LIGHT, CLOUD GARDEN (a thumb piano in five), RIVER
     STONES (mallets that skip like stones, a burbling brook).
   - Dark or unknown ground: THE DEEP, OLD SECRETS, DEAD SIGNAL (a broken transmission on a dead world), ASH FALL

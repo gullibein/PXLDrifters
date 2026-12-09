@@ -233,13 +233,14 @@ export function pauseMode(start: View = 'menu', topic?: string): Mode {
       rect(0, 0, W, H, 'rgba(12,13,24,0.6)');
       ui.nav = true;
       if (v === 'menu') {
-        const w = Math.min(124, W - 12), h = 18 + 5 * 16 + 3, x = Math.floor((W - w) / 2), y = Math.max(2, Math.floor((H - h) / 2));
+        const w = Math.min(124, W - 12), h = 18 + 6 * 16 + 3, x = Math.floor((W - w) / 2), y = Math.max(2, Math.floor((H - h) / 2));
         panel(x, y, w, h, 'PAUSED');
         let by = y + 18;
         const item = (label: string, def = false) => { const hit = button(x + 8, by, w - 16, 13, label, { def }); by += 16; return hit; };
         if (item('RESUME', true)) back();
         if (item(audio.muted ? 'SOUND: OFF' : 'SOUND: ON')) { audio.muted = !audio.muted; saveSettings(); sfx('ui'); }
         if (item(audio.music ? 'MUSIC: ON' : 'MUSIC: OFF')) { audio.music = !audio.music; saveSettings(); sfx('ui'); }
+        if (item(audio.synth ? 'SOUND FX: NEW' : 'SOUND FX: OLD')) { audio.synth = !audio.synth; saveSettings(); sfx('good'); } // (the new ones are made with the music's synthesizer; this plays one to hear the difference)
         if (item('HELP')) { v = 'help'; page = -1; sfx('ui'); }
         if (item('TIPS')) { v = 'tips'; tip = nextTip(); sfx('ui'); }
       } else if (v === 'tips') {

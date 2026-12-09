@@ -1,4 +1,4 @@
-// More songs: two more for every scene of the game. Unlike the first sixteen (songs.ts), these were written with the
+// More songs for every scene of the game (two each; one for battle). Unlike the first sixteen (songs.ts), these were written with the
 // whole of the studio's mixer in mind: every track says which room it is in, and the bit crusher, the tape, the
 // grains, the chorus, the auto-pan and the radio are part of how the pieces are meant to sound.
 // (The bit crusher counts in fixed steps of loudness, so a quiet sound would fall through it: a track that is
@@ -33,17 +33,6 @@ const BROADSIDE_TUNE: Note[][] = [
   [[0, 4, 3], [3, 3, 3], [6, 4, 2], [8, 5, 8], [16, 4, 4], [20, 3, 4], [24, 2, 8]],
   [[0, 2, 6], [6, 3, 2], [8, 4, 6], [14, 5, 2], [16, 4, 12], [28, 3, 4]],
   [[0, 5, 4], [4, 4, 4], [8, 3, 4], [12, 2, 4], [16, 3, 3], [19, 4, 3], [22, 5, 10]],
-];
-// a jig: two bars of six to every chord
-const BOARDING_TUNE: Note[][] = [
-  [[0, 69, 2], [2, 71, 1], [3, 72, 2], [5, 74, 1], [6, 76, 3], [9, 81, 3], [12, 79, 2], [14, 76, 1], [15, 74, 2], [17, 72, 1], [18, 76, 6]],
-  [[0, 74, 2], [2, 71, 1], [3, 67, 2], [5, 71, 1], [6, 74, 3], [9, 79, 3], [12, 76, 2], [14, 74, 1], [15, 71, 2], [17, 69, 1], [18, 71, 6]],
-  [[0, 72, 2], [2, 76, 1], [3, 81, 2], [5, 76, 1], [6, 72, 3], [9, 76, 3], [12, 81, 3], [15, 79, 3], [18, 76, 6]],
-  [[0, 71, 2], [2, 76, 1], [3, 79, 2], [5, 76, 1], [6, 71, 3], [9, 76, 3], [12, 74, 2], [14, 71, 1], [15, 67, 2], [17, 71, 1], [18, 64, 6]],
-  [[0, 69, 2], [2, 72, 1], [3, 77, 2], [5, 72, 1], [6, 81, 3], [9, 77, 3], [12, 76, 2], [14, 77, 1], [15, 79, 2], [17, 77, 1], [18, 72, 6]],
-  [[0, 79, 3], [3, 76, 3], [6, 72, 2], [8, 74, 1], [9, 76, 3], [12, 79, 2], [14, 76, 1], [15, 72, 2], [17, 76, 1], [18, 79, 6]],
-  [[0, 77, 2], [2, 76, 1], [3, 74, 2], [5, 69, 1], [6, 74, 3], [9, 77, 3], [12, 81, 3], [15, 79, 2], [17, 77, 1], [18, 74, 6]],
-  [[0, 76, 2], [2, 80, 1], [3, 83, 2], [5, 80, 1], [6, 76, 3], [9, 71, 3], [12, 76, 2], [14, 74, 1], [15, 71, 2], [17, 68, 1], [18, 76, 6]],
 ];
 const CLOUD_TUNE: Note[][] = [
   [[0, 4, 5], [5, 3, 3], [8, 2, 2], [10, 3, 8]],
@@ -161,35 +150,6 @@ export const MORE: Song[] = (() => {
         // the other ships, over a small loudspeaker
         T('RADIO CHATTER', 'c', beep(), rule({ mode: 'random', pat: 'x.x..xx.x...x.x.', chance: 0.6, from: 3, to: 5, gate: 0.5, vel: 0.035 }), strip({ vol: 2, pan: -0.5, fType: 'bandpass', cut: 1300, q: 1.2 })),
         T('TOM FILL', 'f', S.tom(), drum({ pat: P(32, [24, 26, 28, 29, 30, 31]), note: 50, offs: [0, -2, -4, -5, -7, -9], vel: 0.16 }), strip({ reverb: 0.15, ...BAY })),
-      ],
-    }));
-  }
-  {
-    const DECK = room(0.35, 1.8, 0.35, 0.008, 160, 0.4), SEA = room(0.8, 3.2, 0.4, 0.02, 100, 0.2);
-    list.push(piece({
-      name: 'BOARDING PARTY', group: 'battle', about: 'Pirates alongside: a swaggering jig in six-eight, stamping and clapping, a fiddle torn up by overdrive, a squeezebox and the cannon.',
-      step: 0.135, steps: 24, gain: 1, echo: [3, 0.28],
-      plan: ['kb', 'kbh', 'kbha', 'kbhas', 'kbhasl', 'kbhasl', 'kbhaslx', 'kbhaslxc', 'kh', 'kbhs', 'kbhasl', 'kbhaslx', 'kbhaslc', 'kbhaslx', 'kbhasxc', 'ksc'],
-      chords: [
-        C(45, [57, 60, 64], [64, 69, 72, 76, 79, 81]), // A minor
-        C(43, [55, 59, 62], [62, 67, 71, 74, 79, 83]), // G
-        C(45, [57, 60, 64], [64, 69, 72, 76, 81, 84]), // A minor
-        C(40, [52, 55, 59], [64, 67, 71, 76, 79, 83]), // E minor
-        C(41, [53, 57, 60], [65, 69, 72, 77, 81, 84]), // F
-        C(48, [55, 60, 64], [64, 67, 72, 76, 79, 84]), // C
-        C(38, [53, 57, 62], [62, 65, 69, 74, 77, 81]), // D minor
-        C(40, [56, 59, 64], [64, 68, 71, 76, 80, 83]), // E
-      ],
-      parts: [
-        T('CHORDS', '*', S.pad('square', 6, 0.2, 0.6), wholeChord(24, { mode: 'chord', seq: [], vel: 0.022 }), pad(1700, 500, { smooth: 0, reverb: 0.15, ...DECK })),
-        T('STAMP', 'k', S.kick(), drum({ pat: 'x.....x..o..', note: KICK, vel: 0.3, lo: 0.7 }), strip({ drive: 0.1 })),
-        T('CLAP', 's', S.snare(), drum({ pat: '...x.....x..', note: SNARE, vel: 0.3 }), strip({ reverb: 0.2, ...DECK, drive: 0.15 })),
-        T('SHAKER', 'h', S.tick(0.09, 5000), drum({ pat: 'x.ox.o', vel: 0.04, lo: 0.6 }), strip({ reverb: 0.08, ...DECK, bits: 8, down: 2, spin: 0.4, spinRate: 1.2 })),
-        T('BASS', 'b', S.thump(), rule({ mode: 'bass', pat: 'x..x.ox..x.o', offs: [0, 0, 7, 0, 12, 7], vel: 0.13, lo: 0.75 }), strip({ drive: 0.35 })),
-        T('SQUEEZEBOX', 'a', voice({ oscs: [o('square', 0.6), o('sawtooth', 0.5, 12)], spread: 7, fType: 'lowpass', cut: 2200, a: 0.02, s: 1, r: 0.08, lfoRate: 6, trem: 0.15 }), rule({ mode: 'chord', seq: [], pat: '..x..x', gate: 0.8, shift: 12, vel: 0.028 }), strip({ pan: -0.25, reverb: 0.15, ...DECK, chorus: 0.5 })),
-        T('FIDDLE', 'l', voice({ ...S.lead('sawtooth', 3200), a: 0.03, r: 0.1 }), rule({ mode: 'tune', gate: 0.85, vel: 0.06, tunes: BOARDING_TUNE }), strip({ pan: 0.2, echo: 0.5, reverb: 0.15, ...DECK, drive: 0.3, chorus: 0.3, flutter: 6 })),
-        T('BRASS SHOUT', 'x', S.brass(), rule({ mode: 'chord', seq: [], pat: P(24, [0, 9]), len: [5, 2], shift: 12, vel: 0.05 }), strip({ reverb: 0.2, ...DECK })),
-        T('CANNON', 'c', voice({ oscs: [o('sine')], noise: 1.2, nType: 'lowpass', nFreq: 300, a: 0.004, d: 1.6, pFrom: 2.5, pTo: 0.6, pTime: 0.3 }), drum({ pat: P(24, [0]), chance: 0.8, note: 33, vel: 0.3 }), strip({ reverb: 0.35, ...SEA, drive: 0.6 })),
       ],
     }));
   }

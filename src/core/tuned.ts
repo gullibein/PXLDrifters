@@ -16,11 +16,13 @@ export const TUNED: Record<string, Tuned> = {
   'DEEP FIELD': {
     tracks: {
       'CHORDS': {voice: {oscs: [{wave: 'sine', semi: 0, cents: 0, level: 0.5}]}, mix: {dry: 0.885, drive: 0.052, bits: 8.235, wow: 2.234, flutter: 2.235, chorus: 0.202, grain: 0.259, size: 0.0104, spray: 0.891, pitch: 2}},
+      'BASS': {voice: {spread: 12}, rule: {vel: 0.05}, mix: {chorus: 0.376}},
       'SONAR PING': {voice: {a: 0.0123}, mix: {vol: 0.9, reverb: 0.996, fType: 'lowpass', q: 0.318, smooth: 2.315, wow: 3.456, flutter: 1.797, chorus: 0.16, grain: 0.099, size: 0.0118, spray: 0.007}},
       'SECOND PING': {voice: {a: 0.0123}, mix: {vol: 0.9, echo: 0.859, reverb: 0.996, fType: 'lowpass', smooth: 0.791, wow: 6.326, flutter: 1.728, chorus: 0.071, grain: 0.155, spray: 0.12}},
       'FAR CALL': {mix: {vol: 1.02}},
       'BELLS': {mix: {vol: 0.64, reverb: 0.627}},
-      'WIND': {mix: {vol: 0.68, drive: 0.008, grain: 0.088, size: 0.0177}},
+      'HIGH AIR': {rule: {vel: 0.0846}, mix: {vol: 1.16}},
+      'WIND': {mix: {vol: 1.41, drive: 0.008, grain: 0.088, size: 0.0177, hiss: 0.312, crackle: 0.624, whine: 0.159}},
     },
   },
   'STARLANES': {
@@ -31,7 +33,19 @@ export const TUNED: Record<string, Tuned> = {
   },
   'NEBULA': {
     tracks: {
+      'STRINGS': {mix: {wow: 2.998, flutter: 8.979, chorus: 0.388}},
       'GLASS BELLS': {voice: {a: 0.03}, mix: {dry: 0.727, fType: 'lowpass', cut: 3027, smooth: 1.365, flutter: 8.978}},
+      'WIND': {rule: {vel: 0.2504}, mix: {vol: 1.11, size: 0.0185, spray: 0.699, pitch: 1}},
+    },
+  },
+  'RED ALERT': {
+    tracks: {
+      'SNARE': {rule: {pat: '....x.......x..o.o...ox.....x.o.'}},
+    },
+  },
+  'DOGFIGHT': {
+    tracks: {
+      'TUNE': {voice: {a: 0.0647, r: 0.0845}, mix: {vol: 0.882, drive: 0.238, bits: 8, down: 2, flutter: 1.499, chorus: 0.106}},
     },
   },
   'IRON TIDE': {
@@ -42,6 +56,8 @@ export const TUNED: Record<string, Tuned> = {
   'LAST STAND': {
     order: ['CHORDS', 'SAWING STRINGS', 'KICK', 'SNARE', 'SNARE 2', 'HATS', 'BASS', 'SHAKING VIOLINS', 'SECOND VIOLINS', 'TUNE', 'BRASS STABS'],
     tracks: {
+      'CHORDS': {voice: {spread: 10}, mix: {drive: 0.04, bits: 6.735, wow: 1.297, flutter: 5.532, chorus: 0.259, spin: 0.147, grain: 0.041, size: 0.01}},
+      'KICK': {voice: {spread: 6}, mix: {reverb: 0.233}},
       'SNARE': {arr: '....x.x...x.x.x.', rule: {pat: '....x......x.....x......ox..'}},
       'SNARE 2': {arr: '.....x.x...x.x..', voice: {oscs: [{wave: 'triangle', semi: 0, cents: 0, level: 0.5}], noise: 1, nType: 'bandpass', nFreq: 1900, a: 0.002, d: 0.16}, rule: {mode: 'note', pat: '....x......x.........x......', vel: 0.32, note: 54}, mix: {reverb: 0.029, room: 0.2, decay: 2.08}},
       'TUNE': {voice: {noise: 0.143, nFreq: 2163}, mix: {vol: 1.519, fType: 'bandpass', drive: 0.053, bits: 9.382, grain: 0.629, size: 0.0749}},
@@ -86,6 +102,26 @@ export const TUNED: Record<string, Tuned> = {
     tracks: {
       'KICK': {mix: {reverb: 0.022}},
       'HATS': {mix: {echo: 0.063, reverb: 0.093}},
+    },
+  },
+  'LONG WAVE': {
+    tracks: {
+      'BETWEEN STATIONS': {mix: {reverb: 0.465, decay: 8.063, hiss: 0.268, whine: 0.217}},
+      'GLITTER': {mix: {vol: 0.76, spinRate: 0.123}},
+    },
+  },
+  'SLOW ORBIT': {
+    tracks: {
+      'CHORDS': {mix: {wow: 4.019, grain: 0.106, size: 0.0148, spray: 0.583}},
+      'BASS': {mix: {chorus: 0.435, size: 0.0433}},
+      'TURNING FIGURE': {mix: {wow: 5.832, flutter: 7.5, chorus: 0.288}},
+    },
+  },
+  'BROADSIDE': {
+    tracks: {
+      'POWER CHORDS': {rule: {pat: 'x.....x...x.....', len: [4, 2, 3]}, mix: {cut: 2601, flutter: 2.721}},
+      'CRUSHED LEAD': {mix: {flutter: 12.109}},
+      'RADIO CHATTER': {arr: '.....x..x.xx.x.x', rule: {pat: 'xox..xx.x.o.x.x.', chance: 0.614}},
     },
   },
 };

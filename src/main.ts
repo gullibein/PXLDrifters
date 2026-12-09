@@ -9,6 +9,8 @@ import { orbitBody, ambush } from './modes/space';
 import { push } from './game';
 import { pauseMode } from './modes/pause';
 import { musicFrame, musicNow, musicTurn } from './core/music';
+import { soundsFrame, classic, sfx } from './core/audio';
+import { SOUND_FX, type Sfx } from './core/sounds';
 game.dbg.music = musicNow; game.dbg.musicTurn = musicTurn;
 import { makeMusic, patience, prepare, type Song } from './core/synth';
 import { SONGS } from './core/songs';
@@ -31,7 +33,7 @@ function frame(now: number) {
   if (pressed('Escape') && top.canPause?.()) push(pauseMode());
   else top.update(dt);
   // the music belongs to the topmost screen that names one (panels and dialogs leave it to the screen they cover)
-  { let i = game.stack.length - 1; while (i > 0 && game.stack[i].music === undefined) i--; scene = game.stack[i].music; frameAt = performance.now(); musicFrame(scene); }
+  { let i = game.stack.length - 1; while (i > 0 && game.stack[i].music === undefined) i--; scene = game.stack[i].music; frameAt = performance.now(); musicFrame(scene); soundsFrame(); }
   // draw from the lowest mode still visible beneath the overlays
   let from = game.stack.length - 1;
   while (from > 0 && game.stack[from].overlay) from--;
@@ -103,6 +105,17 @@ game.dbg.musicTest = async (seconds: number, piece: number | Song = 0) => {
     out.push({ t: s, peak: +peak.toFixed(3), rms: +Math.sqrt(sum / n).toFixed(4) });
   }
   return { out, pcm: [a, b] };
+};
+game.dbg.sfx = sfx; game.dbg.soundFx = SOUND_FX;
+// (play-tests: one sound effect rendered off line, as the synthesizer makes it or as the game had it before)
+game.dbg.sfxTest = async (kind: Sfx, synth = true, seconds = 2, times = 1, gap = 0.11) => {
+  const ctx = new OfflineAudioContext(2, 44100 * seconds, 44100);
+  const tr = SOUND_FX.tracks.find((t) => t.name === kind)!;
+  const m = synth ? makeMusic(ctx, ctx.destination, SOUND_FX) : null;
+  for (let i = 1; i < times; i++) void ctx.suspend(Math.ceil(i * gap * 44100 / 128) * 128 / 44100).then(() => { if (m) m.strike(tr); else classic(ctx, kind); void ctx.resume(); });
+  if (m) m.strike(tr); else classic(ctx, kind);
+  const buf = await ctx.startRendering();
+  return [buf.getChannelData(0), buf.getChannelData(1)];
 };
 game.dbg.orbit = orbitBody; // (play-tests: put the ship straight into orbit)
 (window as unknown as Record<string, unknown>).__game = game;

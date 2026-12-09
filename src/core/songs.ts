@@ -548,12 +548,15 @@ export function forgetSong(name: string) {
 }
 /** a fresh copy of a song that comes with the game */
 export const builtIn = (name: string): Song | null => { const s = SONGS.find((x) => x.name === name); return s ? copy(s) : null; };
+/** songs that came with the game once and were taken out of it: a version of one kept in a browser is not shown as a song of the player's own making */
+const DROPPED = ['BOARDING PARTY'];
 /**
  * Every song there is to play: the ones that come with the game, each in the player's own version where one has
  * been saved in the studio, and after them any songs the player has made under a new name.
  */
 export function allSongs(): Song[] {
   const mine = savedSongs();
+  for (const k of DROPPED) delete mine[k];
   const list = SONGS.map((s) => mine[s.name] ?? copy(s));
   for (const k of Object.keys(mine)) if (!SONGS.some((s) => s.name === k)) list.push(mine[k]);
   return list;

@@ -941,6 +941,20 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
       sound(tr.voice, s.input, hz(m), now + 0.01, 0.6, tr.rule.vel, null, 0);
       if (!on) { master.gain.setTargetAtTime(0, now + 15, 1); restAt = now + 20; }
     },
+    /**
+     * (the game's sound effects) A track's rule played through once, from now: one chord of it, with its sound, its
+     * strip and its room. As with a key of the keyboard, the way out opens for it and closes when it has rung out
+     * (call frame(now, false) now and then for that).
+     */
+    strike(tr: Track) {
+      if (!strips.get(tr)) return;
+      const now = ctx.currentTime;
+      wake();
+      master.gain.cancelScheduledValues(now); master.gain.setValueAtTime(VOL * song.gain, now);
+      for (let k = 0; k < song.steps; k++) playTrack(tr, 0, k, now + 0.004 + k * song.step);
+      const rung = song.step * song.steps + 5; // (the phrase, and its echo and room after it)
+      if (!on) { master.gain.setTargetAtTime(0, now + rung, 0.3); restAt = now + rung + 2; }
+    },
     /** A key goes down (the same, held): the note sounds until what this gives back is called. A struck sound dies away by itself. */
     press(tr: Track, m: number): () => void {
       const s = strips.get(tr), now = ctx.currentTime;
