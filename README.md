@@ -112,7 +112,8 @@ prices, a battle bar on two rows.
   first echoes and the first second and a half of the wash are worked out, and the rest of its dying away is that
   wash heard again and again, each time as much quieter and duller as the room would have become); the song's tempo, echo and chords. SAVE keeps the song in the browser (the game
   and the jukebox on the same site then play that version), EXPORT and IMPORT move songs as files (EXPORT ALL writes every song into one file as it is now, and IMPORT of that file takes them all in), BACK TO
-  ORIGINAL throws the changes to the open song away, and GAME'S MUSIC throws away every kept version of the
+  ORIGINAL throws the changes to the open song away, UNDO and REDO (also Ctrl+Z, Ctrl+Shift+Z) take a change back
+  or bring it again while the music plays on from where it is, as if the knob had been turned back by hand, and GAME'S MUSIC throws away every kept version of the
   game's songs at once, so that the studio (and the game and jukebox in that browser) has the music as the game
   plays it now; songs made under a name of one's own stay. A song saved under a new name is added to the jukebox's list.
   PLAY ALL goes through every song in turn, five minutes each, as the jukebox does (a song with changes that are

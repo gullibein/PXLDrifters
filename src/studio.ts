@@ -205,8 +205,28 @@ function load(s: Song, fresh: boolean) {
   swap(!fresh);
   drawAll();
 }
-function undo() { if (past.length < 2) return; future.push(past.pop()!); dirty = true; load(JSON.parse(past[past.length - 1]), false); }
-function redo() { const j = future.pop(); if (!j) return; past.push(j); dirty = true; load(JSON.parse(j), false); }
+/**
+ * A step back, or forward again: the song becomes what it was then, without the music stopping. What is playing is
+ * this very song and these very tracks, so they are kept and only filled in again: it is heard as if every knob had
+ * been turned back by hand. (A track is found again by its name, or failing that by its place in the list.)
+ */
+function restore(j: string) {
+  const then = JSON.parse(j) as Song, old = song.tracks, used = new Set<Track>();
+  const kept: (Track | undefined)[] = then.tracks.map((t, i) => {
+    const m = old[i] && old[i].name === t.name && !used.has(old[i]) ? old[i] : old.find((o) => o.name === t.name && !used.has(o));
+    if (m) used.add(m);
+    return m;
+  });
+  then.tracks.forEach((_, i) => { if (!kept[i] && old[i] && !used.has(old[i])) { kept[i] = old[i]; used.add(old[i]); } });
+  const fill = (into: object, from: object) => { for (const k of Object.keys(into)) delete (into as Record<string, unknown>)[k]; return Object.assign(into, from); };
+  const tracks = then.tracks.map((t, i) => (kept[i] ? fill(kept[i]!, t) as Track : t));
+  fill(song, { ...then, tracks });
+  sel = clamp(sel, 0, Math.max(0, song.tracks.length - 1));
+  dirty = true; needApply = true;
+  drawAll();
+}
+function undo() { if (past.length < 2) return; future.push(past.pop()!); restore(past[past.length - 1]); }
+function redo() { const j = future.pop(); if (!j) return; past.push(j); restore(j); }
 
 // ---------------------------------------------------------------- controls
 interface K {
