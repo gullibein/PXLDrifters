@@ -7,9 +7,9 @@ import { pickPiece } from '../src/core/music';
 
 describe('the songs that come with the game', () => {
   it('are sixteen, with different names, four of them for space', () => {
-    expect(SONGS.length).toBe(25);
-    expect(new Set(SONGS.map((s) => s.name)).size).toBe(25);
-    expect(SONGS.filter((s) => s.group === 'space').map((s) => s.name)).toEqual(['DRIFT', 'DEEP FIELD', 'STARLANES', 'NEBULA', 'LONG WAVE', 'SLOW ORBIT']);
+    expect(SONGS.length).toBe(27);
+    expect(new Set(SONGS.map((s) => s.name)).size).toBe(27);
+    expect(SONGS.filter((s) => s.group === 'space').map((s) => s.name)).toEqual(['DRIFT', 'DEEP FIELD', 'STARLANES', 'NEBULA', 'LONG WAVE', 'SLOW ORBIT', 'NIGHT WATCH', 'STARDUST']);
   });
   it('have an arrangement square for every part, and rules the engine can read', () => {
     for (const s of SONGS) {
@@ -128,6 +128,25 @@ describe('the radio', () => {
   it('is written into two pieces only (a piece tuned in the studio may have been given it there)', () => {
     const n = noisy(WRITTEN);
     expect(WRITTEN.filter((_, i) => n[i]).map((s) => s.name)).toEqual(['LONG WAVE', 'DEAD SIGNAL']);
+  });
+});
+
+describe('the record', () => {
+  const worn = (s: Song) => s.tracks.filter((t) => t.mix.dust > 0 || t.mix.pops > 0 || t.mix.rumble > 0);
+  it('crackles under two pieces only, on one track of each, from the first chord to the last', () => {
+    expect(SONGS.filter((s) => worn(s).length).map((s) => s.name)).toEqual(['NIGHT WATCH', 'STARDUST']);
+    for (const s of SONGS) {
+      expect(worn(s).length, s.name).toBeLessThanOrEqual(1);
+      for (const t of worn(s)) { expect(t.arr, s.name).toBe('x'.repeat(s.sections)); expect(t.mix.squelch).toBe(0); }
+    }
+  });
+  it('is played with a beat that leans back: every track of the beat as late as the others', () => {
+    for (const name of ['NIGHT WATCH', 'STARDUST']) {
+      const s = SONGS.find((x) => x.name === name)!, swung = new Set(s.tracks.map((t) => t.rule.swing).filter((v) => v > 0));
+      expect(swung.size, name).toBe(1);
+      expect(s.steps % 2, name).toBe(0); // (an odd count of steps would turn the swing round with every chord)
+    }
+    for (const s of SONGS) if (!['NIGHT WATCH', 'STARDUST'].includes(s.name)) for (const t of s.tracks) expect(t.rule.swing, s.name).toBe(0);
   });
 });
 

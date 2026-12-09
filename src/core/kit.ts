@@ -10,12 +10,12 @@ export const voice = (v: Partial<Voice> = {}): Voice => ({
 });
 export const rule = (r: Partial<Rule> = {}): Rule => ({
   mode: 'seq', pat: 'x', chance: 1, chanceLo: r.chance ?? 1, vel: 0.05, hi: 1, lo: 0.55, seq: [0], offs: [], stack: [], climb: 0, from: 0, to: 5,
-  walk: [-2, -1, 1, 1, 2], home: [], note: 60, tunes: [], shift: 0, len: [1], gate: 1, loose: 0, pan: 'none', width: 0, panRate: 0.5,
+  walk: [-2, -1, 1, 1, 2], home: [], note: 60, tunes: [], shift: 0, len: [1], gate: 1, loose: 0, swing: 0, pan: 'none', width: 0, panRate: 0.5,
   fadeFrom: 1, fadeSteps: 0, again: 0, againShift: 1, againAfter: 1.5, againLevel: 0.7, burst: [1, 1], burstGap: 0.09, burstJitter: 0, slide: [], ...r,
 });
 export const strip = (m: Partial<Strip> = {}): Strip => ({
   vol: 1, pan: 0, dry: 1, echo: 0, reverb: 0, room: 0.4, decay: 3, pre: 0, damp: 0.2, lowCut: 20, wide: 1, early: 0.3, fType: 'none', cut: 1000, q: 0.7, sweep: 0, rate: 0.027, smooth: 0,
-  drive: 0, bits: 16, down: 1, wow: 0, flutter: 0, chorus: 0, spin: 0, spinRate: 0.3, grain: 0, size: 0.12, spray: 0.3, pitch: 0, hiss: 0, crackle: 0, whine: 0, band: 0, drift: 0, squelch: 0, ...m,
+  drive: 0, bits: 16, down: 1, wow: 0, flutter: 0, chorus: 0, spin: 0, spinRate: 0.3, grain: 0, size: 0.12, spray: 0.3, pitch: 0, hiss: 0, crackle: 0, whine: 0, band: 0, drift: 0, squelch: 0, dust: 0, pops: 0, rumble: 0, ...m,
 });
 
 // ---------------------------------------------------------------- the sounds
@@ -42,7 +42,15 @@ export const S = {
   thump: () => voice({ oscs: [o('sawtooth'), o('sine')], fType: 'lowpass', cut: 220, q: 1, fEnv: 3.18, fDec: 0.3, d: 0.45 }),
   /** a hard buzzing bass note, held as long as asked */
   growl: (cut = 800) => voice({ oscs: [o('sawtooth', 1, 0, -7), o('square', 0.5, 0, 6), o('sine', 0.4)], fType: 'lowpass', cut, q: 3, fEnv: 3.5, fDec: 0.1, s: 1, r: 0.05 }),
+  /** an electric piano: a round note that barks a little as it is struck, and wavers slowly as it dies */
+  keys: (decay = 2.6) => voice({ oscs: [o('sine'), o('sine', 0.28, 12), o('triangle', 0.14)], fType: 'lowpass', cut: 1500, q: 0.8, fEnv: 2.4, fDec: 0.22, a: 0.006, d: decay, lfoRate: 4.3, trem: 0.14 }),
   kick: () => voice({ oscs: [o('sine')], a: 0.003, d: 0.32, pFrom: 3.2, pTime: 0.09 }),
+  /** a kick with less of a click and more of a thud, as off an old record */
+  dustyKick: () => voice({ oscs: [o('sine'), o('triangle', 0.2)], a: 0.004, d: 0.4, pFrom: 2.3, pTime: 0.07 }),
+  /** a stick on the rim of a drum: a short woody click */
+  rim: () => voice({ oscs: [o('triangle', 0.7), o('sine', 0.4, 19)], noise: 0.6, nType: 'bandpass', nFreq: 3200, nQ: 1.2, a: 0.001, d: 0.05 }),
+  /** a snare played with a brush: soft, with more hiss than drum */
+  brush: () => voice({ oscs: [o('triangle', 0.3)], noise: 1, nType: 'bandpass', nFreq: 1500, nQ: 0.8, a: 0.004, d: 0.2 }),
   snare: () => voice({ oscs: [o('triangle', 0.5)], noise: 1, nType: 'bandpass', nFreq: 1900, nQ: 0.7, a: 0.002, d: 0.16 }),
   tom: () => voice({ oscs: [o('sine')], a: 0.003, d: 0.36, pFrom: 1.6, pTime: 0.05 }),
   /** the lightest tap (longer and duller, a shaker) */
@@ -63,7 +71,8 @@ export const SOUNDS: [string, () => Voice][] = [
   ['BELL', () => S.bell()], ['GLASS BELL', () => S.bell(5, 3.01, 0.16)], ['THUMB PIANO', () => S.bell(0.9, 4, 0.15)], ['MUSIC BOX', () => S.bell(1.6, 3, 0.3)], ['GONG', () => S.bell(7, 2.76, 0.5)],
   ['SONAR PING', S.ping], ['FAR CALL', () => S.glide(7)], ['VOICE', () => S.lead()], ['SAW LEAD', () => S.lead('sawtooth', 2600)], ['SQUARE LEAD', () => S.lead('square', 2600)],
   ['FLUTE', S.flute], ['BRASS', S.brass], ['SHAKING STRINGS', () => S.trem()], ['ROUND BASS', S.thump], ['GROWL BASS', () => S.growl()],
-  ['KICK', S.kick], ['SNARE', S.snare], ['TOM', S.tom], ['HAT', () => S.tick()], ['SHAKER', () => S.tick(0.11, 4500)],
+  ['ELECTRIC PIANO', () => S.keys()],
+  ['KICK', S.kick], ['DUSTY KICK', S.dustyKick], ['SNARE', S.snare], ['BRUSH SNARE', S.brush], ['RIM CLICK', S.rim], ['TOM', S.tom], ['HAT', () => S.tick()], ['SHAKER', () => S.tick(0.11, 4500)],
   ['SHIMMER', () => S.air(5200, 2)], ['SEA', () => S.air(1800, 2.7)], ['RUMBLE', () => S.rumble(2.9, 4.3)], ['CHIRP', S.chirp], ['WATER DROP', S.drip], ['WIND', S.wind],
 ];
 

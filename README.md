@@ -71,15 +71,21 @@ prices, a battle bar on two rows.
   (dialogs, star map, the Ship Control Panel) and `pause` (the pause screen, the help and the tips).
 - `src/core/synth.ts` — the music engine: a small synthesizer and step sequencer on WebAudio (no sound files). A
   song is plain data: a tempo, a round of chords and a list of tracks, each with a **voice** (oscillators, noise,
-  envelopes, filter, pitch bend, waver), a **rule** (a rhythm, chances, and a way of picking notes from the chord)
+  envelopes, filter, pitch bend, waver), a **rule** (a rhythm, chances, and a way of picking notes from the chord;
+  its SWING makes every second step fall late, for a shuffled beat that leans back)
   and a **mixer strip** (filter with a slow sweep, drive, bit crusher, tape wow and flutter, chorus, grains, a
-  radio, pan and auto-pan, level, and how much goes to the song's echo and reverb). The **radio** makes a track
+  radio, a record, pan and auto-pan, level, and how much goes to the song's echo and reverb). The **radio** makes a track
   sound as an old receiver picks it up: STATIC (a rushing noise that is never even; right up, about as loud as a note of a tune), CRACKLE (pops and clicks),
   WHISTLE (the thin, wandering tone of a set a little off the station), SPEAKER (the narrow sound of a small
   loudspeaker), FADING (the station comes and goes, and the noise swells as it does) and SQUELCH (at 0 the noise
   never stops; turned up it is hushed while the track itself is silent, so a track that plays nothing audible can
   bring static in and out with the arrangement). Static and whistle mark a whole piece as "heard over a radio", so
-  they are on one track of a piece at most, and written into two pieces only (LONG WAVE and DEAD SIGNAL; DEEP FIELD has them on its wind, as it was tuned in the studio). The bit crusher, the grains and the radio run in an audio
+  they are on one track of a piece at most, and written into two pieces only (LONG WAVE and DEAD SIGNAL; DEEP FIELD has them on its wind, as it was tuned in the studio). The **record** makes a track
+  sound as played off worn vinyl: CRACKLE (the fine steady crackle of the groove, with a little hiss under it),
+  POPS (louder clicks now and then, and scratches that come round again with every turn of the record, once in
+  1.8 seconds) and RUMBLE (the low rumble of the turntable). Its ticks fall anywhere between left and right, it goes
+  on while the track is silent (unless the radio's squelch is turned up), and like the radio it is on one track of
+  a piece at most: NIGHT WATCH and STARDUST each have a RECORD track that plays nothing else. The bit crusher, the grains, the radio and the record run in an audio
   worklet (`prepare`). In the game and the jukebox a strip is built from only the effects its track uses.
 - `src/core/sounds.ts`, `src/core/audio.ts` — the sound effects. They are made with the synthesizer the music is
   made with, so that the two sound of a piece: each of the twelve (a shot, a hit, an explosion, the drill, a
@@ -89,14 +95,17 @@ prices, a battle bar on two rows.
   or three bursts) keeps a sound heard many times a minute from being the same each time. The player of the
   sounds is out of the sound output about eight seconds after the last one. The sounds the game had before (one
   oscillator each) are kept: SOUND FX on the pause screen switches between NEW and OLD, and the choice is kept.
-- `src/core/songs.ts`, `src/core/songs2.ts`, `src/core/kit.ts` — the twenty-five songs that come with the game as
+- `src/core/songs.ts`, `src/core/songs2.ts`, `src/core/kit.ts` — the twenty-seven songs that come with the game as
   that data, all balanced to about the same loudness, the library of ready-made sounds they are built from
   (`kit.ts`), and the player's own versions (`allSongs`: what the studio saves in the browser takes the place of
-  the song of the same name). `songs.ts` has the first sixteen; `songs2.ts` has more for every scene (two each, one for battle), written
+  the song of the same name). `songs.ts` has the first sixteen; `songs2.ts` has more for every scene (two each, one for battle, and two more for space), written
   with the whole mixer in mind (every track in a room of its own choosing, and the crusher, tape, grains, chorus,
   auto-pan and radio as part of the sound).
   - Space, orbit and stations: DRIFT, DEEP FIELD, STARLANES, NEBULA, LONG WAVE (a tune coming through radio
-    static), SLOW ORBIT (a figure of glass notes that circles the listener once with every chord).
+    static), SLOW ORBIT (a figure of glass notes that circles the listener once with every chord), and two
+    as off an old record, with a swung beat, worn-down sounds and vinyl crackle under them: NIGHT WATCH (electric
+    piano chords, a lazy beat, a thin far tune) and STARDUST (a glass figure, a slow half-time beat, a choir off
+    a tired tape, bells that answer each other).
   - Battle: RED ALERT (driving), DOGFIGHT (fast, arcade-like), IRON TIDE (a heavy march), LAST STAND (urgent, in
     seven), BROADSIDE (torn bass, crushed lead, other ships calling).
   - A peaceful planet: MEADOW, TIDEPOOLS, DUNE WALK, FIRST LIGHT, CLOUD GARDEN (a thumb piano in five), RIVER

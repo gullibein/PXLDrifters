@@ -771,9 +771,15 @@ function effectsPanel(tr: Track): HTMLElement {
         knob('Whistle', m, 'whine', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'The thin whistle of a set that is a little off the station, wandering in pitch' }),
         knob('Speaker', m, 'band', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'Squeezes the track into the narrow sound of a small loudspeaker: no lows, no highs' }),
         knob('Fading', m, 'drift', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'The station comes and goes: the track fades now and then, and the noise swells as it does' }),
-        knob('Squelch', m, 'squelch', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'At 0% the noise never stops. Turned up, it is hushed whenever the track itself is silent' }),
+        knob('Squelch', m, 'squelch', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'At 0% the noise of the radio and of the record never stops. Turned up, it is hushed whenever the track itself is silent' }),
       )),
-    noWorklet && note('This browser will not run BITS, KEEP, GRAINS and RADIO: they are left out here.'),
+    group('RECORD',
+      row(
+        knob('Crackle', m, 'dust', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'The fine crackle of a worn record, with a little hiss of the groove under it. It goes on while the track is silent, unless the radio\'s Squelch is turned up' }),
+        knob('Pops', m, 'pops', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'Louder clicks now and then, and scratches that come round again with every turn of the record' }),
+        knob('Rumble', m, 'rumble', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'The low rumble of the turntable' }),
+      )),
+    noWorklet && note('This browser will not run BITS, KEEP, GRAINS, RADIO and RECORD: they are left out here.'),
   );
 }
 function tuneLine(line: Note[]): string { return line.map((n) => n[0] + ' ' + (n[1] < 24 ? 'n' + (n[1] + 1) : noteName(n[1])) + ' ' + n[2]).join(', '); }
@@ -887,6 +893,7 @@ function rulePanel(tr: Track): HTMLElement {
     row(
       knob('Gate', r, 'gate', { min: 0.05, max: 1, dp: 2, def: 1, show: PCT, hint: 'How much of the length of each note is sounded. Less than 100% leaves a gap before the next note' }),
       knob('Loose', r, 'loose', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'Each note may fall behind its step by up to this much of a step: loose, like rain' }),
+      knob('Swing', r, 'swing', { min: 0, max: 0.75, dp: 2, def: 0, show: PCT, hint: 'Every second step falls this much of a step late: the lazy lilt of a shuffled beat. Give the drums and the bass the same' }),
     ));
   body.push(pair(second, place), pair(quick, timing));
   return h('section', { class: 'panel p-rule' },

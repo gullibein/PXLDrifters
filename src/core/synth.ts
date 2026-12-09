@@ -5,7 +5,7 @@
 // them): a tempo, a round of chords, and a list of TRACKS. Every track has three parts:
 //   - a VOICE: how one note sounds (oscillators, noise, envelopes, a filter, an LFO);
 //   - a RULE: when notes are played and which ones (a rhythm, chances, and a way of picking notes from the chord);
-//   - a MIX: the track's channel strip (filter, drive, bit crusher, tape wobble, grains, a radio with its static,
+//   - a MIX: the track's channel strip (filter, drive, bit crusher, tape wobble, grains, a radio with its static, a record with its crackle,
 //     pan, level and how much of it goes to the echo and the reverb).
 // Time is cut into short steps; every `steps` steps the chord changes, and each track's `arr` says in which chords
 // of the round it plays. Notes are scheduled a little ahead of the clock, so timing does not depend on how often
@@ -48,6 +48,7 @@ export interface Rule {
   len: number[]; // steps a note is held, in turn (0: until the chord changes)
   gate: number; // how much of that length is sounded
   loose: number; // how far a note may fall behind its step
+  swing: number; // every second step falls this much of a step late: a shuffled, lazy beat
   pan: 'none' | 'alt' | 'random' | 'wave'; width: number; panRate: number;
   fadeFrom: number; fadeSteps: number; // comes in from this fraction of its loudness over so many steps of each chord
   again: number; againShift: number; againAfter: number; againLevel: number; // chance of a second note after the first
@@ -79,6 +80,10 @@ export interface Strip {
   band: number; // how much the sound is squeezed into the narrow band of a small loudspeaker
   drift: number; // the station comes and goes: the track fades now and then, and the noise swells as it does
   squelch: number; // how much the noise is hushed while the track itself is silent (at 0 it never stops)
+  // a record: the track as played off worn vinyl (all 0 to 1; the squelch hushes these too)
+  dust: number; // the fine steady crackle of the groove, with a little hiss under it
+  pops: number; // louder clicks now and then, and scratches that come round again with every turn of the record
+  rumble: number; // the low rumble of the turntable
 }
 export interface Track { name: string; mute: boolean; solo: boolean; arr: string; voice: Voice; rule: Rule; mix: Strip }
 export interface Song {
@@ -102,7 +107,7 @@ const at = <T>(list: T[], i: number, or: T): T => (list.length ? list[((i % list
 const FX = `
 class TrackFx extends AudioWorkletProcessor {
   static get parameterDescriptors() {
-    return [['bits', 16], ['down', 1], ['grain', 0], ['size', 0.12], ['spray', 0.3], ['pitch', 0], ['hiss', 0], ['crackle', 0], ['whine', 0], ['band', 0], ['drift', 0], ['squelch', 0]].map(([name, defaultValue]) => ({ name, defaultValue, automationRate: 'k-rate' }));
+    return [['bits', 16], ['down', 1], ['grain', 0], ['size', 0.12], ['spray', 0.3], ['pitch', 0], ['hiss', 0], ['crackle', 0], ['whine', 0], ['band', 0], ['drift', 0], ['squelch', 0], ['dust', 0], ['pops', 0], ['rumble', 0]].map(([name, defaultValue]) => ({ name, defaultValue, automationRate: 'k-rate' }));
   }
   constructor() {
     super();
@@ -113,13 +118,16 @@ class TrackFx extends AudioWorkletProcessor {
     this.env = 0; this.open = 0; this.nh = 0; this.nl = 0; this.rough = 0; this.pop = 0; this.pops = 0; this.popWait = 0;
     this.fade = 0; this.fadeTo = 0; this.fadeWait = 0; this.tone = 1800; this.toneTo = 1800; this.toneWait = 0; this.ph = 0; this.ph2 = 0;
     this.sp = [[0, 0, 0, 0], [0, 0, 0, 0]];
+    // the record: its ticks and pops (each side: what was struck, and two filters), where the record is in its turn, its scratches, its rumble
+    this.tk = [0, 0, 0, 0, 0, 0]; this.pp = [0, 0, 0, 0]; this.turn = 0; this.marks = []; this.rm = [0, 0];
     this.still = 0; this.gap = 0; // samples for which nothing has come in; samples that were skipped
   }
   process(inputs, outputs, p) {
     const inp = inputs[0], out = outputs[0], bits = p.bits[0], down = Math.round(p.down[0]), mix = p.grain[0];
     const crush = bits < 15.5 || down > 1, n = this.n, len = out[0].length;
     const hiss = p.hiss[0], crackle = p.crackle[0], whine = p.whine[0], band = p.band[0], drift = p.drift[0], squelch = p.squelch[0];
-    const radio = hiss > 0 || crackle > 0 || whine > 0 || band > 0 || drift > 0;
+    const dust = p.dust[0], pops = p.pops[0], rumble = p.rumble[0], record = dust > 0 || pops > 0 || rumble > 0;
+    const radio = hiss > 0 || crackle > 0 || whine > 0 || band > 0 || drift > 0 || record;
     if (!crush && mix <= 0 && !this.grains.length && !radio) { // nothing to do: straight through
       for (let c = 0; c < out.length; c++) { if (inp[c]) out[c].set(inp[c]); else if (inp[0]) out[c].set(inp[0]); }
       return true;
@@ -131,7 +139,7 @@ class TrackFx extends AudioWorkletProcessor {
     if (inp[0]) for (let c = 0; c < inp.length && !live; c++) { const x = inp[c]; for (let i = 0; i < len; i++) if (x[i] !== 0) { live = true; break; } }
     this.still = live ? 0 : this.still + len;
     const reach = mix > 0 ? size * (1 + 2 * Math.max(1, rate)) + p.spray[0] * sampleRate : 0;
-    const noisy = (hiss > 0 || crackle > 0 || whine > 0) && !(squelch > 0.999 && this.open < 0.001);
+    const noisy = (hiss > 0 || crackle > 0 || whine > 0 || record) && !(squelch > 0.999 && this.open < 0.001);
     if (this.still > reach + 2048 && !noisy) {
       this.grains.length = 0; this.held[0] = this.held[1] = 0; this.env = 0; this.gap += len;
       return true;
@@ -171,16 +179,25 @@ class TrackFx extends AudioWorkletProcessor {
       if (++w >= n) w = 0;
     }
     this.w = w; this.count = count; this.held[0] = h0; this.held[1] = h1; this.next = next;
-    if (radio) this.radio(out, len, hiss, crackle, whine, band, drift, squelch);
+    if (radio) this.radio(out, len, hiss, crackle, whine, band, drift, squelch, dust, pops, rumble);
     return true;
   }
+  // one tick of the record: most are small, a few are not, and each falls somewhere between the two sides
+  tick(to, size) { const v = Math.random(), a = (Math.random() < 0.5 ? -size : size) * (0.12 + 0.88 * v * v * v), side = Math.random(); to[0] += a * Math.min(1, 1.7 - 1.4 * side); to[1] += a * Math.min(1, 0.3 + 1.4 * side); }
   // The radio: the track as an old receiver picks it up. Its noise is the same on both sides, as from one loudspeaker.
-  radio(out, len, hiss, crackle, whine, band, drift, squelch) {
+  // The record: the track as played off worn vinyl. Its ticks and pops fall anywhere between the two sides.
+  radio(out, len, hiss, crackle, whine, band, drift, squelch, dust, pops, rumble) {
     const sr = sampleRate, L = out[0], R = out[1] || out[0], pole = (hz) => 1 - Math.exp(-2 * Math.PI * hz / sr);
     const kh = pole(350), kl = pole(5200), kRough = pole(14), kFade = pole(0.5), kTone = pole(0.35), kUp = pole(60), kDown = pole(1.3);
     // (the loudspeaker: nothing below about 450 Hz and little above 2600 Hz with the knob right up)
     const lo = pole(20 * Math.pow(22, band)), hi = pole(20000 * Math.pow(0.13, band)), popFall = Math.exp(-1 / (0.0005 * sr));
     const rate = crackle * crackle * 34 / sr, sp = this.sp, up = 1 + band * band * band; // (what the loudspeaker takes away is made up for)
+    // the record: so many ticks a second, each gone in a few samples and heard between about 700 and 6000 Hz; pops
+    // are fewer, longer and duller; the record turns once in 1.8 seconds (33 turns a minute)
+    const record = dust > 0 || pops > 0 || rumble > 0, tk = this.tk, pp = this.pp, rm = this.rm, period = Math.floor(1.8 * sr);
+    const tickRate = dust * dust * 340 / sr, tickSize = (0.35 + 0.65 * dust) * 0.16, groove = dust * dust * 0.012, tickFall = Math.exp(-1 / (0.00012 * sr)), kt = pole(6000), kb = pole(700);
+    const popRate = pops * pops * 1.6 / sr, popSize = (0.4 + 0.6 * pops) * 0.3, popFall2 = Math.exp(-1 / (0.0007 * sr)), kp = pole(2600), kr = pole(48), rumbleSize = rumble * rumble * 2.2, turnBy = 6.2832 / period;
+    const scratches = Math.round(pops * 3);
     for (let i = 0; i < len; i++) {
       let l = L[i], r = R[i];
       // how strong the signal is, and from that whether the squelch is open
@@ -220,6 +237,41 @@ class TrackFx extends AudioWorkletProcessor {
         x[0] += lo * (l - x[0]); l -= x[0]; x[1] += lo * (l - x[1]); l -= x[1]; x[2] += hi * (l - x[2]); x[3] += hi * (x[2] - x[3]); l = x[3] * up;
         y[0] += lo * (r - y[0]); r -= y[0]; y[1] += lo * (r - y[1]); r -= y[1]; y[2] += hi * (r - y[2]); y[3] += hi * (y[2] - y[3]); r = y[3] * up;
       }
+      if (record) {
+        let vl = 0, vr = 0;
+        if (dust > 0) {
+          if (Math.random() < tickRate) this.tick(tk, tickSize);
+          const w = (Math.random() * 2 - 1) * groove; // (the hiss of the groove goes the same way as the ticks, and so sounds of a piece with them)
+          tk[0] += w; tk[1] += w * 0.6 + (Math.random() * 2 - 1) * groove * 0.8;
+          tk[2] += kt * (tk[0] - tk[2]); tk[4] += kb * (tk[2] - tk[4]); vl += tk[2] - tk[4];
+          tk[3] += kt * (tk[1] - tk[3]); tk[5] += kb * (tk[3] - tk[5]); vr += tk[3] - tk[5];
+          tk[0] *= tickFall; tk[1] *= tickFall;
+        }
+        if (pops > 0) {
+          if (Math.random() < popRate) this.tick(pp, popSize);
+          // a scratch is at the same place in every turn of the record: it is heard again each time round, until it wears away
+          if (++this.turn >= period) {
+            this.turn = 0;
+            const m = this.marks;
+            for (let k = m.length - 1; k >= 0; k--) if (Math.random() < 0.12) m.splice(k, 1);
+            while (m.length > scratches) m.pop();
+            while (m.length < scratches) m.push({ at: Math.floor(Math.random() * period), size: 0.5 + Math.random() * 0.5, side: Math.random() });
+          }
+          for (let k = 0; k < this.marks.length; k++) {
+            const m = this.marks[k];
+            if (m.at === this.turn) { const a = popSize * m.size * (0.4 + 0.3 * Math.random()); pp[0] += a * Math.min(1, 1.7 - 1.4 * m.side); pp[1] -= a * Math.min(1, 0.3 + 1.4 * m.side); }
+          }
+          pp[2] += kp * (pp[0] - pp[2]); pp[3] += kp * (pp[1] - pp[3]); vl += pp[2]; vr += pp[3];
+          pp[0] *= popFall2; pp[1] *= popFall2;
+        } else if (rumble > 0 && ++this.turn >= period) this.turn = 0;
+        if (rumble > 0) {
+          // (it swells and sinks a little once a turn: no record is quite flat)
+          rm[0] += kr * (Math.random() * 2 - 1 - rm[0]); rm[1] += kr * (rm[0] - rm[1]);
+          const low = rm[1] * rumbleSize * (0.75 + 0.25 * Math.sin(this.turn * turnBy));
+          vl += low; vr += low;
+        }
+        l += vl * heard; r += vr * heard;
+      }
       L[i] = l; if (out[1]) out[1][i] = r;
     }
   }
@@ -227,7 +279,7 @@ class TrackFx extends AudioWorkletProcessor {
 registerProcessor('track-fx', TrackFx);`;
 const ready = new WeakMap<BaseAudioContext, boolean>(), loading = new WeakMap<BaseAudioContext, Promise<boolean>>();
 /**
- * Load the bit crusher, the grains and the radio into this sound output. Until this has been done (or where a browser
+ * Load the bit crusher, the grains, the radio and the record into this sound output. Until this has been done (or where a browser
  * will not have it) songs play without those effects.
  */
 export function prepare(ctx: BaseAudioContext): Promise<boolean> {
@@ -249,8 +301,8 @@ export function prepare(ctx: BaseAudioContext): Promise<boolean> {
   }
   return p;
 }
-const RADIO = ['hiss', 'crackle', 'whine', 'band', 'drift', 'squelch'] as const;
-const usesFx = (m: Strip) => m.bits < 15.5 || m.down > 1 || m.grain > 0 || m.hiss > 0 || m.crackle > 0 || m.whine > 0 || m.band > 0 || m.drift > 0;
+const RADIO = ['hiss', 'crackle', 'whine', 'band', 'drift', 'squelch', 'dust', 'pops', 'rumble'] as const;
+const usesFx = (m: Strip) => m.bits < 15.5 || m.down > 1 || m.grain > 0 || m.hiss > 0 || m.crackle > 0 || m.whine > 0 || m.band > 0 || m.drift > 0 || m.dust > 0 || m.pops > 0 || m.rumble > 0;
 /** Does this song need prepare() to sound as it should? */
 export const needsFx = (song: Song) => song.tracks.some((t) => usesFx(t.mix));
 
@@ -681,7 +733,7 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
     if (!strip || !ch) return;
     const held = rec.len ?? at(r.len, rec.hit, 1), steps = held > 0 ? held : song.steps - rec.step, hold = steps * song.step * r.gate;
     const fade = r.fadeSteps > 0 ? Math.min(1, r.fadeFrom + rec.step / r.fadeSteps) : 1, vel = r.vel * (rec.loud ? r.hi : r.lo) * fade;
-    const when = rec.mark + (r.loose > 0 ? rec.lag * r.loose * song.step : 0);
+    const when = rec.mark + (r.loose > 0 ? rec.lag * r.loose * song.step : 0) + (r.swing > 0 && rec.step % 2 ? r.swing * song.step : 0);
     const side = r.pan === 'alt' ? (rec.hit % 2 ? r.width : -r.width) : r.pan === 'random' ? rec.pan * r.width : r.pan === 'wave' ? Math.sin(rec.step * r.panRate) * r.width : null;
     const slide = r.slide.length ? r.slide[Math.min(r.slide.length - 1, Math.floor(rec.slideAt * r.slide.length))] : 0;
     const base = hz(rec.pick(ch, r) + r.shift + at(r.offs, rec.hit, 0) + (r.stack.length ? at(r.stack, rec.k, 0) : 0));

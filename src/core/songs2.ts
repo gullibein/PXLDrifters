@@ -15,6 +15,8 @@ const AIR = (n: number, level: number, r: Partial<Strip>) => T('WIND', '*', S.wi
 const beep = (): Voice => voice({ oscs: [o('sine')], a: 0.004, s: 1, r: 0.02 });
 /** a sound nobody hears for itself: it only opens the squelch of a radio, so that the radio's noise comes and goes with it */
 const carrier = (n: number, at: number[] = [0], len = 0) => wholeChord(n, { mode: 'note', pat: P(n, at), len: [len], vel: 0.004, gate: 0.9 });
+/** the record a piece is played off: nothing of its own to hear, only the crackle of the groove, its pops and its rumble, from the first chord to the last */
+const RECORD = (n: number, dust: number, pops: number, rumble: number, vol = 1) => T('RECORD', '*', beep(), wholeChord(n, { mode: 'note', note: 12, vel: 0.001 }), strip({ vol, dust, pops, rumble }));
 /** noise for short bursts: it is there at once */
 const key = (): Voice => voice({ oscs: [], noise: 1, a: 0.02, s: 1, r: 0.1 });
 
@@ -33,6 +35,16 @@ const BROADSIDE_TUNE: Note[][] = [
   [[0, 4, 3], [3, 3, 3], [6, 4, 2], [8, 5, 8], [16, 4, 4], [20, 3, 4], [24, 2, 8]],
   [[0, 2, 6], [6, 3, 2], [8, 4, 6], [14, 5, 2], [16, 4, 12], [28, 3, 4]],
   [[0, 5, 4], [4, 4, 4], [8, 3, 4], [12, 2, 4], [16, 3, 3], [19, 4, 3], [22, 5, 10]],
+];
+const NIGHT_WATCH_TUNE: Note[][] = [
+  [[0, 2, 10], [12, 4, 4], [16, 3, 12]],
+  [[0, 4, 8], [10, 3, 4], [16, 1, 14]],
+  [[2, 1, 6], [8, 2, 6], [16, 4, 8], [26, 3, 6]],
+  [[0, 4, 12], [14, 2, 2], [16, 1, 14]],
+  [[0, 5, 6], [6, 4, 4], [12, 2, 4], [16, 1, 14]],
+  [[0, 3, 8], [10, 4, 4], [16, 2, 12]],
+  [[0, 4, 6], [6, 3, 2], [8, 2, 8], [20, 0, 10]],
+  [[0, 1, 12], [16, 3, 14]],
 ];
 const CLOUD_TUNE: Note[][] = [
   [[0, 4, 5], [5, 3, 3], [8, 2, 2], [10, 3, 8]],
@@ -117,6 +129,75 @@ export const MORE: Song[] = (() => {
         T('GLASS TRAIL', 'g', S.bell(5, 3.01, 0.16), rule({ mode: 'walk', pat: P(30, [5, 15, 25]), chance: 0.75, shift: 12, vel: 0.075 }), strip({ echo: 0.8, reverb: 0.45, ...HALL, grain: 0.6, size: 0.2, spray: 1.2, pitch: 7 })),
         T('FAR CALL', 'f', S.glide(7), rule({ mode: 'random', pat: P(30, [10]), from: 0, to: 2, slide: [5, 7, -2], len: [9], vel: 0.07 }), strip({ dry: 0, echo: 0.8, reverb: 0.45, ...HALL, wow: 20 })),
         AIR(30, 0.02, HALL),
+      ],
+    }));
+  }
+  // Two pieces as off an old record: a beat that leans back (every second sixteenth falls late, the same for all the
+  // tracks of the beat), sounds with their high end worn off and a little grit from a cheap sampler, tape wobble on
+  // whatever is held, and the record itself crackling under all of it.
+  {
+    const HALL = room(0.8, 6, 0.45, 0.03, 160, 0.15), DEN = room(0.18, 0.8, 0.6, 0.004, 220, 0.5), SW = 0.3;
+    list.push(piece({
+      name: 'NIGHT WATCH', group: 'space', about: 'The quiet hours aboard, off a worn record: electric piano chords, a lazy beat that leans back, a round bass, and a thin tune like a signal from a long way off.',
+      step: 0.2, steps: 32, gain: 1.4, echo: [3, 0.42, 1500, 0.5],
+      plan: ['k', 'k', 'kbh', 'kbh', 'kbdh', 'kbdhp', 'kbdht', 'kbdht', 'kbdhs', 'kbdhsp', 'bdhts', 'bdht', 'kbdh', 'kbdhts', 'kbhp', 'ks'],
+      chords: [
+        C(38, [53, 57, 60, 64], [62, 65, 69, 72, 76, 77]), // D minor 9
+        C(43, [53, 57, 59, 64], [62, 64, 67, 69, 71, 74]), // G 13
+        C(36, [52, 55, 59, 62], [64, 67, 71, 72, 74, 76]), // C major 9
+        C(33, [52, 55, 59, 60], [60, 64, 67, 69, 71, 72]), // A minor 9
+        C(34, [53, 57, 60, 62], [62, 65, 69, 70, 72, 74]), // B flat major 9
+        C(33, [52, 55, 57, 60], [60, 64, 67, 69, 72, 76]), // A minor 7
+        C(43, [53, 57, 58, 62], [62, 65, 67, 69, 70, 74]), // G minor 9
+        C(33, [52, 55, 57, 62], [62, 64, 67, 69, 74, 76]), // A 7 suspended
+      ],
+      parts: [
+        T('WARM AIR', '*', S.pad('soft', 7, 3, 4), wholeChord(32, { mode: 'chord', seq: [], vel: 0.014 }), pad(800, 300, { reverb: 0.3, ...HALL, wow: 10, flutter: 2 })),
+        // (the notes of a chord are struck a hair apart, as a hand does it)
+        T('KEYS', 'k', S.keys(), rule({ mode: 'chord', seq: [], pat: P(32, [0, 16], [6, 22, 29]), vel: 0.07, lo: 0.7, loose: 0.12, swing: SW }), strip({ fType: 'lowpass', cut: 2000, wow: 12, flutter: 3, chorus: 0.25, bits: 12, down: 3, reverb: 0.2, ...DEN })),
+        T('BASS', 'b', voice({ oscs: [o('sine'), o('triangle', 0.35, 12)], fType: 'lowpass', cut: 500, a: 0.012, d: 0.3, s: 0.8, r: 0.12 }), rule({ mode: 'bass', pat: P(32, [0, 10, 16], [7, 22, 27]), offs: [0, 12, 0, 0, 7, 12], len: [6, 2, 5, 5, 3, 3], gate: 0.9, vel: 0.08, lo: 0.75, swing: SW }), strip({ drive: 0.06 })),
+        T('KICK', 'd', S.dustyKick(), drum({ pat: P(32, [0, 10, 16, 26], [7, 23]), note: KICK, vel: 0.28, lo: 0.6, swing: SW }), strip({ drive: 0.05, fType: 'lowpass', cut: 1800 })),
+        T('SNARE', 'd', S.brush(), drum({ pat: P(32, [4, 12, 20, 28], [15, 31]), chanceLo: 0.45, note: SNARE, vel: 0.2, lo: 0.3, loose: 0.08, swing: SW }), strip({ fType: 'lowpass', cut: 3200, reverb: 0.25, ...DEN })),
+        T('HATS', 'h', S.tick(0.05, 6000), drum({ pat: 'x.o.x.oox.o.x.o.x.o.x.o.x.oox.oo', chanceLo: 0.85, vel: 0.035, lo: 0.55, swing: SW }), strip({ pan: 0.25, reverb: 0.12, ...DEN })),
+        T('FAR TUNE', 't', voice({ oscs: [o('sine'), o('triangle', 0.2)], a: 0.12, s: 1, r: 0.7, lfoRate: 5, lfoDelay: 0.3, vib: 0.008 }), rule({ mode: 'tune', tunes: NIGHT_WATCH_TUNE, shift: 12, vel: 0.036, gate: 0.95 }), strip({ dry: 0.5, echo: 0.7, reverb: 0.4, ...HALL, wow: 10 })),
+        T('SPARKS', 's', S.pluck(), rule({ mode: 'random', pat: 'x..o..o.', chance: 0.35, chanceLo: 0.15, shift: 12, vel: 0.08, pan: 'random', width: 0.7, swing: SW }), strip({ dry: 0.6, echo: 0.9, reverb: 0.35, ...HALL })),
+        T('SONAR', 'p', S.ping(), rule({ pat: P(32, [20]), seq: [2], shift: 12, vel: 0.06 }), strip({ dry: 0.25, echo: 0.8, reverb: 0.5, ...HALL })),
+        RECORD(32, 0.55, 0.3, 0.25, 1.5),
+      ],
+    }));
+  }
+  {
+    const HALL = room(0.85, 6.5, 0.4, 0.035, 150, 0.15), DEN = room(0.2, 0.9, 0.6, 0.004, 220, 0.5), SW = 0.36;
+    list.push(piece({
+      name: 'STARDUST', group: 'space', about: 'Dust on the record and dust between the stars: a glass figure going round, a slow heavy beat half asleep, a choir off a tired tape, bells that answer each other across the dark.',
+      step: 0.225, steps: 32, gain: 1.4, echo: [3, 0.45, 1600, 0.5],
+      plan: ['', 'a', 'ab', 'abh', 'abdh', 'abdhs', 'abdhsl', 'abdhsl', 'bdhp', 'bdhpf', 'abdhs', 'abdhsl', 'abdhl', 'abdhsp', 'abh', 'ap'],
+      chords: [
+        C(35, [54, 57, 61, 62], [62, 66, 69, 71, 73, 78]), // B minor 9
+        C(43, [54, 57, 59, 62], [62, 66, 67, 69, 71, 74]), // G major 9
+        C(38, [54, 57, 61, 64], [62, 64, 66, 69, 73, 76]), // D major 9
+        C(33, [52, 54, 59, 61], [61, 64, 66, 69, 71, 73]), // A 6 with a 9th
+        C(40, [55, 59, 62, 66], [64, 66, 67, 71, 74, 76]), // E minor 9
+        C(43, [54, 59, 61, 62], [62, 66, 67, 71, 73, 74]), // G major 7 with a sharp 11th
+        C(42, [52, 57, 59, 61], [61, 64, 66, 69, 71, 73]), // F sharp minor 11
+        C(42, [54, 59, 61, 64], [61, 64, 66, 71, 73, 76]), // F sharp 7 suspended
+      ],
+      parts: [
+        T('TAPE CHOIR', '*', S.pad('soft', 9, 3, 4.5), wholeChord(32, { mode: 'chord', seq: [], vel: 0.02 }), pad(950, 350, { reverb: 0.35, ...HALL, wow: 16, flutter: 3, chorus: 0.4 })),
+        // nine notes to the bar from a round of ten: the figure never comes out the same way twice running
+        T('GLASS FIGURE', 'a', S.bell(1.1, 3, 0.18), rule({ pat: 'x.ox.ox.x.o.xo..', seq: [0, 2, 4, 3, 5, 4, 2, 3, 1, 2], vel: 0.105, hi: 1.1, lo: 0.7, swing: SW, pan: 'alt', width: 0.4 }), strip({ echo: 0.6, reverb: 0.25, ...HALL, bits: 10, down: 4 })),
+        T('BASS', 'b', voice({ oscs: [o('sine'), o('triangle', 0.3, 12)], fType: 'lowpass', cut: 420, a: 0.015, d: 0.4, s: 0.75, r: 0.2 }), rule({ mode: 'bass', pat: P(32, [0, 16], [11, 14, 27]), offs: [0, 12, 7, 0, 7], len: [9, 2, 2, 9, 4], gate: 0.92, vel: 0.085, lo: 0.75, swing: SW }), strip({ drive: 0.08 })),
+        T('KICK', 'd', S.dustyKick(), drum({ pat: P(32, [0, 10, 16, 26], [7, 21]), note: KICK_LOW, vel: 0.3, lo: 0.55, swing: SW }), strip({ drive: 0.05, fType: 'lowpass', cut: 1500 })),
+        // the back beat comes once a bar only, a rim click with a brush under it
+        T('RIM', 'd', S.rim(), drum({ pat: P(32, [8, 24], [15, 29]), chanceLo: 0.4, note: 70, vel: 0.1, lo: 0.4, loose: 0.06, swing: SW }), strip({ pan: -0.15, reverb: 0.3, ...DEN })),
+        T('BRUSH', 'd', S.brush(), drum({ pat: P(32, [8, 24]), note: SNARE, vel: 0.11, loose: 0.1 }), strip({ fType: 'lowpass', cut: 2800, reverb: 0.3, ...DEN })),
+        T('HATS', 'h', S.tick(0.04, 7000), drum({ pat: 'o.x.o.x.o.x.o.xo', chanceLo: 0.9, vel: 0.03, lo: 0.5, swing: SW }), strip({ pan: 0.3, reverb: 0.12, ...DEN })),
+        T('SHAKER', 's', S.tick(0.11, 4500), drum({ pat: 'o.oxo.ox', vel: 0.016, lo: 0.6, swing: SW }), strip({ pan: -0.35, reverb: 0.12, ...DEN })),
+        // a bell, and its answer an octave under it from the other side
+        T('BELLS', 'l', S.bell(), rule({ mode: 'walk', pat: P(32, [4, 20]), chance: 0.85, shift: 12, vel: 0.075, pan: 'alt', width: 0.6, again: 0.6, againShift: -12, againAfter: 6, againLevel: 0.6 }), strip({ echo: 0.7, reverb: 0.45, ...HALL })),
+        T('SONAR', 'p', S.ping(), rule({ pat: P(32, [12]), seq: [2], shift: 12, vel: 0.05 }), strip({ dry: 0.25, echo: 0.8, reverb: 0.5, ...HALL })),
+        T('FAR CALL', 'f', S.glide(6), rule({ mode: 'random', pat: P(32, [8]), from: 0, to: 2, slide: [5, 7, -2], len: [12], vel: 0.05 }), strip({ dry: 0, echo: 0.8, reverb: 0.45, ...HALL, wow: 20 })),
+        RECORD(32, 0.6, 0.35, 0.3, 1.5),
       ],
     }));
   }
