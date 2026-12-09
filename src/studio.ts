@@ -369,6 +369,7 @@ function drawStatus() {
   rv.textContent = own ? 'Delete song' : 'Back to original';
   rv.title = own ? 'Remove this song of yours from this browser' : 'Throw away your version of this song and go back to the one that comes with the game';
   rv.disabled = own ? !kept : !kept && !dirty;
+  ($('fresh') as HTMLButtonElement).disabled = !(dirty && !own) && ![...mine].some((n) => SONGS.some((x) => x.name === n));
   document.title = (dirty ? '* ' : '') + song.name + ' - PXLDrifters studio';
 }
 const GROUPS: [Group, string][] = [['space', 'SPACE, ORBIT AND STATIONS'], ['battle', 'BATTLE'], ['planet', 'PLANET: PEACEFUL'], ['dark', 'PLANET: DARK'], ['danger', 'PLANET: DANGER']];
@@ -722,7 +723,16 @@ function effectsPanel(tr: Track): HTMLElement {
           knob('Depth', m, 'spin', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'The track goes from side to side by itself' }),
           knob('Speed', m, 'spinRate', { min: 0.02, max: 12, log: true, dp: 2, def: 0.3, unit: 'Hz' }),
         ))),
-    noWorklet && note('This browser will not run BITS, KEEP and GRAINS: they are left out here.'),
+    group('RADIO',
+      row(
+        knob('Static', m, 'hiss', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'The rushing noise of a radio between stations' }),
+        knob('Crackle', m, 'crackle', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'Pops and clicks: a few, or a storm of them' }),
+        knob('Whistle', m, 'whine', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'The thin whistle of a set that is a little off the station, wandering in pitch' }),
+        knob('Speaker', m, 'band', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'Squeezes the track into the narrow sound of a small loudspeaker: no lows, no highs' }),
+        knob('Fading', m, 'drift', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'The station comes and goes: the track fades now and then, and the noise swells as it does' }),
+        knob('Squelch', m, 'squelch', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'At 0% the noise never stops. Turned up, it is hushed whenever the track itself is silent' }),
+      )),
+    noWorklet && note('This browser will not run BITS, KEEP, GRAINS and RADIO: they are left out here.'),
   );
 }
 function tuneLine(line: Note[]): string { return line.map((n) => n[0] + ' ' + (n[1] < 24 ? 'n' + (n[1] + 1) : noteName(n[1])) + ' ' + n[2]).join(', '); }
@@ -991,6 +1001,14 @@ $('revert').onclick = () => {
   forgetSong(song.name);
   mine.delete(song.name);
   load(original ?? allSongs()[0], true);
+  remember();
+};
+// the game's own music again: every kept version of a song that comes with the game is thrown away (the player's own songs stay)
+$('fresh').onclick = () => {
+  const old = [...mine].filter((n) => SONGS.some((x) => x.name === n)), own = !SONGS.some((x) => x.name === song.name);
+  if (!confirm('Throw away ' + (old.length ? 'your versions of ' + old.length + (old.length === 1 ? ' song' : ' songs') : 'the changes to ' + song.name) + ' and load all the music as the game plays it now?' + (dirty && !own && old.length ? ' The changes to ' + song.name + ' that are not saved will be lost.' : ''))) return;
+  for (const n of old) forgetSong(n);
+  if (own) drawAll(); else load(builtIn(song.name) ?? allSongs()[0], true);
   remember();
 };
 $('export').onclick = () => download(song.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '.pxlsong.json', JSON.stringify(song, null, 1));

@@ -79,6 +79,7 @@ requestAnimationFrame(frame);
 game.dbg.ambush = ambush; // (play-tests: bring on a pirate of a given level)
 game.dbg.shipFacing = shipFacing; game.dbg.shipFacingSmall = shipFacingSmall; game.dbg.pirateFacing = pirateFacing; game.dbg.rocketFacing = rocketFacing; game.dbg.small = small; game.dbg.rockSprite = rockSprite;
 // (play-tests: render the music off line and measure how loud it is)
+game.dbg.songs = SONGS; // (play-tests: the songs, to render changed copies of)
 game.dbg.musicTest = async (seconds: number, piece: number | Song = 0) => {
   const ctx = new OfflineAudioContext(2, 44100 * seconds, 44100);
   await prepare(ctx);

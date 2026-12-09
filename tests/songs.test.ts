@@ -6,9 +6,9 @@ import { pickPiece } from '../src/core/music';
 
 describe('the songs that come with the game', () => {
   it('are sixteen, with different names, four of them for space', () => {
-    expect(SONGS.length).toBe(16);
-    expect(new Set(SONGS.map((s) => s.name)).size).toBe(16);
-    expect(SONGS.filter((s) => s.group === 'space').map((s) => s.name)).toEqual(['DRIFT', 'DEEP FIELD', 'STARLANES', 'NEBULA']);
+    expect(SONGS.length).toBe(26);
+    expect(new Set(SONGS.map((s) => s.name)).size).toBe(26);
+    expect(SONGS.filter((s) => s.group === 'space').map((s) => s.name)).toEqual(['DRIFT', 'DEEP FIELD', 'STARLANES', 'NEBULA', 'LONG WAVE', 'SLOW ORBIT']);
   });
   it('have an arrangement square for every part, and rules the engine can read', () => {
     for (const s of SONGS) {

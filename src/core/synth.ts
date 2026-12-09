@@ -5,8 +5,8 @@
 // them): a tempo, a round of chords, and a list of TRACKS. Every track has three parts:
 //   - a VOICE: how one note sounds (oscillators, noise, envelopes, a filter, an LFO);
 //   - a RULE: when notes are played and which ones (a rhythm, chances, and a way of picking notes from the chord);
-//   - a MIX: the track's channel strip (filter, drive, bit crusher, tape wobble, grains, pan, level and how much
-//     of it goes to the echo and the reverb).
+//   - a MIX: the track's channel strip (filter, drive, bit crusher, tape wobble, grains, a radio with its static,
+//     pan, level and how much of it goes to the echo and the reverb).
 // Time is cut into short steps; every `steps` steps the chord changes, and each track's `arr` says in which chords
 // of the round it plays. Notes are scheduled a little ahead of the clock, so timing does not depend on how often
 // the page gets to run.
@@ -72,6 +72,13 @@ export interface Strip {
   chorus: number; // how much of a second, drifting copy of the sound is laid over it
   spin: number; spinRate: number; // the sound goes from side to side by itself: how far, and how many times a second
   grain: number; size: number; spray: number; pitch: number;
+  // a radio: the track as picked up by an old receiver (all 0 to 1)
+  hiss: number; // the static: a rushing noise that is never quite even
+  crackle: number; // pops and clicks, the more of them the higher
+  whine: number; // the thin whistle of a set that is a little off the station, wandering in pitch
+  band: number; // how much the sound is squeezed into the narrow band of a small loudspeaker
+  drift: number; // the station comes and goes: the track fades now and then, and the noise swells as it does
+  squelch: number; // how much the noise is hushed while the track itself is silent (at 0 it never stops)
 }
 export interface Track { name: string; mute: boolean; solo: boolean; arr: string; voice: Voice; rule: Rule; mix: Strip }
 export interface Song {
@@ -91,22 +98,28 @@ const any = (n: number) => Math.floor(Math.random() * n);
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const at = <T>(list: T[], i: number, or: T): T => (list.length ? list[((i % list.length) + list.length) % list.length] : or);
 
-// ---------------------------------------------------------------- bit crusher and grains (run in an audio worklet)
+// ---------------------------------------------------------------- bit crusher, grains and radio (run in an audio worklet)
 const FX = `
 class TrackFx extends AudioWorkletProcessor {
   static get parameterDescriptors() {
-    return [['bits', 16], ['down', 1], ['grain', 0], ['size', 0.12], ['spray', 0.3], ['pitch', 0]].map(([name, defaultValue]) => ({ name, defaultValue, automationRate: 'k-rate' }));
+    return [['bits', 16], ['down', 1], ['grain', 0], ['size', 0.12], ['spray', 0.3], ['pitch', 0], ['hiss', 0], ['crackle', 0], ['whine', 0], ['band', 0], ['drift', 0], ['squelch', 0]].map(([name, defaultValue]) => ({ name, defaultValue, automationRate: 'k-rate' }));
   }
   constructor() {
     super();
     this.n = Math.floor(sampleRate * 2);
     this.buf = [new Float32Array(this.n), new Float32Array(this.n)];
     this.w = 0; this.count = 0; this.held = [0, 0]; this.grains = []; this.next = 0;
+    // the radio: how strong the signal is (env), the filters of the static and of the loudspeaker, and what wanders
+    this.env = 0; this.open = 0; this.nh = 0; this.nl = 0; this.rough = 0; this.pop = 0; this.pops = 0; this.popWait = 0;
+    this.fade = 0; this.fadeTo = 0; this.fadeWait = 0; this.tone = 1800; this.toneTo = 1800; this.toneWait = 0; this.ph = 0; this.ph2 = 0;
+    this.sp = [[0, 0, 0, 0], [0, 0, 0, 0]];
   }
   process(inputs, outputs, p) {
     const inp = inputs[0], out = outputs[0], bits = p.bits[0], down = Math.round(p.down[0]), mix = p.grain[0];
     const crush = bits < 15.5 || down > 1, n = this.n, len = out[0].length;
-    if (!crush && mix <= 0 && !this.grains.length) { // nothing to do: straight through
+    const hiss = p.hiss[0], crackle = p.crackle[0], whine = p.whine[0], band = p.band[0], drift = p.drift[0], squelch = p.squelch[0];
+    const radio = hiss > 0 || crackle > 0 || whine > 0 || band > 0 || drift > 0;
+    if (!crush && mix <= 0 && !this.grains.length && !radio) { // nothing to do: straight through
       for (let c = 0; c < out.length; c++) { if (inp[c]) out[c].set(inp[c]); else if (inp[0]) out[c].set(inp[0]); }
       return true;
     }
@@ -135,14 +148,64 @@ class TrackFx extends AudioWorkletProcessor {
       if (out[1]) out[1][i] = r * (1 - mix) + gr * mix * 0.95;
       this.w = (this.w + 1) % n;
     }
+    if (radio) this.radio(out, len, hiss, crackle, whine, band, drift, squelch);
     return true;
+  }
+  // The radio: the track as an old receiver picks it up. Its noise is the same on both sides, as from one loudspeaker.
+  radio(out, len, hiss, crackle, whine, band, drift, squelch) {
+    const sr = sampleRate, L = out[0], R = out[1] || out[0], pole = (hz) => 1 - Math.exp(-2 * Math.PI * hz / sr);
+    const kh = pole(350), kl = pole(5200), kRough = pole(14), kFade = pole(0.5), kTone = pole(0.35), kUp = pole(60), kDown = pole(1.3);
+    // (the loudspeaker: nothing below about 450 Hz and little above 2600 Hz with the knob right up)
+    const lo = pole(20 * Math.pow(22, band)), hi = pole(20000 * Math.pow(0.13, band)), popFall = Math.exp(-1 / (0.0005 * sr));
+    const rate = crackle * crackle * 34 / sr, sp = this.sp, up = 1 + band * band * band; // (what the loudspeaker takes away is made up for)
+    for (let i = 0; i < len; i++) {
+      let l = L[i], r = R[i];
+      // how strong the signal is, and from that whether the squelch is open
+      const a = Math.max(Math.abs(l), Math.abs(r));
+      this.env += (a > this.env ? kUp : kDown) * (a - this.env);
+      const want = Math.min(1, Math.max(0, (this.env - 0.0003) / 0.003)); // (a sound that swells in slowly brings the noise in slowly with it)
+      this.open += (want > this.open ? 0.004 : 0.0004) * (want - this.open);
+      const heard = 1 - squelch * (1 - this.open);
+      // the station comes and goes
+      if (--this.fadeWait <= 0) { this.fadeWait = (0.4 + Math.random() * 2.6) * sr; const f = Math.random(); this.fadeTo = f * f; }
+      this.fade += kFade * (this.fadeTo - this.fade);
+      const lost = drift * this.fade, sig = 1 - 0.92 * lost, more = 1 + 2.2 * lost;
+      let noise = 0;
+      if (hiss > 0) {
+        const w = Math.random() * 2 - 1;
+        this.nh += kh * (w - this.nh); this.nl += kl * (w - this.nh - this.nl);
+        this.rough += kRough * (Math.random() - this.rough); // (the static is never even: it shivers)
+        noise += this.nl * hiss * hiss * 0.5 * (0.35 + 1.3 * this.rough);
+      }
+      if (crackle > 0) {
+        if (this.pops > 0 && --this.popWait <= 0) { this.pops--; this.popWait = (0.001 + Math.random() * 0.012) * sr; this.pop += (Math.random() < 0.5 ? -1 : 1) * (0.2 + Math.random() * 0.5); }
+        if (Math.random() < rate) { const v = Math.random(); this.pop += (Math.random() < 0.5 ? -1 : 1) * (0.25 + v * v * v); if (Math.random() < 0.25) { this.pops = 2 + Math.floor(Math.random() * 6); this.popWait = 0.002 * sr; } }
+        noise += this.pop * crackle * 0.5;
+        this.pop *= popFall;
+      }
+      if (whine > 0) {
+        if (--this.toneWait <= 0) { this.toneWait = (0.5 + Math.random() * 3.5) * sr; this.toneTo = 700 * Math.pow(5.5, Math.random()); }
+        this.tone += kTone * (this.toneTo - this.tone);
+        this.ph += this.tone / sr; this.ph2 += (this.tone * 1.93 + 40) / sr;
+        if (this.ph > 1) this.ph -= 1; if (this.ph2 > 1) this.ph2 -= 1;
+        noise += (Math.sin(6.2832 * this.ph) + 0.3 * Math.sin(6.2832 * this.ph2)) * whine * whine * 0.1 * (0.5 + 0.5 * this.rough + lost);
+      }
+      noise *= heard * more;
+      l = l * sig + noise; r = r * sig + noise;
+      if (band > 0) {
+        const x = sp[0], y = sp[1];
+        x[0] += lo * (l - x[0]); l -= x[0]; x[1] += lo * (l - x[1]); l -= x[1]; x[2] += hi * (l - x[2]); x[3] += hi * (x[2] - x[3]); l = x[3] * up;
+        y[0] += lo * (r - y[0]); r -= y[0]; y[1] += lo * (r - y[1]); r -= y[1]; y[2] += hi * (r - y[2]); y[3] += hi * (y[2] - y[3]); r = y[3] * up;
+      }
+      L[i] = l; if (out[1]) out[1][i] = r;
+    }
   }
 }
 registerProcessor('track-fx', TrackFx);`;
 const ready = new WeakMap<BaseAudioContext, boolean>(), loading = new WeakMap<BaseAudioContext, Promise<boolean>>();
 /**
- * Load the bit crusher and the grains into this sound output. Until this has been done (or where a browser will not
- * have it) songs play without those two effects.
+ * Load the bit crusher, the grains and the radio into this sound output. Until this has been done (or where a browser
+ * will not have it) songs play without those effects.
  */
 export function prepare(ctx: BaseAudioContext): Promise<boolean> {
   let p = loading.get(ctx);
@@ -163,7 +226,8 @@ export function prepare(ctx: BaseAudioContext): Promise<boolean> {
   }
   return p;
 }
-const usesFx = (m: Strip) => m.bits < 15.5 || m.down > 1 || m.grain > 0;
+const RADIO = ['hiss', 'crackle', 'whine', 'band', 'drift', 'squelch'] as const;
+const usesFx = (m: Strip) => m.bits < 15.5 || m.down > 1 || m.grain > 0 || m.hiss > 0 || m.crackle > 0 || m.whine > 0 || m.band > 0 || m.drift > 0;
 /** Does this song need prepare() to sound as it should? */
 export const needsFx = (song: Song) => song.tracks.some((t) => usesFx(t.mix));
 
@@ -334,7 +398,7 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
           set(f2.frequency, two ? m.cut * m.smooth : 1000, now, first); set(f2.Q, 0.5, now, first);
         }
         if (shaper && m.drive !== drive) { drive = m.drive; shaper.curve = driveCurve(drive); }
-        if (fx) for (const k of ['bits', 'down', 'grain', 'size', 'spray', 'pitch'] as const) set(fx.parameters.get(k)!, m[k], now, first);
+        if (fx) for (const k of ['bits', 'down', 'grain', 'size', 'spray', 'pitch', ...RADIO] as const) set(fx.parameters.get(k)!, m[k], now, first);
         if (tape) {
           // (so many cents of wobble is this much swing of a delay line)
           const depths = [m.wow * 0.625, m.wow * 0.375, m.flutter].map((cents, i) => (Math.pow(2, cents / 1200) - 1) / (2 * Math.PI * reels[i].rate));
@@ -390,6 +454,7 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
   function sound(v: Voice, to: AudioNode, f: number, t: number, hold: number, vel: number, side: number | null, slide: number, held = false): ((now: number) => void) | null {
     const g = ctx.createGain(), a = Math.max(0.001, v.a), srcs: AudioScheduledSourceNode[] = [];
     let end: number, off = t;
+    g.gain.value = 0; // (shut until the note begins: left open, the very first sample of a note can slip through at full strength, a click)
     g.gain.setValueAtTime(0, t);
     g.gain.linearRampToValueAtTime(vel, t + a);
     if (v.s <= 0.001) { // a struck note: it dies away in its own time, however long it is held

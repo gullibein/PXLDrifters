@@ -132,18 +132,31 @@ export const titleMode: Mode = {
       let ly = wide ? (tight ? 100 : 104) : y + step + 3;
       text('MUSIC', x + w / 2, ly, PAL.a, 1);
       ly += LH + 2;
-      TRACKS.forEach((name, i) => {
+      const tick = (bx: number, on: boolean) => {
+        rect(bx, ly + 2, 7, 7, PAL.e); outline(bx, ly + 2, 7, 7, on ? PAL.a : PAL.c);
+        if (on) for (const [dx, dy] of [[1, 3], [2, 4], [3, 3], [4, 2], [5, 1]]) rect(bx + dx, ly + 2 + dy, 1, 1, PAL.l);
+      };
+      const n = TRACKS.length, now = Math.max(0, Math.min(n - 1, audio.track | 0));
+      if (ly + n * 12 <= H - 5 - foot.length * (LH + 1)) TRACKS.forEach((name, i) => {
         const on = audio.music && audio.track === i;
         if (button(x, ly, w, 11, '', { on })) {
           // (picking the piece that is playing turns the music off; any other pick plays that piece)
           if (on) audio.music = false; else { audio.track = i; audio.music = true; }
           saveSettings(); sfx('ui');
         }
-        rect(x + 3, ly + 2, 7, 7, PAL.e); outline(x + 3, ly + 2, 7, 7, on ? PAL.a : PAL.c);
-        if (on) for (const [dx, dy] of [[4, 5], [5, 6], [6, 5], [7, 4], [8, 3]]) rect(x + dx, ly + dy, 1, 1, PAL.l);
+        tick(x + 3, on);
         text(name, x + 14, ly + 2, on ? PAL.w : PAL.s);
         ly += 12;
       });
+      else {
+        // (no room for the whole list: one piece is shown, with an arrow each side to go through them)
+        const go = (d: number) => { audio.track = (now + d + n) % n; audio.music = true; saveSettings(); sfx('ui'); };
+        if (button(x, ly, 12, 11, '<')) go(-1);
+        if (button(x + w - 12, ly, 12, 11, '>')) go(1);
+        if (button(x + 13, ly, w - 26, 11, '', { on: audio.music })) { audio.music = !audio.music; saveSettings(); sfx('ui'); }
+        tick(x + 16, audio.music);
+        text(TRACKS[now], x + 26, ly + 2, audio.music ? PAL.w : PAL.s);
+      }
     }
   },
 };

@@ -72,16 +72,30 @@ prices, a battle bar on two rows.
 - `src/core/synth.ts` — the music engine: a small synthesizer and step sequencer on WebAudio (no sound files). A
   song is plain data: a tempo, a round of chords and a list of tracks, each with a **voice** (oscillators, noise,
   envelopes, filter, pitch bend, waver), a **rule** (a rhythm, chances, and a way of picking notes from the chord)
-  and a **mixer strip** (filter with a slow sweep, drive, bit crusher, tape wow and flutter, chorus, grains, pan
-  and auto-pan, level, and how much goes to the song's echo and reverb). The bit crusher and the grains run in an
-  audio worklet (`prepare`). In the game and the jukebox a strip is built from only the effects its track uses.
-- `src/core/songs.ts` — the sixteen songs that come with the game as that data, all balanced to the same
-  loudness, the library of ready-made sounds they are built from, and the player's own versions (`allSongs`:
-  what the studio saves in the browser takes the place of the song of the same name).
-  - Space, orbit and stations: DRIFT, DEEP FIELD, STARLANES, NEBULA.
-  - Battle: RED ALERT (driving), DOGFIGHT (fast, arcade-like), IRON TIDE (a heavy march), LAST STAND (urgent, in seven).
-  - A peaceful planet: MEADOW, TIDEPOOLS, DUNE WALK, FIRST LIGHT.
-  - Dark or unknown ground: THE DEEP, OLD SECRETS. Immediate danger: HUNTED, RUN!
+  and a **mixer strip** (filter with a slow sweep, drive, bit crusher, tape wow and flutter, chorus, grains, a
+  radio, pan and auto-pan, level, and how much goes to the song's echo and reverb). The **radio** makes a track
+  sound as an old receiver picks it up: STATIC (a rushing noise that is never even), CRACKLE (pops and clicks),
+  WHISTLE (the thin, wandering tone of a set a little off the station), SPEAKER (the narrow sound of a small
+  loudspeaker), FADING (the station comes and goes, and the noise swells as it does) and SQUELCH (at 0 the noise
+  never stops; turned up it is hushed while the track itself is silent, so a track that plays nothing audible can
+  bring static in and out with the arrangement). The bit crusher, the grains and the radio run in an audio
+  worklet (`prepare`). In the game and the jukebox a strip is built from only the effects its track uses.
+- `src/core/songs.ts`, `src/core/songs2.ts`, `src/core/kit.ts` — the twenty-six songs that come with the game as
+  that data, all balanced to about the same loudness, the library of ready-made sounds they are built from
+  (`kit.ts`), and the player's own versions (`allSongs`: what the studio saves in the browser takes the place of
+  the song of the same name). `songs.ts` has the first sixteen; `songs2.ts` has two more for every scene, written
+  with the whole mixer in mind (every track in a room of its own choosing, and the crusher, tape, grains, chorus,
+  auto-pan and radio as part of the sound).
+  - Space, orbit and stations: DRIFT, DEEP FIELD, STARLANES, NEBULA, LONG WAVE (a tune coming through radio
+    static), SLOW ORBIT (a figure of glass notes that circles the listener once with every chord).
+  - Battle: RED ALERT (driving), DOGFIGHT (fast, arcade-like), IRON TIDE (a heavy march), LAST STAND (urgent, in
+    seven), BROADSIDE (torn bass, crushed lead, radio chatter), BOARDING PARTY (a pirate jig in six-eight).
+  - A peaceful planet: MEADOW, TIDEPOOLS, DUNE WALK, FIRST LIGHT, CLOUD GARDEN (a thumb piano in five), RIVER
+    STONES (mallets that skip like stones, a burbling brook).
+  - Dark or unknown ground: THE DEEP, OLD SECRETS, DEAD SIGNAL (a broken transmission on a dead world), ASH FALL
+    (a worn tape choir, a low horn, a counter clicking).
+  - Immediate danger: HUNTED, RUN!, RED LINE (breath, heartbeat and the suit alarm), TEETH (a lurching beat, a
+    growl, shrieks).
 - `src/core/tuned.ts`, `tools/take-songs.ts` — the songs are worked on by ear in the studio, and what was changed
   there is kept apart from how they are written: `songs.ts` has the songs as first written (`WRITTEN`), `tuned.ts`
   has whatever the studio changed in each (made by the tool, not by hand), and the game plays the one laid over the
@@ -94,14 +108,17 @@ prices, a battle bar on two rows.
   plain words, and its REVERB: a room of its own (level, size, predelay, decay, damping, low cut, width and first
   echoes, with a picture of the room answering a clap; tracks whose rooms are the same share one, to spare the
   machine); the song's tempo, echo and chords. SAVE keeps the song in the browser (the game
-  and the jukebox on the same site then play that version), EXPORT and IMPORT move songs as files (EXPORT ALL writes every song into one file as it is now, and IMPORT of that file takes them all in), and BACK TO
-  ORIGINAL throws the changes away. A song saved under a new name is added to the jukebox's list.
+  and the jukebox on the same site then play that version), EXPORT and IMPORT move songs as files (EXPORT ALL writes every song into one file as it is now, and IMPORT of that file takes them all in), BACK TO
+  ORIGINAL throws the changes to the open song away, and GAME'S MUSIC throws away every kept version of the
+  game's songs at once, so that the studio (and the game and jukebox in that browser) has the music as the game
+  plays it now; songs made under a name of one's own stay. A song saved under a new name is added to the jukebox's list.
   PLAY ALL goes through every song in turn, five minutes each, as the jukebox does (a song with changes that are
   not saved is held until they are saved).
 - `src/core/music.ts` — the game's side of it. Every screen names a scene and the game plays a piece of that group.
   The calm scene (title, space, orbit, the landing map, stations) plays the piece picked in the **MUSIC list on the
   title screen** (the ticked piece is playing, ticking another changes to it at once, unticking turns the music
-  off; the choice is kept between visits). The other scenes pick a piece of their group at random, never the one
+  off; the choice is kept between visits; where the screen has no room for the whole list it shows one piece
+  with an arrow each side to go through them). The other scenes pick a piece of their group at random, never the one
   that played there last: a fight takes a battle piece, a gentle world a planet piece, a lava, toxic, barren or
   airless world a dark piece, and on any world a danger piece takes over while the explorer is badly hurt, nearly
   out of air or has a giant worm closing in (it stays for 20 seconds after the danger is over). A scene that lasts
