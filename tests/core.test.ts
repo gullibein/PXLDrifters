@@ -570,14 +570,55 @@ describe('rare finds', () => {
 });
 
 describe('what a crew skill is good for', () => {
-  // (the line under the crew cards: two rows of 46 letters in a wide panel, three of 27 in the narrowest)
+  // (the line under the crew cards: two rows of 69 letters in a wide panel, three of 41 in the narrowest)
   const rows = (s: string, max: number) => { let n = 1, len = 0; for (const w of s.split(' ')) { if (len + w.length + (len ? 1 : 0) > max) { n++; len = w.length; } else len += w.length + (len ? 1 : 0); } return n; };
   test('every skill has a line, and the line fits under the cards', async () => {
     const { SKILLS, SKILL_DESC, SKILL_NAME } = await import('../src/data');
     for (const s of SKILLS) {
       expect(SKILL_DESC[s].startsWith(SKILL_NAME[s] + ': '), s).toBe(true);
-      expect(rows(SKILL_DESC[s], 46), s).toBeLessThanOrEqual(2);
-      expect(rows(SKILL_DESC[s], 27), s).toBeLessThanOrEqual(3);
+      expect(rows(SKILL_DESC[s], 69), s).toBeLessThanOrEqual(2);
+      expect(rows(SKILL_DESC[s], 41), s).toBeLessThanOrEqual(3);
     }
+  });
+});
+
+describe('engines, the lamp and carried gear', () => {
+  test('a better engine warps out of a fight sooner', async () => {
+    const { warpTime } = await import('../src/state');
+    const st = newGame('WARP');
+    const times = [1, 2, 3, 4].map((e) => { st.ship.parts.engine = e; return warpTime(st); });
+    expect(times).toEqual([10, 8.5, 7, 5.5]);
+  });
+
+  test('an engineer at the engines counts, and only there', async () => {
+    const { postSkill } = await import('../src/state');
+    const st = newGame('POST');
+    st.crew[0].skills.engineer = 3; st.crew[0].job = 'helm';
+    expect(postSkill(st, 'engines', 'engineer')).toBe(0);
+    st.crew[0].job = 'engines';
+    expect(postSkill(st, 'engines', 'engineer')).toBe(3);
+  });
+
+  test('the lamp starts at two squares and grows with the suit and with light stones', async () => {
+    const { lampRange } = await import('../src/state');
+    const st = newGame('LAMP');
+    const reach = [1, 2, 3, 4].map((v) => { st.ship.parts.suit = v; return lampRange(st); });
+    expect(reach[0]).toBe(2);
+    for (let i = 1; i < 4; i++) expect(reach[i]).toBeGreaterThan(reach[i - 1]);
+    st.ship.parts.suit = 1; st.lamp = 1;
+    expect(lampRange(st)).toBe(3);
+  });
+
+  test('gear is counted, capped, and a save without any still reads as none', async () => {
+    const { addGear, gearOf } = await import('../src/state');
+    const { MAX_GEAR, GEAR, GEAR_IDS } = await import('../src/data');
+    const st = JSON.parse(JSON.stringify(newGame('GEAR')));
+    delete st.gear; delete st.lamp;
+    for (const id of GEAR_IDS) { expect(gearOf(st, id)).toBe(0); expect(GEAR[id].price).toBeGreaterThan(0); }
+    expect(addGear(st, 'ultralight', 2)).toBe(true);
+    expect(gearOf(st, 'ultralight')).toBe(2);
+    expect(addGear(st, 'ultralight', 20)).toBe(true);
+    expect(gearOf(st, 'ultralight')).toBe(MAX_GEAR);
+    expect(addGear(st, 'ultralight')).toBe(false);
   });
 });

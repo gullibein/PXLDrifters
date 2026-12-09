@@ -349,7 +349,7 @@ export function bigText(s: string, x: number, y: number, color: string, scale: n
 }
 
 export function wrap(s: string, maxW: number): string[] {
-  const maxC = Math.max(4, Math.floor((maxW + 1) / 6));
+  const maxC = Math.max(4, Math.floor((maxW + 1) / FW));
   const out: string[] = [];
   for (const para of s.split('\n')) {
     let line = '';

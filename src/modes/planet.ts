@@ -1,20 +1,20 @@
 // Mode C: side-view planet surface. One of the crew flies the lander down and sets it on the ground, then
 // steps out to walk, jetpack, dig for minerals, meet the locals, and build + run a colony. The cross-section shows the base above and the tunnels below.
-import { g, ui as gui, view, rect, wrap, text, textW, panel, button, bar, draw, drawRot, outline, hover, clicked, narrow, PAL, LH } from '../core/gfx';
+import { g, canvas, mk, ui as gui, view, rect, wrap, text, textW, panel, button, bar, draw, drawRot, outline, hover, clicked, narrow, PAL, LH } from '../core/gfx';
 import { down, pressed, setTouchBtns, touch, gest } from '../core/input';
 import { sfx } from '../core/audio';
 import { RNG, hash2 } from '../core/rng';
 import { game, Mode, push, removeMode, toast, save, progress } from '../game';
 import { PlanetDef, genTerrain, planetPos, tempAt, STORM_TEMP, T, TW, TH, TILE, TILE_INFO, SEA_ROW, isSolid } from '../gen';
-import { Bag, RES, RES_IDS, ResId, STRUCTS, STRUCT_IDS, StructId, OBJECTIVES, MAX_PART, PARTS, PartId } from '../data';
-import { addCargo, bagText, bagTotal, cargoCap, cargoUsed, o2Cap, packCap, planetSave, suitRange, jetBurn, jetLift, jetCharge, drillSpeed, zapper, hasZapper, Struct, explorerOf, giveXp, LostPack } from '../state';
+import { Bag, RES, RES_IDS, ResId, STRUCTS, STRUCT_IDS, StructId, OBJECTIVES, MAX_PART, PARTS, PartId, GEAR, GEAR_IDS, GearId } from '../data';
+import { addCargo, postSkill, bagText, bagTotal, cargoCap, cargoUsed, o2Cap, packCap, planetSave, suitRange, jetBurn, jetLift, jetCharge, drillSpeed, zapper, hasZapper, Struct, explorerOf, giveXp, LostPack, lampRange, gearOf } from '../state';
 import { pauseButton, pauseMode } from './pause';
 import { colonyCatchUp, colonyInfo, colonyStep, colonists } from '../colony';
 import { astronaut, BIOMES, AIRLESS, hills, landerSprite, LANDER_W, LANDER_H, LANDER_JETS, suitColor, structSprite, tileSet, chip, treeSprite, creatureSprite, faunaOf } from '../art';
 import { dialog, crewRow, shipScreen } from './screens';
 import { SKILL_SHORT } from '../data';
 import { portrait } from '../art';
-import { relicEvent, vaultEvent } from '../events';
+import { relicEvent, vaultEvent, ruinFind, ruinKind } from '../events';
 import { makeWorms } from './worm';
 import { placeShipNear, orbitBody } from './space';
 import { makeWildlife } from './wildlife';
@@ -97,7 +97,14 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   let infoTab = 0;
   let slipUp = false; // she is being eased up into an opening beside her (so the easing carries on once a jump's speed is spent)
   const camSeen = { x: 0, y: 0 }; // where the camera was when last drawn (to read finger positions) // the "backpack full" notice shows once each time it fills up
-  let ui: 'none' | 'build' | 'colony' | 'info' = 'none', buildSel = 0;
+  let ui: 'none' | 'build' | 'colony' | 'info' | 'gear' | 'scan' = 'none', buildSel = 0;
+  // ---- the dark underground. Four squares down the daylight is gone: only what the suit's lamp reaches is seen as
+  // it is. What has been seen before (in the lamp, or from up on the surface) stays as a grey memory with nothing
+  // moving in it, and the rest is fog. `seen`: 1 = has been seen; 2 = sounded by a sonic sensor (its ore shows).
+  const seen = new Uint8Array(TW * TH);
+  let dark = 0, flare = 0; // how far the dark has closed in (0..1); seconds an ultralight still burns
+  let snap: HTMLCanvasElement | null = null; // the ground as drawn this frame, before anything that moves
+  let scanAt = -1, pingT = 9; // the sensor whose reading is open; seconds since one was planted (its ping runs down the screen first)
   let banner = 6, stormOn = false, stormT = 40 + Math.random() * 40, saveT = 0, time = 0;
   let parts: Part[] = [], zaps: { x: number; y: number; vx: number; t: number; dmg: number }[] = [];
   // temperature the astronaut feels right now, and how much of it comes from lava close by
@@ -114,6 +121,8 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   game.dbg.erupt = () => { eruptT = 4.5; };
   game.dbg.zapCount = () => zapsFired;
   game.dbg.storm = () => { stormOn = true; stormT = 30; };
+  game.dbg.find = (kind: Parameters<typeof ruinFind>[0]) => push(dialog(ruinFind(kind, who, () => {}, def.seed))); // (play-tests: what a ruin can hold)
+  game.dbg.dark = () => ({ dark, flare, seen: seen.reduce((n, v) => n + (v ? 1 : 0), 0) });
   game.dbg.parts = () => parts;
   game.dbg.warpPx = (x: number, y: number) => { pl.x = x; pl.y = y; pl.vx = pl.vy = 0; pl.hp = 100; };
   game.dbg.warp = (tx: number) => { pl.x = tx * 8; pl.y = surface[tx] * 8 - 40; pl.vy = 0; };
@@ -129,6 +138,34 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   const nearShip = () => Math.abs(pl.x + 3 - (shipTx * 8 + 8)) < 20 && Math.abs(pl.y + PH - shipGY * 8) < 22;
   const inStruct = (types: StructId[]) => ps.structs.find((s) => types.includes(s.type) && pl.x + PW > s.x * 8 && pl.x < s.x * 8 + 24 && pl.y + PH > (s.y - 1) * 8 && pl.y < (s.y + 1) * 8);
   const atStruct = () => inStruct(STRUCT_IDS);
+  /** how many squares her feet are below the surface (0 standing on it) */
+  const depthNow = () => Math.floor((pl.y + PH) / 8) - surface[Math.max(0, Math.min(TW - 1, Math.floor((pl.x + 3) / 8)))];
+  // a sonic sensor sounds the ground under it, twenty squares to either side and a hundred down
+  const SCAN_W = 20, SCAN_D = 100, FLARE = 7;
+  const sounded = (x: number) => {
+    for (let tx = Math.max(0, x - SCAN_W); tx <= Math.min(TW - 1, x + SCAN_W); tx++)
+      for (let ty = Math.max(0, surface[tx] - 1); ty < Math.min(TH, surface[x] + SCAN_D); ty++) seen[ty * TW + tx] = 2;
+  };
+  for (const x of ps.scans ?? []) sounded(x);
+  const sensorHere = () => (ps.scans ?? []).find((x) => Math.abs(x * 8 + 4 - (pl.x + 3)) < 10 && Math.abs(depthNow()) <= 1);
+  const gearHeld = () => GEAR_IDS.filter((id) => gearOf(st, id) > 0);
+  /** use one of a kind of gear, here and now */
+  function useGear(id: GearId) {
+    if (gearOf(st, id) <= 0) return;
+    const spend = () => { st.gear![id] = gearOf(st, id) - 1; ui = 'none'; };
+    if (id === 'ultralight') {
+      if (dark < 0.5) return toast('THERE IS LIGHT ENOUGH HERE', PAL.s, 3);
+      flare = FLARE; spend(); sfx('zap');
+    } else if (id === 'air') {
+      if (pl.o2 >= o2Cap(st) - 0.5) return toast('THE SUIT IS FULL OF AIR ALREADY', PAL.s, 3);
+      pl.o2 = o2Cap(st); spend(); sfx('good'); toast('THE SUIT IS FULL OF AIR AGAIN', PAL.l);
+    } else {
+      const x = Math.max(0, Math.min(TW - 1, Math.floor((pl.x + 3) / 8)));
+      if (!pl.ground || Math.abs(depthNow()) > 1) return toast('PLANT IT ON THE GROUND, UP ON THE SURFACE', PAL.y, 3);
+      if ((ps.scans ?? []).some((q) => Math.abs(q - x) < 4)) return toast('THERE IS A SENSOR HERE ALREADY', PAL.s, 3);
+      (ps.scans ??= []).push(x); sounded(x); spend(); scanAt = x; pingT = 0; sfx('jump');
+    }
+  }
   const protectedTile = (tx: number, ty: number) =>
     (ty === shipGY && tx >= shipTx - 1 && tx <= shipTx + 2) || ps.structs.some((s) => ty === s.y + 1 && tx >= s.x && tx <= s.x + 2);
   const puff = (x: number, y: number, n: number, c: string, sp = 30) => {
@@ -330,14 +367,20 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
     if (Math.floor(digT * 9) !== Math.floor((digT - dt) * 9)) sfx('dig');
     if (digT < digNeed) return true;
     digKey = -1;
-    if (info.yields && !toPack(info.yields)) return true; // leave the ore in the wall until there is room
+    // (a relic in a ruin's wall may turn out to be something else: only a true relic goes in the pack)
+    const find = t === T.RELIC ? ruinKind(hash2(def.seed + 91, tx, ty)) : null;
+    if (info.yields && !(find && find !== 'relic') && !toPack(info.yields)) return true; // leave the ore in the wall until there is room
     if (info.yields && giveXp(who, 2)) toast(who.name + ' LEVELLED UP!', PAL.l); // digging ore out teaches the explorer
     setTile(tx, ty, T.AIR);
     if (tileAt(tx, ty - 1) === T.PLANT) setTile(tx, ty - 1, T.AIR);
     st.stats.dug++;
     progress();
     if (t === T.VAULT) push(dialog(vaultEvent(def.seed, (n) => { pack.relic = (pack.relic ?? 0) + n; })));
-    if (t === T.RELIC) push(dialog(relicEvent(() => { pack.relic = Math.max(0, (pack.relic ?? 0) - 1); })));
+    if (t === T.RELIC && find === 'relic') push(dialog(relicEvent(() => { pack.relic = Math.max(0, (pack.relic ?? 0) - 1); })));
+    else if (find) push(dialog(ruinFind(find, who, () => {
+      // the map stone: the ground for thirty squares round shows as a sensor would show it
+      for (let y = Math.max(0, ty - 30); y < Math.min(TH, ty + 31); y++) for (let x = Math.max(0, tx - 30); x < Math.min(TW, tx + 31); x++) if (Math.hypot(x - tx, y - ty) <= 30) seen[y * TW + x] = 2;
+    }, def.seed + tx * 7 + ty)));
     return true;
   }
 
@@ -416,7 +459,8 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
     // and the vents open, until it is half cool again (about two seconds)
     if (l.hot) { l.heat -= 25 * dt; if (l.heat <= 50) l.hot = false; }
     else {
-      l.heat = Math.max(0, l.heat + ((main ? 11 : -8) + (side ? 3 : 0)) * dt);
+      // (an engineer at the ship's ENGINES post has the lander tuned: it takes longer to run hot)
+      l.heat = Math.max(0, l.heat + ((main ? 11 : -8) + (side ? 3 : 0)) / (main || side ? 1 + 0.08 * postSkill(st, 'engines', 'engineer') : 1) * dt);
       if (l.heat >= 100) { l.heat = 100; l.hot = true; sfx('bad'); toast('THE ENGINES HAVE OVERHEATED! THEY CUT OUT UNTIL THEY COOL', PAL.r, 4); }
     }
     // it leans a little into a sideways move
@@ -463,7 +507,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   const self: Mode = {
     canPause: () => ui === 'none',
     // a gentle world, a harsh or airless one, or (for as long as it lasts, and a little after) immediate danger
-    get music() { return dangerT > 0 ? 'danger' : def.atmo === 'none' || def.type === 'lava' || def.type === 'toxic' || def.type === 'barren' ? 'dark' : 'planet'; },
+    get music() { return dangerT > 0 || airLow ? 'danger' : def.atmo === 'none' || def.type === 'lava' || def.type === 'toxic' || def.type === 'barren' ? 'dark' : 'planet'; },
     get help() { return ld ? 'landing' : 'planet'; },
     update(dt) {
       st.time += dt; time += dt;
@@ -506,6 +550,8 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       if (pressed('KeyC')) ui = ui === 'colony' ? 'none' : 'colony';
       if (pressed('Tab')) { push(shipScreen()); return; } // (the Ship Control Panel opens anywhere)
       if (pressed('KeyI')) ui = ui === 'info' ? 'none' : 'info';
+      if (pressed('KeyG') && gearHeld().length) ui = ui === 'gear' ? 'none' : 'gear';
+      if (ui === 'gear') gearHeld().forEach((id, i) => { if (pressed('Digit' + (i + 1))) useGear(id); });
       if (pressed('Escape')) ui = 'none';
       if (openBase) { openBase = false; ui = 'colony'; }
       if (ui === 'build') STRUCT_IDS.forEach((s, i) => { if (pressed('Digit' + (i + 1))) build(s); });
@@ -513,7 +559,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       // ---- weather
       if (def.storm > 0) {
         stormT -= dt;
-        if (stormT <= 0) { stormOn = !stormOn; stormT = stormOn ? 14 + Math.random() * 10 : 45 + Math.random() * 45; if (stormOn) { if (!wxHurt) toast(def.weather + '. IT DOES NO HARM', PAL.s); else toast(def.weather + (wxStyle?.blown ? '! GET BELOW GROUND OR INDOORS' : '! GET UNDER A ROOF'), PAL.o); } }
+        if (stormT <= 0) { stormOn = !stormOn; stormT = stormOn ? 14 + Math.random() * 10 : 45 + Math.random() * 45; if (stormOn && depthNow() <= 5) { if (!wxHurt) toast(def.weather + '. IT DOES NO HARM', PAL.s); else toast(def.weather + (wxStyle?.blown ? '! GET BELOW GROUND OR INDOORS' : '! GET UNDER A ROOF'), PAL.o); } }
       }
 
       // ---- movement
@@ -534,7 +580,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         if (sy < -SWIPE_MIN && ay >= ax * 0.6) J = true;
         if (sy > SWIPE_MIN && ay > ax) D = true; // drilling down wants a clearly downward swipe
       }
-      const locked = ui === 'colony' || ui === 'info';
+      const locked = ui === 'colony' || ui === 'info' || ui === 'scan';
       if (packN() < packCap(st)) packFullShown = false;
       const swim = tileAt(Math.floor((pl.x + 3) / 8), Math.floor((pl.y + 4) / 8)) === T.WATER; // water slows and floats you
       pl.vx = locked ? 0 : ((R ? 1 : 0) - (L ? 1 : 0)) * (swim ? 36 : 58);
@@ -713,6 +759,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
           if (toPack(def.type === 'garden' ? 'food' : 'bio')) setTile(cx, cy, T.AIR);
         } else if (here === T.WATER && def.type !== 'toxic') toPack('water');
         else if (atStruct()) openBase = true; // at a building: look inside
+        else if (sensorHere() !== undefined) { scanAt = sensorHere()!; ui = 'scan'; sfx('ui'); }
       }
 
       // ---- survival
@@ -737,7 +784,12 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       }
       airLow = low;
       // immediate danger (it decides the music): badly hurt, nearly out of air, or a giant worm closing in
-      dangerT = pl.hp < 35 || low || worms.near > 0.3 ? 20 : Math.max(0, dangerT - dt);
+      // (running out of air is danger for as long as it lasts and not a moment longer: see `music`)
+      dangerT = pl.hp < 35 || worms.near > 0.3 ? 20 : Math.max(0, dangerT - dt);
+      // the dark closes in four squares down, and lifts again on the way up; an ultralight burns down
+      dark = Math.max(0, Math.min(1, dark + (depthNow() >= 4 ? 2.5 : -2.5) * dt));
+      flare = Math.max(0, flare - dt);
+      if (pingT < 1.4 && (pingT += dt) >= 1.4) ui = 'scan';
       if (here === T.LAVA || tileAt(cx, Math.floor((pl.y + PH - 1) / 8)) === T.LAVA) { pl.hp -= 45 * dt; pl.hurt = 0.2; }
       if (here === T.WATER && def.type === 'toxic') { pl.hp -= 7 * dt; toast('THE SLUDGE BURNS! GET OUT', PAL.o, 8); }
       // out in the weather: what falls from the sky reaches anyone with nothing solid over their head, however deep
@@ -882,6 +934,12 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         for (let i = 0; i < Math.floor(f * 10); i++) rect(sx + ((i * 5) % 8), sy + ((i * 3) % 8), 1, 2, PAL.k);
       }
 
+      // sonic sensors: a small mast where each was planted, with a light that winks
+      for (const x of ps.scans ?? []) {
+        const sx = x * 8 - camX, sy = topRow(x) * 8 - camY;
+        rect(sx + 1, sy - 1, 6, 1, PAL.d); rect(sx + 3, sy - 7, 2, 6, PAL.s); rect(sx + 1, sy - 9, 6, 2, PAL.a);
+        rect(sx + 3, sy - 10, 2, 1, Math.floor(time * 2) % 2 ? PAL.l : PAL.g);
+      }
       // buildings, ship
       const info = colonyInfo(st, def, ps, stormOn);
       for (const s of ps.structs) {
@@ -925,6 +983,11 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       if (ui === 'build') {
         const { gx, gy } = ghost();
         outline(gx * 8 - camX, (gy - 1) * 8 - camY, 24, 16, canPlace(gx, gy) ? PAL.l : PAL.r);
+      }
+      // (in the dark: the ground as it stands now is kept, to draw again over whatever moves out of the light)
+      if (dark >= 1) {
+        if (!snap || snap.width !== W || snap.height !== H) snap = mk(W, H)[0];
+        snap.getContext('2d')!.drawImage(canvas, 0, 0);
       }
       // creatures, player
       wild.draw(camX, camY, time);
@@ -1003,10 +1066,45 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         }
         if (def.weather === 'THUNDER' && stormOn) {
           if (flash <= 0 && Math.random() < wdt * 0.2) { flash = 0.14; sfx('boom'); }
-          if (flash > 0) { flash -= wdt; rect(0, 0, W, H, 'rgba(244,244,244,0.22)'); }
+          if (flash > 0) { flash -= wdt; if (dark < 1) rect(0, 0, W, H, 'rgba(244,244,244,0.22)'); }
         }
       }
       wxCam.x = camX; wxCam.y = camY;
+
+      // ---- the dark. Up in the daylight everything on the screen is seen (and remembered). Underground, a square
+      // is lit if the lamp reaches it; just past that it is half lit; a square seen before is a grey memory of
+      // the ground alone (drawn again from `snap`, so that no creature or weather shows in it); the rest is fog.
+      {
+        const fx0 = Math.floor(camX / 8), fy0 = Math.floor(camY / 8), fx1 = fx0 + Math.ceil(W / 8), fy1 = fy0 + Math.ceil(H / 8);
+        // (an ultralight reaches most of the screen, and sinks back to the lamp in its last second and a half)
+        const reach = lampRange(st) + (flare > 0 ? (15 - lampRange(st)) * Math.min(1, flare / 1.5) : 0);
+        const px = pl.x + 3, py = pl.y + 4, FOG = '#24262f', DEEP = '#1b1c24';
+        for (let ty = fy0; ty <= fy1; ty++)
+          for (let tx = fx0; tx <= fx1; tx++) {
+            const inMap = tx >= 0 && tx < TW && ty >= 0 && ty < TH, k = ty * TW + tx;
+            if (dark <= 0) { if (inMap && !seen[k]) seen[k] = 1; continue; }
+            const d = Math.hypot(tx * 8 + 4 - px, ty * 8 + 4 - py) / 8, sx = tx * 8 - camX, sy = ty * 8 - camY;
+            if (d <= reach + 1.5 && inMap && !seen[k]) seen[k] = 1;
+            if (d <= reach + 0.5) continue;
+            if (d <= reach + 1.5) { g.globalAlpha = 0.5 * dark; rect(sx, sy, 8, 8, FOG); continue; }
+            const known = !inMap || seen[k] > 0; // (the sky over the map is always known)
+            if (!known) { g.globalAlpha = dark; rect(sx, sy, 8, 8, DEEP); if (dark >= 1 && hash2(def.seed + 5, tx, ty) > 0.82) rect(sx + ((tx * 3) % 5), sy + ((ty * 5) % 6), 2, 1, FOG); continue; }
+            if (snap && dark >= 1) {
+              const cx0 = Math.max(0, sx), cy0 = Math.max(0, sy), cw = Math.min(W, sx + 8) - cx0, chh = Math.min(H, sy + 8) - cy0;
+              if (cw > 0 && chh > 0) { g.globalAlpha = 1; g.drawImage(snap, cx0, cy0, cw, chh, cx0, cy0, cw, chh); }
+            }
+            // what a sensor has sounded shows through: ore, water, lava, and what the old ones built
+            const t = inMap ? tiles[k] : T.AIR, shows = inMap && seen[k] === 2 && (TILE_INFO[t]?.yields !== undefined || t === T.LAVA || t === T.WATER || t === T.RUIN || t === T.VAULT);
+            g.globalAlpha = dark * (shows ? 0.35 : 0.8);
+            rect(sx, sy, 8, 8, FOG);
+          }
+        g.globalAlpha = 1;
+        // a sensor just planted: its ping runs down through the ground
+        if (pingT < 1.4 && scanAt >= 0) {
+          const sx = scanAt * 8 + 4 - camX, sy = topRow(scanAt) * 8 - camY;
+          for (let i = 0; i < 3; i++) { const r = (pingT * 150 - i * 22); if (r > 0) for (let a = 0.15; a < 3; a += 0.04) rect(sx + Math.cos(a) * r, sy + Math.sin(a) * r, 1, 1, i ? PAL.c : PAL.a); }
+        }
+      }
 
       // ---- HUD (two rows when the view is narrow, as on a phone held upright)
       camSeen.x = camX; camSeen.y = camY;
@@ -1043,11 +1141,13 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       // thermometer: red = too hot for the suit, blue = too cold, yellow = getting close
       const [coldLim, hotLim] = suitRange(st);
       const bad = temp > hotLim || temp < coldLim, near = temp > hotLim - 10 || temp < coldLim + 10;
-      if (!bad || Math.floor(time * 4) % 2) text(`${Math.round(temp)}C`, slim ? 70 : 185, row2, temp > hotLim ? PAL.r : temp < coldLim ? PAL.a : near ? PAL.y : PAL.w);
+      if (!bad || Math.floor(time * 4) % 2) text(`${Math.round(temp)}C`, slim ? 70 : 166, row2, temp > hotLim ? PAL.r : temp < coldLim ? PAL.a : near ? PAL.y : PAL.w);
       const depth = Math.floor((pl.y + PH) / 8) - surface[Math.max(0, Math.min(TW - 1, Math.floor((pl.x + 3) / 8)))];
       // INFO: what this place is like (it used to be printed across the screen on landing)
       if (slim ? button(W - 32, 12, 30, 10, 'INFO', { on: ui === 'info' }) : button(W - 100, 1, 30, 10, 'INFO', { on: ui === 'info' })) ui = ui === 'info' ? 'none' : 'info';
       if (button(W - 68, 1, 34, 10, 'BUILD', { on: ui === 'build' })) ui = ui === 'build' ? 'none' : 'build';
+      // GEAR: only with something to use (G)
+      if (gearHeld().length && (slim ? button(W - 32, top + 2, 30, 10, 'GEAR', { on: ui === 'gear' }) : button(W - 132, 1, 30, 10, 'GEAR', { on: ui === 'gear' }))) ui = ui === 'gear' ? 'none' : 'gear';
       if (button(W - 32, 1, 30, 10, 'BASE', { on: ui === 'colony' })) ui = ui === 'colony' ? 'none' : 'colony';
       if (depth > 0) {
         // small down arrow + how deep you are: on the second HUD row, or under the buttons in a wide view
@@ -1065,7 +1165,9 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       if (!panelOpen()) pauseButton(2, top + 2);
       if (!nearShip() && !panelOpen() && button(15, top + 2, 44, 11, 'RESCUE', { danger: true })) { ui = 'none'; rescue(); }
       const hudBottom = top + 15;
-      if (stormOn) text(wxHurt ? def.weather + '!' : def.weather, W / 2, hudBottom + 2, wxHurt ? PAL.o : PAL.s, 1, true);
+      // (the weather is no news more than five squares under the ground)
+      if (depth > 5) { /* nothing */ }
+      else if (stormOn) text(wxHurt ? def.weather + '!' : def.weather, W / 2, hudBottom + 2, wxHurt ? PAL.o : PAL.s, 1, true);
       else if (def.storm > 0 && stormT < 6 && Math.floor(time * 3) % 2) text(def.weather + ' COMING...', W / 2, hudBottom + 2, wxHurt ? PAL.y : PAL.s, 1, true);
       if (banner > 0 && ui === 'none') {
         // arrival: just where you are, plus anything that will hurt. The rest is behind the INFO button.
@@ -1080,7 +1182,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       }
       if (ui === 'none') {
         const here = tileAt(Math.floor((pl.x + 3) / 8), Math.floor((pl.y + 4) / 8));
-        const hint = nearShip() ? (tank() <= 0 ? 'CALL FOR A TOW' : 'BOARD THE LANDER') : here === T.PLANT ? 'PICK PLANT' : here === T.WATER && def.type !== 'toxic' ? 'COLLECT WATER' : petTarget() ? 'SAY HELLO' : atStruct() ? 'OPEN BASE' : '';
+        const hint = nearShip() ? (tank() <= 0 ? 'CALL FOR A TOW' : 'BOARD THE LANDER') : here === T.PLANT ? 'PICK PLANT' : here === T.WATER && def.type !== 'toxic' ? 'COLLECT WATER' : petTarget() ? 'SAY HELLO' : atStruct() ? 'OPEN BASE' : sensorHere() !== undefined ? 'READ THE SENSOR' : '';
         // the prompt is a real button: click or tap it, or press E
         if (hint) { const label = (touch.on ? '' : 'E: ') + hint, w = textW(label) + 10; if (button(W / 2 - w / 2, H / 2 + 20, w, 13, label)) wantUse = true; }
       }
@@ -1108,6 +1210,26 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       }
       if (ui === 'colony') drawColony(W, H);
       if (ui === 'info') drawInfo(W, H);
+      if (ui === 'scan') drawScan(W, H);
+      if (ui === 'gear') {
+        // the gear carried: one line each with how many, and a button (or its number) to use one here
+        const held = gearHeld(), w = Math.min(150, W - 8), x = Math.floor((W - w) / 2), y = hudBottom + 2;
+        if (!held.length) ui = 'none';
+        else {
+          let tipOf: GearId = held[0];
+          held.forEach((id, i) => { if (hover(x + 3, y + 4 + i * 12, w - 6, 12)) tipOf = id; });
+          const desc = wrap(GEAR[tipOf].desc, w - 12);
+          panel(x, y, w, 8 + held.length * 12 + desc.length * LH + 4);
+          held.forEach((id, i) => {
+            const ry = y + 5 + i * 12;
+            text(String(i + 1), x + 6, ry + 1, PAL.y);
+            text(GEAR[id].name, x + 14, ry + 1, id === tipOf ? PAL.w : PAL.s);
+            text('x' + gearOf(st, id), x + w - 40, ry + 1, PAL.l, 2);
+            if (button(x + w - 36, ry, 30, 10, 'USE')) useGear(id);
+          });
+          desc.forEach((l, i) => text(l, x + 6, y + 7 + held.length * 12 + i * LH, PAL.s));
+        }
+      }
 
       if (flashT < FLASH) rect(0, 0, W, H, `rgba(200,30,45,${(0.3 * Math.sin((Math.PI * flashT) / FLASH)).toFixed(3)})`);
 
@@ -1116,7 +1238,50 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
   };
 
   const lifeKey = (lf: { name: string }) => def.id.split('@')[0] + ':' + lf.name; // logged per planet, whichever site you met it at
-  const panelOpen = () => ui === 'colony' || ui === 'info';
+  const panelOpen = () => ui === 'colony' || ui === 'info' || ui === 'scan';
+
+  /** What a sonic sensor has found: the ground under it drawn small, a square to a dot, with a count of what is in it. */
+  function drawScan(W: number, H: number) {
+    const x0 = Math.max(0, scanAt - SCAN_W), x1 = Math.min(TW - 1, scanAt + SCAN_W);
+    let top = TH; for (let tx = x0; tx <= x1; tx++) top = Math.min(top, surface[tx]);
+    top = Math.max(0, top - 2);
+    const rows = Math.min(TH, surface[scanAt] + SCAN_D) - top, cols = x1 - x0 + 1;
+    const k = W >= 184 && H - 44 >= rows * 2 ? 2 : 1, mw = cols * k, mh = rows * k;
+    // what is down there, counted
+    const n: Partial<Record<ResId, number>> = {}; let lava = 0, water = 0, built = 0;
+    for (let ty = top; ty < top + rows; ty++) for (let tx = x0; tx <= x1; tx++) {
+      const t = tiles[ty * TW + tx], r = TILE_INFO[t]?.yields;
+      if (t === T.LAVA) lava++; else if (t === T.WATER) water++; else if (t === T.RUIN || t === T.VAULT || t === T.RELIC) built++;
+      else if (r) n[r] = (n[r] ?? 0) + 1;
+    }
+    const found: [string, string][] = RES_IDS.filter((r) => n[r]).map((r) => [`${RES[r].short} ${n[r]}`, RES[r].color] as [string, string]);
+    if (water) found.push(['WATER', '#41a6f6']);
+    if (lava) found.push(['LAVA', PAL.r]);
+    if (built) found.push(['RUINS', PAL.y]);
+    if (!found.length) found.push(['BARE ROCK', PAL.s]);
+    const w = 8 + mw + 20 + 50 + 6, h = 18 + Math.max(mh, found.length * (LH + 1)) + 6, x = Math.floor((W - w) / 2), y = Math.max(2, Math.floor((H - h) / 2));
+    gui.nav = true;
+    panel(x, y, w, h, 'SONIC SCAN');
+    if (button(x + w - 44, y + 2, 42, 11, 'CLOSE')) ui = 'none';
+    const mx = x + 6, my = y + 18;
+    rect(mx - 1, my - 1, mw + 2, mh + 2, PAL.d);
+    for (let ty = 0; ty < rows; ty++) for (let tx = 0; tx < cols; tx++) {
+      const t = tiles[(top + ty) * TW + x0 + tx], r = TILE_INFO[t]?.yields;
+      const c = t === T.AIR || t === T.PLANT ? (top + ty < surface[x0 + tx] ? '#0c0d18' : '#1a1c2c') : t === T.LAVA ? PAL.r : t === T.WATER ? '#41a6f6'
+        : t === T.RUIN ? '#8b6b2c' : t === T.VAULT || t === T.RELIC ? PAL.y : r ? RES[r].color : t === T.BEDROCK ? '#0c0d18' : t === T.HARD ? '#4a4e63' : '#333649';
+      rect(mx + tx * k, my + ty * k, k, k, c);
+    }
+    // where the sensor stands and where she is; and how deep, down the side (a square is two metres)
+    rect(mx + (scanAt - x0) * k, my + (surface[scanAt] - top - 1) * k, k, k, PAL.a);
+    const ptx = Math.floor((pl.x + 3) / 8), pty = Math.floor((pl.y + 4) / 8);
+    if (ptx >= x0 && ptx <= x1 && pty >= top && pty < top + rows && Math.floor(time * 3) % 2) rect(mx + (ptx - x0) * k, my + (pty - top) * k, k, k, PAL.w);
+    for (let d = 25; surface[scanAt] - top + d < rows; d += 25) {
+      const ly = my + (surface[scanAt] - top + d) * k;
+      rect(mx + mw + 1, ly, 3, 1, PAL.s);
+      text(d * 2 + 'M', mx + mw + 5, ly - 3, PAL.d);
+    }
+    found.forEach(([msg, c], i) => text(msg, mx + mw + 24, my + i * (LH + 1), c));
+  }
   const placeName = (def.site ? def.site.label + ' ON ' : 'PLANET ') + def.name;
   const controlTips = () => touch.on
     ? ['SWIPE AND HOLD: SIDEWAYS TO WALK, UP TO FLY, DOWN TO DRILL', 'TOUCH WITH A SECOND FINGER TO SHOOT']
@@ -1185,7 +1350,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
         ['drill', `${Math.round(drillSpeed(st) * 100)}% SPEED`],
         ['zapper', hasZapper(st) ? `${(1 / gun.cd).toFixed(1)}/S  REACH ${Math.round(gun.reach / 8)}  HIT ${gun.dmg}` : 'NONE YET'],
         ['jetpack', `${(100 / jetBurn(st)).toFixed(1)}S BURST`],
-        ['suit', `${coldLim}C TO ${hotLim}C, ${o2Cap(st)}S AIR`],
+        ['suit', `${coldLim}C TO ${hotLim}C, ${o2Cap(st)}S AIR, LAMP ${lampRange(st)}`],
       ];
       for (const [p, stat] of rows) {
         text(PARTS[p].name, x + 6, ry, PAL.y);
@@ -1195,6 +1360,7 @@ export function planetMode(def: PlanetDef, drop = false): Mode {
       }
       ry += 2;
       para(`BACKPACK: ${packN()}/${packCap(st)}   SHIP CARGO: ${cargoUsed(st)}/${cargoCap(st)}`, PAL.s);
+      if (gearHeld().length) para('CARRIED (G): ' + gearHeld().map((id) => `${gearOf(st, id)} ${GEAR[id].name}`).join(', '), PAL.s);
       para('BETTER GEAR IS SOLD AT A STATION SHIPYARD', PAL.d);
     } else if (infoTab === 3) {
       // ---- the creatures of this world that you have logged, each with its picture

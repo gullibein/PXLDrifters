@@ -33,7 +33,7 @@ export const SKILL_NAME: Record<Skill, string> = { pilot: 'PILOT', engineer: 'EN
 /** what a skill is good for, in a line (shown under a crew card when the skill is pointed at) */
 export const SKILL_DESC: Record<Skill, string> = {
   pilot: 'PILOT: AT THE HELM, TURNS THE SHIP FASTER. FLIES IT OUT OF TROUBLE',
-  engineer: 'ENGINEER: AT THE SHIELDS, RECHARGES THEM FASTER. RUNS AIR AND WATER AT A BASE',
+  engineer: 'ENGINEER: AT THE SHIELDS, FASTER RECHARGE. AT THE ENGINES, MORE THRUST, A COOLER LANDER. AT A BASE, AIR AND WATER',
   gunner: 'GUNNER: AT THE WEAPONS, RELOADS THEM FASTER',
   science: 'SCIENCE: MAKES SENSE OF THE RELICS, RIFTS AND ALIEN TECH YOU COME ACROSS',
   miner: 'MINER: DIGS FASTER AS THE EXPLORER. RUNS A MINING RIG AT A BASE',
@@ -45,7 +45,7 @@ export type PartId = 'engine' | 'tank' | 'gyro' | 'shield' | 'weapon' | 'reactor
 export const MAX_PART = 4;
 /** cost[i] / need[i] = price of upgrading from level i+1 to level i+2 */
 export const PARTS: Record<PartId, { name: string; desc: string; cost: number[]; need: (Bag | null)[]; first?: number }> = {
-  engine: { name: 'ENGINE', desc: 'THRUST, SPEED, JUMP RANGE', cost: [250, 600, 1400], need: [null, { titanium: 4 }, { crystal: 3 }] },
+  engine: { name: 'ENGINE', desc: 'THRUST, SPEED, JUMP RANGE, QUICKER WARP OUT', cost: [250, 600, 1400], need: [null, { titanium: 4 }, { crystal: 3 }] },
   tank: { name: 'FUEL TANK', desc: 'MORE FUEL: FLY AND JUMP FURTHER', cost: [150, 380, 850], need: [null, { iron: 8 }, { titanium: 5 }] },
   gyro: { name: 'GYRO', desc: 'TURNING', cost: [120, 300, 700], need: [null, null, { titanium: 4 }] },
   shield: { name: 'SHIELDS', desc: 'SHIELD HOLDS LONGER, RECHARGES FASTER', cost: [300, 700, 1500], need: [null, { crystal: 2 }, { crystal: 5 }] },
@@ -56,7 +56,7 @@ export const PARTS: Record<PartId, { name: string; desc: string; cost: number[];
   drill: { name: 'DRILL', desc: 'DIG FASTER, HARDER ROCK', cost: [150, 420, 1000], need: [null, { titanium: 3 }, { crystal: 2 }] },
   // (the one part you do not start with: `first` is what the first one costs)
   zapper: { name: 'ZAPPER', desc: 'ASTRONAUT GUN: RANGE, RATE, POWER', first: 90, cost: [130, 360, 800], need: [null, { copper: 5 }, { crystal: 2 }] },
-  suit: { name: 'SUIT', desc: 'OXYGEN, BACKPACK, HEAT + COLD', cost: [140, 380, 850], need: [null, null, { crystal: 1 }] },
+  suit: { name: 'SUIT', desc: 'OXYGEN, BACKPACK, HEAT + COLD, A BRIGHTER LAMP', cost: [140, 380, 850], need: [null, null, { crystal: 1 }] },
   jetpack: { name: 'JETPACK', desc: 'LONGER JETPACK BURSTS', cost: [160, 420, 950], need: [null, { copper: 6 }, { titanium: 4 }] },
 };
 export const PART_IDS = Object.keys(PARTS) as PartId[];
@@ -182,3 +182,13 @@ export const OBJECTIVES: string[] = [
   'JUMP TO ANOTHER STAR SYSTEM',
   'EXPLORE! FIND RELICS, UPGRADE, EXPAND',
 ];
+
+// ---- explorer's gear: things carried down to a planet and used up there. Some stations sell some of it.
+export type GearId = 'ultralight' | 'sonic' | 'air';
+export const GEAR_IDS: GearId[] = ['ultralight', 'sonic', 'air'];
+export const MAX_GEAR = 9;
+export const GEAR: Record<GearId, { name: string; desc: string; price: number }> = {
+  ultralight: { name: 'ULTRALIGHT', desc: 'A FLARE FOR THE DARK UNDERGROUND: LIGHTS UP MOST OF THE SCREEN FOR A FEW SECONDS', price: 55 },
+  sonic: { name: 'SONIC SENSOR', desc: 'PLANT IT ON THE SURFACE: IT SOUNDS THE GROUND A HUNDRED SQUARES DOWN AND SHOWS WHAT IS THERE. WORKS ONCE', price: 240 },
+  air: { name: 'AIR CANISTER', desc: 'FILLS THE SUIT WITH AIR, ONCE', price: 40 },
+};

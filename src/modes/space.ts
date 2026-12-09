@@ -267,7 +267,7 @@ export const spaceMode: Mode = {
 
     // ---- flight
     if (!orbiting && !ending) {
-      const eng = sh.parts.engine, turn = (2.3 + 0.5 * sh.parts.gyro) * (1 + 0.05 * posted('helm', 'pilot')), acc = 70 + 28 * eng, vmax = 170 + 35 * eng;
+      const eng = sh.parts.engine, turn = (2.3 + 0.5 * sh.parts.gyro) * (1 + 0.05 * posted('helm', 'pilot')), acc = (70 + 28 * eng) * (1 + 0.04 * posted('engines', 'engineer')), vmax = 170 + 35 * eng;
       if (down('ArrowLeft', 'KeyA')) sh.angle -= turn * dt;
       sh.angle += gest.dx * view.scale * SWIPE_TURN; // touch: swipe sideways to turn
       if (down('ArrowRight', 'KeyD')) sh.angle += turn * dt;

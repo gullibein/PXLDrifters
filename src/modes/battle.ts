@@ -6,7 +6,7 @@ import { down, pressed, setTouchBtns, touch, gest } from '../core/input';
 import { sfx } from '../core/audio';
 import { hash2 } from '../core/rng';
 import { game, Mode, push, removeMode, toast } from '../game';
-import { maxHull, shipCrew, shieldTime, shieldRecharge, reloadRate, launcherCharge, ammoOf, gadgetCharge, launcherRecoil } from '../state';
+import { maxHull, postSkill, warpTime, shieldTime, shieldRecharge, reloadRate, launcherCharge, ammoOf, gadgetCharge, launcherRecoil } from '../state';
 import { WEAPONS, WeaponId, Weapon, AUGMENTS, AMMO_IDS, Skill, GADGETS, GadgetId } from '../data';
 import { shipFacingSmall, pirateFacing, rocketFacing, rockSprite } from '../art';
 import { shipScreen } from './screens';
@@ -19,7 +19,7 @@ export interface BattleSetup { level: number; guns?: WeaponId[]; first?: boolean
 export const PIRATE_HP = [10, 16, 22, 30, 40];
 export const PIRATE_GUNS: WeaponId[][] = [['cannon'], ['cannon', 'missile'], ['laser', 'flame'], ['laser', 'homing', 'ion'], ['emp', 'torpedo', 'laser']];
 /** the best skill among crew posted to a ship station (helm, shields, weapons, engines) */
-export const posted = (job: string, skill: Skill) => shipCrew(game.st).reduce((m, c) => (c.job === job ? Math.max(m, c.skills[skill]) : m), 0);
+export const posted = (job: string, skill: Skill) => postSkill(game.st, job, skill);
 
 interface Body { x: number; y: number; vx: number; vy: number; angle: number }
 /**
@@ -56,8 +56,6 @@ const SCRAP_LIFE = 24, LOCK_TIME = 3;
 const PERFECT = 0.3;
 /** how fast a coasting ship loses its speed (per second), how long a cloak lasts and how long a decoy does */
 const DRAG = 0.6, CLOAK_TIME = 3.5, DECOY_TIME = 4.5, PHASE_TIME = 2;
-/** how long the drive takes to charge for warping out of a fight */
-const WARP_TIME = 10;
 
 let setup: BattleSetup = { level: 0, onEnd: () => {} };
 let me: Body = { x: 0, y: 0, vx: 0, vy: 0, angle: 0 }, foe: Foe | null = null;
@@ -454,7 +452,7 @@ export const battleMode: Mode = {
     // ---- flight: the same rules as out in space, only slower
     let thrust = false;
     if (!gone && ending?.res !== 'fled') {
-      const eng = sh.parts.engine, turn = (2.3 + 0.5 * sh.parts.gyro) * (1 + 0.05 * posted('helm', 'pilot')), acc = (32 + 12 * eng) * (pIon > 0 ? 0.4 : 1), vmax = 62 + 12 * eng;
+      const eng = sh.parts.engine, turn = (2.3 + 0.5 * sh.parts.gyro) * (1 + 0.05 * posted('helm', 'pilot')), acc = (32 + 12 * eng) * (1 + 0.04 * posted('engines', 'engineer')) * (pIon > 0 ? 0.4 : 1), vmax = 62 + 12 * eng;
       if (down('ArrowLeft', 'KeyA')) me.angle -= turn * dt;
       me.angle += gest.dx * view.scale * SWIPE_TURN; // touch: swipe sideways to turn
       if (down('ArrowRight', 'KeyD')) me.angle += turn * dt;
@@ -481,12 +479,13 @@ export const battleMode: Mode = {
       bumpRock(me);
       wall(me, 0); // (the edge of the battlefield holds you in)
     }
-    // ---- warping out: X (or the WARP button) starts the drive charging, and ten seconds later the ship is gone.
+    // ---- warping out: X (or the WARP button) starts the drive charging, and ten seconds later the ship is gone
+    // (sooner with a better engine: warpTime).
     // Pressing it again calls it off. The charge stands still while an EMP has the ship's systems down.
     if (pressed('KeyX')) toggleWarp();
     if (warpT >= 0 && !ending) {
       if (!foe) warpT = -1;
-      else if (pEmp <= 0 && (warpT += dt) >= WARP_TIME) {
+      else if (pEmp <= 0 && (warpT += dt) >= warpTime(st)) {
         ending = { res: 'fled', t: 0.8, why: '' };
         puff(me.x, me.y, 16, PAL.a, 60); puff(me.x, me.y, 8, PAL.w, 30);
         sfx('good');
@@ -858,8 +857,8 @@ export const battleMode: Mode = {
     } else if (ending?.res === 'won') text('ENEMY DESTROYED!', mid, f.y0 + 6, PAL.y, 1, true);
     else if (ending?.res === 'fled') text('WARPED OUT!', mid, f.y0 + 6, PAL.a, 1, true);
     else if (warpT >= 0) {
-      text(pEmp > 0 ? 'WARP DRIVE DOWN!' : `WARPING OUT IN ${Math.ceil(WARP_TIME - warpT)}`, mid, f.y0 + 6, pEmp > 0 ? PAL.r : PAL.a, 1, true);
-      bar(mid - 30, f.y0 + 16, 60, 3, warpT / WARP_TIME, PAL.a, PAL.k);
+      text(pEmp > 0 ? 'WARP DRIVE DOWN!' : `WARPING OUT IN ${Math.ceil(warpTime(st) - warpT)}`, mid, f.y0 + 6, pEmp > 0 ? PAL.r : PAL.a, 1, true);
+      bar(mid - 30, f.y0 + 16, 60, 3, warpT / warpTime(st), PAL.a, PAL.k);
     } else if (pEmp > 0 && Math.floor(time * 6) % 2) text('SYSTEMS DOWN!', mid, f.y0 + 6, PAL.a, 1, true);
     else if (pBurn > 0 && Math.floor(time * 4) % 2) text('ON FIRE!', mid, f.y0 + 6, PAL.o, 1, true);
     else if (!gone && !ending && !AMMO_IDS.some((a) => ammoOf(st, a) > 0) && armed.every((a) => a === 'launcher')) wrap('NO MISSILES! WARP OUT TO GET AWAY' + (touch.on ? '' : ' (X)'), f.x1 - f.x0 - 12).forEach((l, i) => text(l, mid, f.y0 + 6 + i * LH, PAL.r, 1, true));

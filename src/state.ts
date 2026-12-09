@@ -1,7 +1,7 @@
 // The persistent save: everything the player has changed. The generated universe is NOT
 // stored here - only deltas (dug tiles, buildings, mined asteroids...) keyed by seed-derived ids.
 import { RNG } from './core/rng';
-import { Bag, PartId, PART_IDS, ResId, RES, RES_IDS, Skill, SKILLS, StructId, PARTS, MAX_PART, WeaponId, AugId, WEAPONS, AMMO_IDS, MAX_WEAPONS, GadgetId, GADGETS } from './data';
+import { Bag, PartId, PART_IDS, ResId, RES, RES_IDS, Skill, SKILLS, StructId, PARTS, MAX_PART, WeaponId, AugId, WEAPONS, AMMO_IDS, MAX_WEAPONS, GadgetId, GADGETS, GearId, GEAR, MAX_GEAR } from './data';
 
 export interface Crew {
   id: number; name: string; species: number; hue: number; skills: Record<Skill, number>;
@@ -10,7 +10,7 @@ export interface Crew {
   job: string; // ship: helm|shields|weapons|engines ; colony: structure id ; '' = idle
 }
 export interface Struct { id: number; type: StructId; x: number; y: number }
-export interface PlanetSave { tiles: Record<number, number>; structs: Struct[]; store: Bag; air: number; lastT: number; acc: number; nextId: number; legacy?: boolean; lost?: LostPack[] }
+export interface PlanetSave { tiles: Record<number, number>; structs: Struct[]; store: Bag; air: number; lastT: number; acc: number; nextId: number; legacy?: boolean; lost?: LostPack[]; scans?: number[] } // (scans: the columns where a sonic sensor stands)
 /** A backpack left lying where its owner fell: (x, y) is the spot on the ground under it, in pixels of that site's terrain. */
 export interface LostPack { x: number; y: number; bag: Bag }
 export interface SysSave { ast: number[]; wrecks: number[]; pirates: number[]; hired: number[] }
@@ -31,6 +31,7 @@ export interface GameState {
   armed: WeaponId[]; ammo: Partial<Record<WeaponId, number>>; loaded: WeaponId;
   /** maneuver devices: the ones aboard, and the one fitted in the slot (null = none) */
   gadgets: GadgetId[]; gadget: GadgetId | null;
+  gear?: Partial<Record<GearId, number>>; lamp?: number; // explorer's gear by kind; light stones found in ruins (each adds a square to the suit's lamp)
   /** while landed: the id of the crew member who went down in the lander, and the column of ground the lander stands on */
   explorer?: number; landX?: number;
   /** what is left in the lander's tank, out of 100 (it is filled aboard the ship, before every trip down) */
@@ -81,6 +82,15 @@ export const maxFuel = (s: GameState) => [10, 16, 24, 34][lvl(s, 'tank')];
 export const cargoCap = (s: GameState) => [30, 50, 75, 100][lvl(s, 'cargo')];
 export const packCap = (s: GameState) => 8 + 6 * (s.ship.parts.suit - 1);
 /** Seconds of oxygen in the suit. */
+/** How many squares the suit's lamp lights in the dark underground: two with the first suit, more with each better one (and with a light stone). */
+export const lampRange = (s: GameState) => [2, 3, 4, 5.5][lvl(s, 'suit')] + (s.lamp ?? 0);
+export const gearOf = (s: GameState, id: GearId) => s.gear?.[id] ?? 0;
+/** one more of a kind of gear, if there is room for it (nine of a kind at most) */
+export function addGear(s: GameState, id: GearId, n = 1): boolean {
+  if (!GEAR[id] || gearOf(s, id) >= MAX_GEAR) return false;
+  (s.gear ??= {})[id] = Math.min(MAX_GEAR, gearOf(s, id) + n);
+  return true;
+}
 export const o2Cap = (s: GameState) => [35, 70, 110, 160][lvl(s, 'suit')];
 /** How many weapons the ship can have armed at once. */
 export const weaponBays = (s: GameState) => lvl(s, 'weapon') + 1;
@@ -162,6 +172,10 @@ export function bagText(b: Bag | null): string {
 }
 
 export const shipCrew = (s: GameState) => s.crew.filter((c) => c.loc === 'ship');
+/** the best of a skill among the crew at one of the ship's posts (helm, shields, weapons, engines) */
+export const postSkill = (s: GameState, job: string, skill: Skill) => shipCrew(s).reduce((m, c) => (c.job === job ? Math.max(m, c.skills[skill]) : m), 0);
+/** seconds the drive takes to charge for warping out of a fight: a better engine is quicker */
+export const warpTime = (s: GameState) => 10 - 1.5 * (Math.max(1, s.ship.parts.engine) - 1);
 export function bestSkill(s: GameState, skill: Skill): number {
   let b = 0;
   for (const c of shipCrew(s)) b = Math.max(b, c.skills[skill]);

@@ -4,7 +4,7 @@ import { RNG } from './core/rng';
 import { sfx } from './core/audio';
 import { game, push, setRoot, save } from './game';
 import { Skill, SKILLS, SKILL_NAME, ResId, RES, RES_IDS, crewName, ALIEN_TECH, WEAPONS, GADGETS, AUGMENTS, MAX_WEAPONS } from './data';
-import { addCargo, bestSkill, giveXp, maxFuel, maxHull, shipCrew } from './state';
+import { addCargo, addGear, bestSkill, giveXp, maxFuel, maxHull, shipCrew, Crew } from './state';
 import { planetPos } from './gen';
 import { spaceMode, orbitBody, ambush } from './modes/space';
 import { dialog } from './modes/screens';
@@ -170,6 +170,57 @@ export function relicEvent(consume: () => void): EvNode {
       { label: 'KEEP IT TO SELL', cancel: true, go: () => null },
     ],
   };
+}
+
+// ---- what the old ones left in their ruins. A golden relic in the wall of a ruin is not always a relic: which it
+// is depends on where it lies (so the same one is the same thing every time), and shows only when it is dug out.
+export type RuinFind = 'relic' | 'lamp' | 'cell' | 'stone' | 'cache' | 'map' | 'sleeper';
+const FIND_ODDS: [RuinFind, number][] = [['relic', 3], ['lamp', 1.3], ['cell', 1.3], ['stone', 1.5], ['cache', 1.5], ['map', 1.5], ['sleeper', 0.9]];
+/** which find lies at a square of a planet (`roll` in 0..1 is fixed for the square) */
+export function ruinKind(roll: number): RuinFind {
+  const st = game.st, odds = FIND_ODDS.filter(([k]) => !(k === 'lamp' && (st.lamp ?? 0) >= 2)); // (two light stones are all a lamp can take)
+  let at = roll * odds.reduce((n, o) => n + o[1], 0);
+  for (const [k, w] of odds) if ((at -= w) < 0) return k;
+  return 'relic';
+}
+/**
+ * Something other than a relic has come out of the wall. `who` dug it out; `reveal` shows the ground far around
+ * through the dark (the map stone).
+ */
+export function ruinFind(kind: RuinFind, who: Crew, reveal: () => void, seed: number): EvNode {
+  const st = game.st;
+  sfx('good');
+  if (kind === 'lamp') {
+    st.lamp = (st.lamp ?? 0) + 1;
+    return end('LIGHT STONE', 'Not gold: a smooth stone that glows from inside, and brighter when you hold it. It clips into the lamp on your helmet as if it was made for it. The lamp reaches a square further, for good.');
+  }
+  if (kind === 'cell') {
+    st.ship.fuel = maxFuel(st); st.landerFuel = 100;
+    return end('POWER CELL', 'A heavy cylinder, still humming after all this time. The lander drinks from it and sends the rest up to the ship: both tanks are full.');
+  }
+  if (kind === 'stone') {
+    const need = 40 + who.level * 30 - who.xp;
+    giveXp(who, need);
+    return end('TEACHING STONE', `${who.name} touches the carvings and stands very still for a minute, then blinks. "I know how they did it," ${who.name} says. ${who.name} is now level ${who.level}.`);
+  }
+  if (kind === 'cache') {
+    const a = addGear(st, 'ultralight', 2), b = addGear(st, 'sonic', 1);
+    return end('SURVEY CACHE', a || b ? 'A sealed case of tools, left by someone who meant to come back. Most are past guessing at, but two flares and a ground sensor work like new. They are in your gear (G).' : 'A sealed case of old survey tools. You carry all the gear you can already, so you take the case itself: it will sell.', a || b ? undefined : () => { st.credits += 150; });
+  }
+  if (kind === 'map') {
+    reveal();
+    return end('MAP STONE', 'A flat stone, cut with lines too fine to follow. When you turn it to the light, it answers: for a moment you see the ground around you as the old ones knew it. Every seam of ore for a long way round now shows through the dark.');
+  }
+  if (kind === 'sleeper') {
+    if (st.crew.length >= 8) { st.credits += 200; return end('EMPTY POD', 'A sleeping pod, open and long empty. Whoever lay here walked away. The fittings are worth 200 credits to a collector.'); }
+    const r = new RNG(seed), skills = {} as Record<Skill, number>;
+    for (const s of SKILLS) skills[s] = r.int(0, 2);
+    skills.science = 4;
+    const c = { id: st.nextId++, name: crewName(r), species: r.int(1, 3), hue: r.int(0, 19), skills, hp: 100, xp: 0, level: 2, loc: 'ship', job: '' };
+    st.crew.push(c); st.stats.hires++;
+    return end('THE SLEEPER', `Behind the stone is a pod, and in the pod someone is breathing. ${c.name} wakes slowly, looks at your suit with great interest, and asks to come along. ${c.name} knows a great deal of science, and waits for you aboard the ship.`);
+  }
+  return end('ANCIENT RELIC', 'A humming golden relic.');
 }
 
 /**

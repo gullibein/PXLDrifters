@@ -5,8 +5,8 @@ import { sfx } from '../core/audio';
 import { hash2 } from '../core/rng';
 import { game, Mode, removeMode, toast, progress, save } from '../game';
 import { stationPrices, stationRecruits } from '../gen';
-import { PARTS, SHIP_PARTS, SUIT_PARTS, PartId, RES, RES_IDS, RES_GROUPS, ResId, MAX_PART, SPECIES, SKILL_DESC, WEAPONS, GUN_IDS, AMMO_IDS, MAX_WEAPONS, MAX_AMMO, AUGMENTS, AUG_IDS, GADGETS, GADGET_IDS, GadgetId } from '../data';
-import { addCargo, bagText, cargoCap, cargoUsed, hasBag, maxFuel, maxHull, sysSave, takeBag, upgradeCost, weaponBays, ammoOf, fixLoadout } from '../state';
+import { PARTS, SHIP_PARTS, SUIT_PARTS, PartId, RES, RES_IDS, RES_GROUPS, ResId, MAX_PART, SPECIES, SKILL_DESC, WEAPONS, GUN_IDS, AMMO_IDS, MAX_WEAPONS, MAX_AMMO, AUGMENTS, AUG_IDS, GADGETS, GADGET_IDS, GadgetId, GEAR, GEAR_IDS, MAX_GEAR } from '../data';
+import { addCargo, bagText, cargoCap, cargoUsed, hasBag, maxFuel, maxHull, sysSave, takeBag, upgradeCost, weaponBays, ammoOf, fixLoadout, gearOf, addGear } from '../state';
 import { crewCard, cardCols } from './screens';
 
 export function stationMode(): Mode {
@@ -15,6 +15,10 @@ export function stationMode(): Mode {
   const recruits = stationRecruits(stn.seed);
   const ss = sysSave(st, game.sys.def.id);
   let tab = 0, page = 0, armsPage = 0;
+  // explorer's gear is a speciality: a station has some of it, or none (and then no GEAR tab). The first station
+  // has flares and air; further out, each kind is in about half of the stations.
+  const stock = GEAR_IDS.filter((id, i) => (game.sys.def.id === 0 ? id !== 'sonic' : hash2(stn.seed, i, 41) < 0.55));
+  const TABS = stock.length ? ['MARKET', 'SHIP', 'ARMS', 'CREW', 'GEAR'] : ['MARKET', 'SHIP', 'ARMS', 'CREW'];
   // the cantina: the recruits, or the player's own crew (where one of them can be let go: asked twice)
   let mine = false, going = -1, goingUntil = 0;
   // on opening, and whenever the tab changes, the keyboard focus goes to the first button inside the panel
@@ -37,8 +41,8 @@ export function stationMode(): Mode {
     overlay: true, // the space outside stays in view behind the panel
     update() {
       if (pressed('Escape')) leave();
-      // Tab steps through the four tabs (Shift+Tab goes back)
-      if (pressed('Tab')) { tab = (tab + (down('ShiftLeft', 'ShiftRight') ? 3 : 1)) % 4; jump = true; sfx('ui'); }
+      // Tab steps through the tabs (Shift+Tab goes back)
+      if (pressed('Tab')) { tab = (tab + (down('ShiftLeft', 'ShiftRight') ? TABS.length - 1 : 1)) % TABS.length; jump = true; sfx('ui'); }
     },
     draw() {
       setTouchBtns([]);
@@ -55,8 +59,8 @@ export function stationMode(): Mode {
       ui.nav = true;
       // tabs: on their own row in a narrow view, in the title bar otherwise
       // (market, shipyard, armoury, cantina - short names so that four fit across a phone)
-      const TABS = ['MARKET', 'SHIP', 'ARMS', 'CREW'], tabW = Math.floor((inner - 6) / 4), wideW = [44, 32, 32, 32];
-      let tx = x + w - 50 - (wideW[0] + wideW[1] + wideW[2] + wideW[3] + 6);
+      const nT = TABS.length, tabW = Math.floor((inner - 2 * (nT - 1)) / nT), wideW = [44, 32, 32, 32, 32];
+      let tx = x + w - 50 - (wideW.slice(0, nT).reduce((a, b) => a + b, 0) + 2 * (nT - 1));
       TABS.forEach((t, i) => {
         const hit = slim ? button(x + 6 + i * (tabW + 2), y + 16, tabW, 12, t, { on: tab === i }) : button(tx, y + 2, wideW[i], 11, t, { on: tab === i });
         tx += wideW[i] + 2;
@@ -282,7 +286,7 @@ export function stationMode(): Mode {
         }
         if (!tip) { tip = `CHOOSE YOUR ${bays > 1 ? bays + ' ARMED WEAPONS' : 'ARMED WEAPON'} AND DEVICE ON THE SHIP PANEL${touch.on ? '' : ' (TAB)'}`; tipCol = PAL.d; }
         { const lines = wrap(tip, wide ? rw : inner).slice(0, 3), ty = y + h - 3 - lines.length * LH; if (low <= ty) lines.forEach((l, i) => text(l, wide ? col2 : x + 6, ty + i * LH, tipCol)); }
-      } else {
+      } else if (tab === 3) {
         text(mine ? 'YOUR CREW' : 'CREW FOR HIRE', x + 6, ry, PAL.s);
         text(mine ? `${st.crew.length}/8` : `YOUR CREW ${st.crew.length}/8`, x + w - 6, ry, PAL.s, 2);
         ry += 11;
@@ -338,6 +342,21 @@ export function stationMode(): Mode {
         wrap(tip, inner).slice(0, tipRows).forEach((l, i) => text(l, x + 6, ry + ch + 2 + i * LH, tipCol));
         if (button(x + 6, by, 70, 13, mine ? 'FOR HIRE' : 'YOUR CREW')) { mine = !mine; page = 0; going = -1; sfx('ui'); }
         if (pages > 1 && button(x + w - 76, by, 70, 13, 'MORE >')) { page = (page + 1) % pages; going = -1; sfx('ui'); }
+      } else {
+        // ---- explorer's gear: used up down on a planet (G there). How many are carried, the name, the price of one.
+        heading(slim ? 'EXPLORER\'S GEAR' : 'EXPLORER\'S GEAR, FOR USE ON A PLANET', x + 6, ry, inner); ry += 10;
+        const cw = Math.min(inner, 190);
+        let tip = '';
+        for (const id of stock) {
+          const gd = GEAR[id], n = gearOf(st, id), room = n < MAX_GEAR;
+          text(String(n), x + 6 + 7, ry + 1, n ? PAL.l : PAL.d, 2);
+          text(gd.name, x + 6 + 11, ry + 1, PAL.w);
+          if (button(x + 6 + cw - 44, ry, 44, 10, `~${gd.price}`, { off: !room || st.credits < gd.price })) { st.credits -= gd.price; addGear(st, id); sfx('good'); }
+          if (hot(x + 6, ry, cw, 11)) tip = gd.desc + (room ? '' : '. YOU CAN CARRY NO MORE');
+          ry += 12;
+        }
+        tip ||= stock.length === 1 ? GEAR[stock[0]].desc : '';
+        { const lines = wrap(tip, inner).slice(0, 3), ty = y + h - 3 - lines.length * LH; if (ry <= ty) lines.forEach((l, i) => text(l, x + 6, ty + i * LH, PAL.s)); }
       }
     },
   };
