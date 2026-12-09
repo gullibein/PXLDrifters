@@ -8,8 +8,8 @@ import { bestiaryMode } from './modes/bestiary';
 import { orbitBody, ambush } from './modes/space';
 import { push } from './game';
 import { pauseMode } from './modes/pause';
-import { musicFrame, musicNow } from './core/music';
-game.dbg.music = musicNow;
+import { musicFrame, musicNow, musicTurn } from './core/music';
+game.dbg.music = musicNow; game.dbg.musicTurn = musicTurn;
 import { makeMusic, prepare, type Song } from './core/synth';
 import { SONGS } from './core/songs';
 

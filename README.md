@@ -114,16 +114,14 @@ prices, a battle bar on two rows.
   plays it now; songs made under a name of one's own stay. A song saved under a new name is added to the jukebox's list.
   PLAY ALL goes through every song in turn, five minutes each, as the jukebox does (a song with changes that are
   not saved is held until they are saved).
-- `src/core/music.ts` — the game's side of it. Every screen names a scene and the game plays a piece of that group.
-  The calm scene (title, space, orbit, the landing map, stations) plays the piece picked in the **MUSIC list on the
-  title screen** (the ticked piece is playing, ticking another changes to it at once, unticking turns the music
-  off; the choice is kept between visits; where the screen has no room for the whole list it shows one piece
-  with an arrow each side to go through them). The other scenes pick a piece of their group at random, never the one
-  that played there last: a fight takes a battle piece, a gentle world a planet piece, a lava, toxic, barren or
-  airless world a dark piece, and on any world a danger piece takes over while the explorer is badly hurt, nearly
-  out of air or has a giant worm closing in (it stays for 20 seconds after the danger is over). A scene that lasts
-  longer than five minutes moves on to another piece of its group, and the calm piece comes back where it was
-  when the scene ends.
+- `src/core/music.ts` — the game's side of it. Every screen names a scene and the game plays a piece of that group,
+  picked at random and never the one that played there last: the calm scene (title, space, orbit, the landing
+  map, stations) takes a space piece, a fight a battle piece, a gentle world a planet piece, a lava, toxic,
+  barren or airless world a dark piece, and on any world a danger piece takes over while the explorer is badly
+  hurt, nearly out of air or has a giant worm closing in (it stays for 20 seconds after the danger is over).
+  After five minutes of a piece another of its group takes its place. The calm piece waits while another scene
+  plays and goes on from where it was, so a short fight does not start it again. There is no choosing a piece
+  in the game (the jukebox and the studio are for listening); MUSIC on the pause screen turns it on and off.
 - `jukebox.html`, `src/jukebox.ts` — **the jukebox**: a page of its own (built to `dist/jukebox.html`, one file,
   and published beside the game at `/jukebox.html`) that plays any of the pieces and keeps playing while
   its tab or window is in the background (its clock is a worker, and notes are scheduled eight seconds ahead).
