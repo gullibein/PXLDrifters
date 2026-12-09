@@ -1,11 +1,11 @@
 // Overlay screens shared by all modes: event dialog, star map, ship/crew screen.
-import { g, view, rect, text, wrap, panel, button, buttonWrap, bar, draw, outline, hot, focused, press, ui, narrow, big, PAL, LH } from '../core/gfx';
+import { g, view, rect, text, wrap, panel, button, buttonWrap, bar, draw, outline, hot, hover, focused, press, ui, narrow, big, PAL, LH } from '../core/gfx';
 import { pressed, input, setTouchBtns } from '../core/input';
 import { sfx, audio, saveSettings } from '../core/audio';
 import { game, Mode, removeMode, enterSystem, toast, save, push, progress } from '../game';
 import { EvNode, jumpEvent } from '../events';
 import { BASE_JUMP, JUMP_PER_ENGINE, STAR_TYPES, SystemDef } from '../gen';
-import { PARTS, PART_IDS, RES, RES_IDS, SKILLS, SKILL_NAME, SKILL_SHORT, SPECIES, MAX_PART, Skill, WEAPONS, AMMO_IDS, GADGETS } from '../data';
+import { PARTS, PART_IDS, RES, RES_IDS, SKILLS, SKILL_NAME, SKILL_SHORT, SKILL_DESC, SPECIES, MAX_PART, Skill, WEAPONS, AMMO_IDS, GADGETS } from '../data';
 import { SHIP_JOBS, cargoCap, cargoUsed, maxFuel, maxHull, Crew, weaponBays, launcherCharge, shieldTime, ammoOf } from '../state';
 import { portrait, shipFacing } from '../art';
 import { resetSpace } from './space';
@@ -169,19 +169,23 @@ export function crewRow(c: Crew, x: number, y: number, w: number, skills: readon
 /**
  * One crew member as a card: portrait, name, a line under it, then every skill by name with
  * level pips. The cantina and the ship's crew tab both use it, so they always look alike.
+ * Gives back the skill that is pointed at (or touched), if one is: the screen says what it is good for.
  */
-export function crewCard(c: { id: number; name: string; species: number; hue: number; skills: Record<Skill, number> }, sub: string, cx: number, ry: number, cw: number, ch: number) {
+export function crewCard(c: { id: number; name: string; species: number; hue: number; skills: Record<Skill, number> }, sub: string, cx: number, ry: number, cw: number, ch: number): Skill | null {
   rect(cx, ry, cw, ch, '#20233a');
   outline(cx, ry, cw, ch, PAL.e);
   draw(portrait(c), cx + 4, ry + 4);
   text(c.name, cx + 20, ry + 4, PAL.w);
   text(sub, cx + 20, ry + 12, PAL.s);
+  let at: Skill | null = null;
   SKILLS.forEach((sk, k) => {
     const sy = ry + 24 + k * 10, v = c.skills[sk];
+    if (ui.enabled && hover(cx + 1, sy - 2, cw - 2, 10)) { at = sk; rect(cx + 2, sy - 1, cw - 4, 9, PAL.e); }
     text(SKILL_NAME[sk], cx + 4, sy, v >= 3 ? PAL.l : v ? PAL.w : PAL.d);
     const step = cw < 90 ? 4 : 5; // narrower pips on a narrow card, so the skill names still fit beside them
-    for (let q = 0; q < 6; q++) rect(cx + cw - 4 - (6 - q) * step, sy + 1, step - 1, 5, q < v ? (v >= 3 ? PAL.l : PAL.y) : PAL.e);
+    for (let q = 0; q < 6; q++) rect(cx + cw - 4 - (6 - q) * step, sy + 1, step - 1, 5, q < v ? (v >= 3 ? PAL.l : PAL.y) : at === sk ? PAL.d : PAL.e);
   });
+  return at;
 }
 /** How many crew cards fit side by side: three, or two on a very narrow screen. */
 export const cardCols = (w: number) => (w >= 280 ? 3 : 2);
@@ -291,10 +295,13 @@ export function shipScreen(): Mode {
           if (slim) ry += 13;
         }
         ry += slim ? 2 : 11;
-        const ch = Math.min(132, y + h - ry - 6);
+        // (under the cards: what the skill that is pointed at is good for)
+        const tipRows = slim ? 3 : 2, ch = Math.min(132, y + h - ry - 5 - tipRows * LH);
+        let tip = '';
         crew.slice(off, off + cols).forEach((c, i) => {
           const cx = x + 6 + i * (cw + gap);
-          crewCard(c, `${SPECIES[c.species]} L${c.level}`, cx, ry, cw, ch);
+          const sk = crewCard(c, `${SPECIES[c.species]} L${c.level}`, cx, ry, cw, ch);
+          if (sk) tip = SKILL_DESC[sk];
           text('HEALTH', cx + 4, ry + 88, PAL.s); bar(cx + 44, ry + 89, cw - 48, 5, c.hp / 100, c.hp < 30 ? PAL.r : PAL.g);
           text('XP', cx + 4, ry + 98, PAL.s); bar(cx + 44, ry + 99, cw - 48, 5, c.xp / (40 + c.level * 30), PAL.c);
           if (c.loc !== 'ship') text('AT A BASE', cx + cw / 2, ry + ch - 14, PAL.t, 1);
@@ -303,6 +310,7 @@ export function shipScreen(): Mode {
             sfx('ui');
           }
         });
+        wrap(tip, inner).slice(0, tipRows).forEach((l, i) => text(l, x + 6, ry + ch + 2 + i * LH, PAL.s));
       } else if (tab === 2) {
         let ry = top, tip = '';
         const status = [`HULL ${Math.ceil(st.ship.hull)}/${maxHull(st)}`, `FUEL ${Math.floor(st.ship.fuel)}/${maxFuel(st)}`, `~${Math.floor(st.credits)}`];

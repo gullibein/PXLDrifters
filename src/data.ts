@@ -30,6 +30,15 @@ export type Bag = Partial<Record<ResId, number>>;
 export type Skill = 'pilot' | 'engineer' | 'gunner' | 'science' | 'miner' | 'botany';
 export const SKILLS: Skill[] = ['pilot', 'engineer', 'gunner', 'science', 'miner', 'botany'];
 export const SKILL_NAME: Record<Skill, string> = { pilot: 'PILOT', engineer: 'ENGINEER', gunner: 'GUNNER', science: 'SCIENCE', miner: 'MINER', botany: 'BOTANY' };
+/** what a skill is good for, in a line (shown under a crew card when the skill is pointed at) */
+export const SKILL_DESC: Record<Skill, string> = {
+  pilot: 'PILOT: AT THE HELM, TURNS THE SHIP FASTER. FLIES IT OUT OF TROUBLE',
+  engineer: 'ENGINEER: AT THE SHIELDS, RECHARGES THEM FASTER. RUNS AIR AND WATER AT A BASE',
+  gunner: 'GUNNER: AT THE WEAPONS, RELOADS THEM FASTER',
+  science: 'SCIENCE: MAKES SENSE OF THE RELICS, RIFTS AND ALIEN TECH YOU COME ACROSS',
+  miner: 'MINER: DIGS FASTER AS THE EXPLORER. RUNS A MINING RIG AT A BASE',
+  botany: 'BOTANY: GROWS MORE FOOD IN A GREENHOUSE AT A BASE',
+};
 export const SKILL_SHORT: Record<Skill, string> = { pilot: 'PIL', engineer: 'ENG', gunner: 'GUN', science: 'SCI', miner: 'MIN', botany: 'BOT' };
 
 export type PartId = 'engine' | 'tank' | 'gyro' | 'shield' | 'weapon' | 'reactor' | 'hull' | 'cargo' | 'drill' | 'zapper' | 'suit' | 'jetpack';

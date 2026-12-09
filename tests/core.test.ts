@@ -568,3 +568,16 @@ describe('rare finds', () => {
     expect(worlds.some((p) => p.worms > 0)).toBe(true);
   });
 });
+
+describe('what a crew skill is good for', () => {
+  // (the line under the crew cards: two rows of 46 letters in a wide panel, three of 27 in the narrowest)
+  const rows = (s: string, max: number) => { let n = 1, len = 0; for (const w of s.split(' ')) { if (len + w.length + (len ? 1 : 0) > max) { n++; len = w.length; } else len += w.length + (len ? 1 : 0); } return n; };
+  test('every skill has a line, and the line fits under the cards', async () => {
+    const { SKILLS, SKILL_DESC, SKILL_NAME } = await import('../src/data');
+    for (const s of SKILLS) {
+      expect(SKILL_DESC[s].startsWith(SKILL_NAME[s] + ': '), s).toBe(true);
+      expect(rows(SKILL_DESC[s], 46), s).toBeLessThanOrEqual(2);
+      expect(rows(SKILL_DESC[s], 27), s).toBeLessThanOrEqual(3);
+    }
+  });
+});

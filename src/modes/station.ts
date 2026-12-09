@@ -5,7 +5,7 @@ import { sfx } from '../core/audio';
 import { hash2 } from '../core/rng';
 import { game, Mode, removeMode, toast, progress, save } from '../game';
 import { stationPrices, stationRecruits } from '../gen';
-import { PARTS, SHIP_PARTS, SUIT_PARTS, PartId, RES, RES_IDS, RES_GROUPS, ResId, MAX_PART, SPECIES, WEAPONS, GUN_IDS, AMMO_IDS, MAX_WEAPONS, MAX_AMMO, AUGMENTS, AUG_IDS, GADGETS, GADGET_IDS, GadgetId } from '../data';
+import { PARTS, SHIP_PARTS, SUIT_PARTS, PartId, RES, RES_IDS, RES_GROUPS, ResId, MAX_PART, SPECIES, SKILL_DESC, WEAPONS, GUN_IDS, AMMO_IDS, MAX_WEAPONS, MAX_AMMO, AUGMENTS, AUG_IDS, GADGETS, GADGET_IDS, GadgetId } from '../data';
 import { addCargo, bagText, cargoCap, cargoUsed, hasBag, maxFuel, maxHull, sysSave, takeBag, upgradeCost, weaponBays, ammoOf, fixLoadout } from '../state';
 import { crewCard, cardCols } from './screens';
 
@@ -15,6 +15,8 @@ export function stationMode(): Mode {
   const recruits = stationRecruits(stn.seed);
   const ss = sysSave(st, game.sys.def.id);
   let tab = 0, page = 0, armsPage = 0;
+  // the cantina: the recruits, or the player's own crew (where one of them can be let go: asked twice)
+  let mine = false, going = -1, goingUntil = 0;
   // on opening, and whenever the tab changes, the keyboard focus goes to the first button inside the panel
   // (not up on the tab names)
   let jump = true;
@@ -166,7 +168,7 @@ export function stationMode(): Mode {
           if (up) {
             const cost = st.blueprints ? 0 : up.cost, hasNeed = hasBag(st.cargo, up.need), ok = st.credits >= cost && hasNeed;
             if (up.need) { text('+ ' + bagText(up.need), cx + 8, ry + 10, hasNeed ? PAL.l : PAL.o); rowH = slim ? 17 : 18; }
-            if (button(cx + 84, ry, cw - 84, 10, st.blueprints ? 'FREE' : `~${cost}`, { off: !ok })) {
+            if (button(cx + 84, ry, cw - 84, 10, st.blueprints ? `FREE (~${up.cost})` : `~${cost}`, { off: !ok })) { // (free with a blueprint: what it saves is said, to choose by)
               if (st.blueprints) st.blueprints--; else st.credits -= cost;
               takeBag(st.cargo, up.need);
               st.ship.parts[p]++;
@@ -281,17 +283,23 @@ export function stationMode(): Mode {
         if (!tip) { tip = `CHOOSE YOUR ${bays > 1 ? bays + ' ARMED WEAPONS' : 'ARMED WEAPON'} AND DEVICE ON THE SHIP PANEL${touch.on ? '' : ' (TAB)'}`; tipCol = PAL.d; }
         { const lines = wrap(tip, wide ? rw : inner).slice(0, 3), ty = y + h - 3 - lines.length * LH; if (low <= ty) lines.forEach((l, i) => text(l, wide ? col2 : x + 6, ty + i * LH, tipCol)); }
       } else {
-        text('CREW FOR HIRE', x + 6, ry, PAL.s);
-        text(`YOUR CREW ${st.crew.length}/8`, x + w - 6, ry, PAL.s, 2);
+        text(mine ? 'YOUR CREW' : 'CREW FOR HIRE', x + 6, ry, PAL.s);
+        text(mine ? `${st.crew.length}/8` : `YOUR CREW ${st.crew.length}/8`, x + w - 6, ry, PAL.s, 2);
         ry += 11;
-        // one card per recruit: three across, or two with paging on a narrow screen
-        const cols = cardCols(w), gap = 4, cw = Math.floor((w - 12 - gap * (cols - 1)) / cols), ch = Math.min(118, y + h - ry - (cols < 3 ? 22 : 6));
-        const pages = Math.ceil(recruits.length / cols);
+        // one card each: three across, or two on a narrow screen, with MORE for the rest. Under the cards, a line
+        // or two on whatever is pointed at; under that, the button that turns from the recruits to the crew.
+        const tipRows = slim ? 3 : 2, by = y + h - 16;
+        const cols = cardCols(w), gap = 4, cw = Math.floor((w - 12 - gap * (cols - 1)) / cols), ch = Math.min(118, by - 4 - tipRows * LH - ry);
+        const pages = Math.max(1, Math.ceil((mine ? st.crew.length : recruits.length) / cols));
         page = Math.min(page, pages - 1);
-        recruits.slice(page * cols, page * cols + cols).forEach((r, i) => {
+        if (going >= 0 && performance.now() > goingUntil) going = -1;
+        let tip = '', tipCol: string = PAL.s, asked = false;
+        if (!mine) recruits.slice(page * cols, page * cols + cols).forEach((r, i) => {
           const cx = x + 6 + i * (cw + gap);
-          crewCard({ id: 1000 + r.key + (stn.seed % 1000) * 10, name: r.name, species: r.species, hue: r.hue, skills: r.skills }, SPECIES[r.species], cx, ry, cw, ch);
-          if (ss.hired.includes(r.key)) text('JOINED YOU', cx + cw / 2, ry + ch - 14, PAL.t, 1);
+          const sk = crewCard({ id: 1000 + r.key + (stn.seed % 1000) * 10, name: r.name, species: r.species, hue: r.hue, skills: r.skills }, SPECIES[r.species], cx, ry, cw, ch);
+          if (sk) tip = SKILL_DESC[sk];
+          // (someone hired here and let go since has not come back to the cantina)
+          if (ss.hired.includes(r.key)) text(st.crew.some((c) => c.name === r.name && c.species === r.species && c.hue === r.hue) ? 'JOINED YOU' : 'MOVED ON', cx + cw / 2, ry + ch - 14, PAL.t, 1);
           else if (button(cx + 4, ry + ch - 17, cw - 8, 13, 'HIRE ~' + r.cost, { off: st.credits < r.cost || st.crew.length >= 8 })) {
             st.credits -= r.cost;
             st.crew.push({ id: st.nextId++, name: r.name, species: r.species, hue: r.hue, skills: { ...r.skills }, hp: 100, xp: 0, level: 1, loc: 'ship', job: '' });
@@ -302,7 +310,34 @@ export function stationMode(): Mode {
             progress();
           }
         });
-        if (pages > 1 && button(x + w - 76, y + h - 18, 70, 13, 'MORE >')) page = (page + 1) % pages;
+        else st.crew.slice(page * cols, page * cols + cols).forEach((c, i) => {
+          const cx = x + 6 + i * (cw + gap), sure = going === c.id;
+          const sk = crewCard(c, c.loc === 'ship' ? `${SPECIES[c.species]} L${c.level}` : `L${c.level} AT A BASE`, cx, ry, cw, ch);
+          if (sk) tip = SKILL_DESC[sk];
+          if (c.id === 0) text('THE CAPTAIN STAYS', cx + cw / 2, ry + ch - 14, PAL.t, 1);
+          else if (button(cx + 4, ry + ch - 17, cw - 8, 13, sure ? 'REALLY?' : 'LET GO', { danger: sure })) {
+            asked = true;
+            if (!sure) { going = c.id; goingUntil = performance.now() + 6000; sfx('ui'); }
+            else {
+              st.crew = st.crew.filter((q) => q !== c);
+              if (st.explorer === c.id) st.explorer = undefined;
+              going = -1;
+              sfx('pick');
+              toast(c.name + ' LEFT THE CREW', PAL.y);
+              save();
+            }
+          }
+          if (going === c.id) { tip = `${c.name} WILL LEAVE FOR GOOD. PRESS AGAIN TO LET ${c.name} GO`; tipCol = PAL.o; }
+        });
+        // (a click anywhere else takes the question back)
+        if (going >= 0 && mouse.clicked && !asked) going = -1;
+        if (!tip) {
+          if (!mine && st.crew.length >= 8) { tip = 'YOUR CREW IS FULL. LET SOMEONE GO TO MAKE ROOM'; tipCol = PAL.o; }
+          else { tip = (touch.on ? 'TOUCH' : 'POINT AT') + ' A SKILL TO SEE WHAT IT IS GOOD FOR'; tipCol = PAL.d; }
+        }
+        wrap(tip, inner).slice(0, tipRows).forEach((l, i) => text(l, x + 6, ry + ch + 2 + i * LH, tipCol));
+        if (button(x + 6, by, 70, 13, mine ? 'FOR HIRE' : 'YOUR CREW')) { mine = !mine; page = 0; going = -1; sfx('ui'); }
+        if (pages > 1 && button(x + w - 76, by, 70, 13, 'MORE >')) { page = (page + 1) % pages; going = -1; sfx('ui'); }
       }
     },
   };
