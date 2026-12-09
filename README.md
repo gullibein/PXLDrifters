@@ -78,7 +78,8 @@ prices, a battle bar on two rows.
   WHISTLE (the thin, wandering tone of a set a little off the station), SPEAKER (the narrow sound of a small
   loudspeaker), FADING (the station comes and goes, and the noise swells as it does) and SQUELCH (at 0 the noise
   never stops; turned up it is hushed while the track itself is silent, so a track that plays nothing audible can
-  bring static in and out with the arrangement). The bit crusher, the grains and the radio run in an audio
+  bring static in and out with the arrangement). Static and whistle mark a whole piece as "heard over a radio", so
+  they are on one track only, in two pieces only (LONG WAVE and DEAD SIGNAL). The bit crusher, the grains and the radio run in an audio
   worklet (`prepare`). In the game and the jukebox a strip is built from only the effects its track uses.
 - `src/core/songs.ts`, `src/core/songs2.ts`, `src/core/kit.ts` — the twenty-six songs that come with the game as
   that data, all balanced to about the same loudness, the library of ready-made sounds they are built from
@@ -89,7 +90,7 @@ prices, a battle bar on two rows.
   - Space, orbit and stations: DRIFT, DEEP FIELD, STARLANES, NEBULA, LONG WAVE (a tune coming through radio
     static), SLOW ORBIT (a figure of glass notes that circles the listener once with every chord).
   - Battle: RED ALERT (driving), DOGFIGHT (fast, arcade-like), IRON TIDE (a heavy march), LAST STAND (urgent, in
-    seven), BROADSIDE (torn bass, crushed lead, radio chatter), BOARDING PARTY (a pirate jig in six-eight).
+    seven), BROADSIDE (torn bass, crushed lead, other ships calling), BOARDING PARTY (a pirate jig in six-eight).
   - A peaceful planet: MEADOW, TIDEPOOLS, DUNE WALK, FIRST LIGHT, CLOUD GARDEN (a thumb piano in five), RIVER
     STONES (mallets that skip like stones, a burbling brook).
   - Dark or unknown ground: THE DEEP, OLD SECRETS, DEAD SIGNAL (a broken transmission on a dead world), ASH FALL
@@ -107,7 +108,9 @@ prices, a battle bar on two rows.
   knobs for its SOUND and its EFFECTS, its RULE as a rhythm grid, chances and note-picking settings, said back in
   plain words, and its REVERB: a room of its own (level, size, predelay, decay, damping, low cut, width and first
   echoes, with a picture of the room answering a clap; tracks whose rooms are the same share one, to spare the
-  machine); the song's tempo, echo and chords. SAVE keeps the song in the browser (the game
+  machine: a room is the heaviest thing in a piece, and the work grows with its length, so of a long room only the
+  first echoes and the first second and a half of the wash are worked out, and the rest of its dying away is that
+  wash heard again and again, each time as much quieter and duller as the room would have become); the song's tempo, echo and chords. SAVE keeps the song in the browser (the game
   and the jukebox on the same site then play that version), EXPORT and IMPORT move songs as files (EXPORT ALL writes every song into one file as it is now, and IMPORT of that file takes them all in), BACK TO
   ORIGINAL throws the changes to the open song away, and GAME'S MUSIC throws away every kept version of the
   game's songs at once, so that the studio (and the game and jukebox in that browser) has the music as the game
@@ -124,11 +127,13 @@ prices, a battle bar on two rows.
   from where it was, so a short fight does not start it again; a piece that is waiting or stopped is taken out of
   the sound output and costs the machine nothing, and the effects worklet does nothing for a track that is
   silent. The music is driven by the game's frames and, when the page gets none (a tab in the background), by a
-  timer in a worker, so it plays on. There is no choosing a piece
+  timer in a worker, so it plays on. A page that is not looked at schedules its notes a second and a half ahead
+  (`patience` in `synth.ts`: more only where the browser turns out to keep the page waiting longer), because notes
+  that wait their turn cost the sound thread, and three seconds of a busy piece cost half as much again as the piece. There is no choosing a piece
   in the game (the jukebox and the studio are for listening); MUSIC on the pause screen turns it on and off.
 - `jukebox.html`, `src/jukebox.ts` — **the jukebox**: a page of its own (built to `dist/jukebox.html`, one file,
   and published beside the game at `/jukebox.html`) that plays any of the pieces and keeps playing while
-  its tab or window is in the background (its clock is a worker, and notes are scheduled eight seconds ahead).
+  its tab or window is in the background (its clock is a worker, and notes are scheduled a second and a half ahead, or as far as the page is kept waiting).
   PLAY ALL gives each piece five minutes, fades it out, goes on to the next, and starts again after the last
   (`?slot=60` in the address changes the five minutes to that many seconds).
 - The words are set in MICRO, a 3x5 pixel font with square corners (53 letters to a line in the narrow view); the

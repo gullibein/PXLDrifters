@@ -3,8 +3,8 @@
 //
 // Unlike the game it has to keep playing while its tab is in the background, where a browser lets a page run only
 // about once a second (or less). So the clock that keeps the notes coming is a worker, which is not slowed down,
-// and the notes are scheduled several seconds ahead in case it is held up anyway.
-import { makeMusic, needsFx, prepare, type Group } from './core/synth';
+// and the notes are scheduled a second and a half ahead (more, where the page turns out to be held up for longer).
+import { makeMusic, needsFx, patience, prepare, type Group } from './core/synth';
 import { allSongs } from './core/songs';
 
 const PIECES = allSongs(); // (with the changes saved in the studio, if there are any)
@@ -14,7 +14,9 @@ const SLOT = Math.max(4, +(params.get('slot') ?? 300)); // seconds to a piece wh
 const FADE = Math.min(8, SLOT / 3); // ... the last of which it spends dying away
 // Seconds of notes kept scheduled: more for a page in the background, which gets to run less often, but not much
 // more, because every note that waits its turn costs the sound thread a little.
-const ahead = () => (document.hidden ? 3 : 1.5);
+const waited = patience();
+let far = 1.5;
+const ahead = () => far;
 const GROUPS: [Group, string][] = [
   ['space', 'SPACE, ORBIT AND STATIONS'],
   ['battle', 'BATTLE'],
@@ -73,6 +75,7 @@ function stop() {
 }
 /** The clock: keeps the notes of the next few seconds scheduled, and (playing them all) moves on when a piece's time is up. */
 function tick() {
+  far = waited();
   if (!playing || !ctx) return;
   if (ctx.state !== 'running') { ctx.resume().catch(() => {}); return; }
   const now = ctx.currentTime, at = now - startAt;

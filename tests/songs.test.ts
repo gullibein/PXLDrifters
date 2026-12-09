@@ -1,7 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { SONGS, WRITTEN, SOUNDS, allSongs, builtIn, tidy, tune, voice, rule, strip, oldReverb } from '../src/core/songs';
 import { TUNED } from '../src/core/tuned';
-import { roomShape } from '../src/core/synth';
+import { roomShape, patience } from '../src/core/synth';
 import { pickPiece } from '../src/core/music';
 
 describe('the songs that come with the game', () => {
@@ -116,5 +116,30 @@ describe('the piece the game picks', () => {
   });
   it('has something for every scene', () => {
     for (const g of ['space', 'battle', 'planet', 'dark', 'danger']) expect(SONGS.some((s) => s.group === g), g).toBe(true);
+  });
+});
+
+describe('the radio', () => {
+  it('has its static, crackle and whistle on one track only, and in two pieces only (it marks the whole piece)', () => {
+    const noisy = SONGS.map((s) => s.tracks.filter((t) => t.mix.hiss > 0 || t.mix.crackle > 0 || t.mix.whine > 0).length);
+    expect(Math.max(...noisy)).toBe(1);
+    expect(SONGS.filter((_, i) => noisy[i]).map((s) => s.name)).toEqual(['LONG WAVE', 'DEAD SIGNAL']);
+  });
+});
+
+describe('how far ahead a page that is not looked at schedules', () => {
+  it('is a second and a half while the page gets its turns, more when it is kept waiting, and never more than five', () => {
+    let now = 1000;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const waited = patience();
+    expect(waited()).toBe(1.5);
+    for (let i = 0; i < 50; i++) { now += 80; expect(waited()).toBe(1.5); }
+    now += 1000; // (a browser that lets the page run once a second)
+    expect(waited()).toBeCloseTo(1.9, 5);
+    now += 4000; // (held up for four seconds)
+    expect(waited()).toBe(5);
+    for (let i = 0; i < 6000; i++) { now += 100; waited(); } // (ten minutes of prompt turns: forgotten)
+    expect(waited()).toBe(1.5);
+    clock.mockRestore();
   });
 });

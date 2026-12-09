@@ -10,7 +10,7 @@ import { push } from './game';
 import { pauseMode } from './modes/pause';
 import { musicFrame, musicNow, musicTurn } from './core/music';
 game.dbg.music = musicNow; game.dbg.musicTurn = musicTurn;
-import { makeMusic, prepare, type Song } from './core/synth';
+import { makeMusic, patience, prepare, type Song } from './core/synth';
 import { SONGS } from './core/songs';
 let scene: string | undefined, frameAt = 0; // the music the screen called for last, and when the last frame was
 
@@ -78,7 +78,8 @@ requestAnimationFrame(frame);
 // A page that is not seen gets no frames, and the music would stop within a second. So when no frame has come for
 // a while, the music is kept going from a timer: one in a worker, which a browser does not slow down for a page in
 // the background as it does the page's own (that one is here in case the worker cannot be had).
-function unseen() { if (performance.now() - frameAt > 400) musicFrame(scene, 3); }
+const waited = patience();
+function unseen() { const far = waited(); if (performance.now() - frameAt > 400) musicFrame(scene, far); }
 try {
   const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 250);'], { type: 'text/javascript' })));
   w.onmessage = unseen;

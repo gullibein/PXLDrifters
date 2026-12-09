@@ -15,7 +15,7 @@ const AIR = (n: number, level: number, r: Partial<Strip>) => T('WIND', '*', S.wi
 const beep = (): Voice => voice({ oscs: [o('sine')], a: 0.004, s: 1, r: 0.02 });
 /** a sound nobody hears for itself: it only opens the squelch of a radio, so that the radio's noise comes and goes with it */
 const carrier = (n: number, at: number[] = [0], len = 0) => wholeChord(n, { mode: 'note', pat: P(n, at), len: [len], vel: 0.004, gate: 0.9 });
-/** the same for short bursts: it is there at once */
+/** noise for short bursts: it is there at once */
 const key = (): Voice => voice({ oscs: [], noise: 1, a: 0.02, s: 1, r: 0.1 });
 
 const LONG_WAVE_TUNE: Note[][] = [
@@ -88,11 +88,11 @@ export const MORE: Song[] = (() => {
       parts: [
         T('TAPE CHORDS', '*', S.pad('soft', 9, 4, 5), wholeChord(32, { mode: 'chord', seq: [], vel: 0.03 }), pad(820, 300, { reverb: 0.3, ...HALL, wow: 16, flutter: 4, chorus: 0.45 })),
         T('BASS', '*', S.bass(), wholeChord(32, { mode: 'bass', vel: 0.055, gate: 0.88 })),
-        // the tune, as a small radio picks it up: thin, fading now and then, the static coming and going with it
-        T('RADIO TUNE', 'r', S.lead(), rule({ mode: 'tune', gate: 0.92, vel: 0.07, tunes: LONG_WAVE_TUNE }), strip({ pan: -0.15, echo: 0.5, reverb: 0.22, ...HALL, band: 0.85, hiss: 0.3, crackle: 0.3, whine: 0.2, drift: 0.55, squelch: 0.9 })),
+        // the tune, as a small radio picks it up: thin (the static is one track only, BETWEEN STATIONS: it marks the whole piece as it is)
+        T('RADIO TUNE', 'r', S.lead(), rule({ mode: 'tune', gate: 0.92, vel: 0.07, tunes: LONG_WAVE_TUNE }), strip({ vol: 1.4, pan: -0.15, echo: 0.5, reverb: 0.22, ...HALL, fType: 'bandpass', cut: 1100, q: 0.8 })),
         // (between stations: nothing but noise and a whistle, where the tune is away)
         T('BETWEEN STATIONS', 'n', S.wind(), carrier(32), strip({ pan: 0.2, reverb: 0.1, ...HALL, band: 0.7, hiss: 0.38, crackle: 0.3, whine: 0.4, drift: 1, squelch: 1 })),
-        T('SIGNALS', 'n', beep(), rule({ pat: 'x.xx.x..xxx.x...', chance: 0.8, seq: [4], gate: 0.45, vel: 0.03 }), strip({ pan: 0.4, echo: 0.3, reverb: 0.1, ...HALL, band: 0.9, hiss: 0.12, crackle: 0.15, squelch: 1 })),
+        T('SIGNALS', 'n', beep(), rule({ pat: 'x.xx.x..xxx.x...', chance: 0.8, seq: [4], gate: 0.45, vel: 0.03 }), strip({ vol: 2.2, pan: 0.4, echo: 0.3, reverb: 0.1, ...HALL, fType: 'bandpass', cut: 1300, q: 1 })),
         T('PULSE', 'p', S.pluck(), rule({ pat: 'x..o..o.', seq: [0, 2, 4, 1, 3, 5, 2, 4, 3], vel: 0.1, hi: 1.15, lo: 0.8, fadeFrom: 0.4, fadeSteps: 10, pan: 'alt', width: 0.4 }), strip({ echo: 1, reverb: 0.12, ...HALL, chorus: 0.3 })),
         // glass bells, each one followed by a cloud of itself an octave up, going slowly round
         T('GLITTER', 'g', S.bell(5, 3.01, 0.16), rule({ mode: 'walk', pat: P(32, [2, 10, 18, 26]), chance: 0.7, shift: 12, vel: 0.08 }), strip({ echo: 0.8, reverb: 0.4, ...HALL, grain: 0.5, size: 0.16, spray: 0.9, pitch: 12, spin: 0.6, spinRate: 0.07 })),
@@ -135,7 +135,7 @@ export const MORE: Song[] = (() => {
   {
     const BAY = room(0.3, 1.5, 0.3, 0.005, 180, 0.4);
     list.push(piece({
-      name: 'BROADSIDE', group: 'battle', about: 'All guns firing: a torn, wobbling bass, drums driven hard, a lead out of a broken arcade machine and the radio shouting.',
+      name: 'BROADSIDE', group: 'battle', about: 'All guns firing: a torn, wobbling bass, drums driven hard, a lead out of a broken arcade machine and the other ships calling.',
       step: 0.12, steps: 32, gain: 0.85, echo: [3, 0.3],
       plan: ['b', 'kb', 'kbh', 'kbhs', 'kbhsp', 'kbhspc', 'kbhspl', 'kbhsplf', 'bcg', 'kbsg', 'kbhsp', 'kbhspl', 'kbhsplg', 'kbhsplcf', 'kbhspg', 'kcf'],
       chords: [
@@ -158,8 +158,8 @@ export const MORE: Song[] = (() => {
         T('POWER CHORDS', 'p', voice({ ...S.pad('sawtooth', 8, 0.01, 0.12) }), rule({ mode: 'chord', seq: [], pat: 'x..x..x...x.x...', len: [2, 2, 3, 1.5, 3], gate: 0.8, vel: 0.028 }), strip({ fType: 'lowpass', cut: 2400, reverb: 0.12, ...BAY, drive: 0.7, chorus: 0.3 })),
         T('CRUSHED LEAD', 'l', S.lead('square', 3000), rule({ mode: 'tune', gate: 0.88, vel: 0.24, tunes: BROADSIDE_TUNE }), strip({ vol: 0.25, echo: 0.7, reverb: 0.15, ...BAY, bits: 4.5, down: 4, chorus: 0.25 })),
         T('GUNS', 'g', voice({ oscs: [o('sawtooth')], a: 0.002, d: 0.14, pFrom: 4, pTo: 0.5, pTime: 0.12 }), drum({ pat: P(32, [10, 11, 26, 27, 30]), chance: 0.7, note: 72, vel: 0.1, pan: 'random', width: 0.9 }), strip({ echo: 0.5, drive: 0.3, bits: 6 })),
-        // the other ships, over the radio: only heard while somebody is sending
-        T('RADIO CHATTER', 'c', beep(), rule({ mode: 'random', pat: 'x.x..xx.x...x.x.', chance: 0.6, from: 3, to: 5, gate: 0.5, vel: 0.035 }), strip({ pan: -0.5, band: 1, hiss: 0.35, crackle: 0.4, squelch: 1 })),
+        // the other ships, over a small loudspeaker
+        T('RADIO CHATTER', 'c', beep(), rule({ mode: 'random', pat: 'x.x..xx.x...x.x.', chance: 0.6, from: 3, to: 5, gate: 0.5, vel: 0.035 }), strip({ vol: 2, pan: -0.5, fType: 'bandpass', cut: 1300, q: 1.2 })),
         T('TOM FILL', 'f', S.tom(), drum({ pat: P(32, [24, 26, 28, 29, 30, 31]), note: 50, offs: [0, -2, -4, -5, -7, -9], vel: 0.16 }), strip({ reverb: 0.15, ...BAY })),
       ],
     }));
@@ -277,8 +277,8 @@ export const MORE: Song[] = (() => {
         // the open channel: static that swells and sinks, crackle, a whistle that will not settle
         T('STATIC', 's', S.wind(), carrier(32), strip({ dry: 0.8, reverb: 0.15, ...VOID, band: 0.6, hiss: 0.5, crackle: 0.4, whine: 0.35, drift: 1, squelch: 1, spin: 0.3, spinRate: 0.05 })),
         // (what is left of a tune: notes go missing, and the station keeps slipping away)
-        T('BROKEN TUNE', 't', S.lead(), rule({ mode: 'tune', chance: 0.8, shift: 12, gate: 0.9, vel: 0.05, tunes: [[[0, 3, 6], [8, 2, 4], [12, 1, 8], [24, 2, 6]], [[2, 3, 6], [10, 4, 4], [14, 2, 10]], [[0, 4, 4], [4, 3, 4], [8, 2, 8], [20, 1, 8]], [[4, 2, 6], [12, 3, 6], [20, 4, 10]]] }), strip({ pan: -0.2, echo: 0.6, reverb: 0.3, ...VOID, band: 1, hiss: 0.3, crackle: 0.35, whine: 0.2, drift: 0.9, squelch: 1 })),
-        T('NUMBERS', 'n', beep(), rule({ pat: 'x.x.xx..x...xx.x....x.x.x...xx..', chance: 0.85, seq: [5], gate: 0.4, vel: 0.045 }), strip({ pan: 0.35, echo: 0.4, reverb: 0.2, ...VOID, band: 1, hiss: 0.2, crackle: 0.2, squelch: 1 })),
+        T('BROKEN TUNE', 't', S.lead(), rule({ mode: 'tune', chance: 0.8, shift: 12, gate: 0.9, vel: 0.05, tunes: [[[0, 3, 6], [8, 2, 4], [12, 1, 8], [24, 2, 6]], [[2, 3, 6], [10, 4, 4], [14, 2, 10]], [[0, 4, 4], [4, 3, 4], [8, 2, 8], [20, 1, 8]], [[4, 2, 6], [12, 3, 6], [20, 4, 10]]] }), strip({ pan: -0.2, echo: 0.6, reverb: 0.3, ...VOID, fType: 'bandpass', cut: 1100, q: 0.8, vol: 1.45 })),
+        T('NUMBERS', 'n', beep(), rule({ pat: 'x.x.xx..x...xx.x....x.x.x...xx..', chance: 0.85, seq: [5], gate: 0.4, vel: 0.045 }), strip({ vol: 2.2, pan: 0.35, echo: 0.4, reverb: 0.2, ...VOID, fType: 'bandpass', cut: 1300, q: 1 })),
         T('THE GROUND GROANS', 'g', S.glide(8), rule({ mode: 'random', pat: P(32, [4]), from: 0, to: 2, shift: -12, slide: [-3, -5, 2], len: [10], vel: 0.08 }), strip({ dry: 0.5, reverb: 0.45, ...VOID, drive: 0.45, grain: 0.5, size: 0.3, spray: 1, pitch: -12 })),
         // (a gong with most of its samples thrown away: it rings like sheet metal)
         T('METAL', 'm', S.bell(7, 2.76, 0.5), rule({ mode: 'random', pat: P(32, [6]), from: 0, to: 2, shift: -12, vel: 0.18 }), strip({ vol: 0.5, echo: 0.7, reverb: 0.4, ...VOID, bits: 6, down: 9 })),
@@ -308,8 +308,8 @@ export const MORE: Song[] = (() => {
         // (low piano notes, each smeared out an octave down behind it)
         T('LOW PIANO', 'l', S.pluck('triangle', 900, 4), rule({ mode: 'random', pat: P(24, [3, 9, 15, 20]), chance: 0.6, from: 0, to: 3, vel: 0.13, again: 0.4, againShift: 1, againAfter: 1.5, againLevel: 0.7 }), strip({ echo: 0.8, reverb: 0.45, ...PLAIN, grain: 0.35, size: 0.25, spray: 1.2, pitch: -12 })),
         T('LAVA', 'r', S.rumble(3, 4), drum({ pat: P(24, [10]), vel: 0.6 }), strip({ fType: 'lowpass', cut: 300, sweep: 150, rate: 0.2, drive: 0.4 })),
-        // (a radio with nothing but its crackle turned up)
-        T('COUNTER', 'g', S.wind(), carrier(24), strip({ pan: 0.5, reverb: 0.1, ...PLAIN, crackle: 0.55, band: 0.5, squelch: 1 })),
+        // (the counter: dry clicks, now one, now a handful)
+        T('COUNTER', 'g', S.tick(0.004, 1800), drum({ chance: 0.3, burst: [1, 5], burstGap: 0.05, loose: 1, vel: 0.12 }), strip({ pan: 0.5, reverb: 0.1, ...PLAIN })),
         AIR(24, 0.04, PLAIN),
       ],
     }));
@@ -318,7 +318,7 @@ export const MORE: Song[] = (() => {
   {
     const SUIT = room(0.2, 1.2, 0.4, 0.004, 200, 0.5), OUT = room(0.6, 2.6, 0.35, 0.015, 150, 0.25);
     list.push(piece({
-      name: 'RED LINE', group: 'danger', about: 'The air is nearly gone: your own breath, a heart going faster than the drums, the suit alarm over the radio, and chords that climb a half step at a time.',
+      name: 'RED LINE', group: 'danger', about: 'The air is nearly gone: your own breath, a heart going faster than the drums, the suit alarm in your ear, and chords that climb a half step at a time.',
       step: 0.12, steps: 16, gain: 0.82, echo: [3, 0.3],
       plan: ['hg', 'hgb', 'hgbk', 'hgbka', 'hbkas', 'hbkast', 'hbkastl', 'hbkastlr', 'hga', 'hbk', 'hbkas', 'hbkastr', 'hbkastl', 'hbkastlr', 'hbkastlr', 'hgr'],
       // (eight minor chords, each a half step above the last)
@@ -330,7 +330,7 @@ export const MORE: Song[] = (() => {
         T('BASS', 'b', S.growl(), rule({ mode: 'bass', pat: 'xoxo', offs: [0, 0, 12, 0], gate: 0.6, vel: 0.09, lo: 0.75 }), strip({ drive: 0.5 })),
         T('HATS', 'k', S.tick(), drum({ pat: 'xo', vel: 0.09, lo: 0.55 }), strip({ vol: 0.5, reverb: 0.1, ...OUT, bits: 6, down: 3 })),
         // the alarm, inside the helmet: two notes as far apart as notes get, through the suit's small speaker
-        T('SUIT ALARM', 'a', S.pluck('square', 3500, 0.2), rule({ pat: 'x...', seq: [3], offs: [0, 6], vel: 0.1, pan: 'alt', width: 0.5 }), strip({ echo: 0.4, reverb: 0.25, ...SUIT, band: 0.7, hiss: 0.15, crackle: 0.25, squelch: 1 })),
+        T('SUIT ALARM', 'a', S.pluck('square', 3500, 0.2), rule({ pat: 'x...', seq: [3], offs: [0, 6], vel: 0.1, pan: 'alt', width: 0.5 }), strip({ vol: 1.75, echo: 0.4, reverb: 0.25, ...SUIT, fType: 'bandpass', cut: 1500, q: 0.8 })),
         // (the grains make every hit of the snare stutter)
         T('SNARE', 's', S.snare(), drum({ pat: '....x...', note: SNARE, vel: 0.34 }), strip({ reverb: 0.12, ...OUT, grain: 0.35, size: 0.03, spray: 0.04 })),
         T('SHAKING STRINGS', 't', S.trem(10, 0.5), wholeChord(16, { seq: [4], shift: 12, vel: 0.035 }), strip({ reverb: 0.2, ...OUT, drive: 0.3 })),
@@ -344,7 +344,7 @@ export const MORE: Song[] = (() => {
   {
     const CAVE = room(0.7, 2.8, 0.4, 0.02, 130, 0.3);
     list.push(piece({
-      name: 'TEETH', group: 'danger', about: 'It has seen you: a lurching beat like heavy footfalls, a growl under the ground, shrieks in the dark, and something scratching at the radio.',
+      name: 'TEETH', group: 'danger', about: 'It has seen you: a lurching beat like heavy footfalls, a growl under the ground, shrieks in the dark, and something scratching at the hull.',
       step: 0.11, steps: 24, gain: 0.85, echo: [3, 0.35],
       plan: ['f', 'fl', 'flc', 'flcg', 'flcgs', 'flcgst', 'flcgsk', 'flcgstx', 'fr', 'flr', 'flcgs', 'flcgsk', 'flcgstx', 'flcgstkx', 'fcgsx', 'fr'],
       chords: [
@@ -371,7 +371,7 @@ export const MORE: Song[] = (() => {
         T('STRING CLUSTER', 't', S.trem(11, 0.3), wholeChord(24, { seq: [3], stack: [0, 1, 6], shift: 12, vel: 0.028 }), strip({ reverb: 0.25, ...CAVE })),
         T('SHRIEK', 'k', voice({ oscs: [o('sawtooth')], fType: 'bandpass', cut: 2400, q: 3, a: 0.05, s: 1, r: 0.5 }), rule({ mode: 'random', pat: P(24, [6]), chance: 0.7, from: 3, to: 5, shift: 12, slide: [-7, -12, 5], len: [5], vel: 0.07, pan: 'random', width: 0.8 }), strip({ dry: 0.7, echo: 0.7, reverb: 0.35, ...CAVE, drive: 0.5, bits: 6 })),
         T('LOW BRASS', 'x', S.brass(), rule({ mode: 'bass', pat: P(24, [0, 18]), stack: [12, 18, 24], len: [3, 4], vel: 0.07 }), strip({ reverb: 0.25, ...CAVE })),
-        T('SCRATCHING ON THE RADIO', 'r', key(), carrier(24, [2, 14, 15], 3), strip({ pan: -0.6, band: 0.8, hiss: 0.5, crackle: 0.5, squelch: 1 })),
+        T('SCRATCHING', 'r', key(), wholeChord(24, { mode: 'note', pat: P(24, [2, 14, 15]), len: [3], vel: 0.08, gate: 0.9 }), strip({ pan: -0.6, fType: 'bandpass', cut: 2600, q: 3, sweep: 1400, rate: 9 })),
       ],
     }));
   }

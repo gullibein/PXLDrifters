@@ -140,30 +140,37 @@ class TrackFx extends AudioWorkletProcessor {
       if (this.gap >= n) { this.buf[0].fill(0); this.buf[1].fill(0); } else for (let k = 0; k < this.gap; k++) { this.buf[0][this.w] = 0; this.buf[1][this.w] = 0; this.w = (this.w + 1) % n; }
       this.gap = 0;
     }
+    // (everything the loop needs is taken out of the object first, and put back after: it runs 44100 times a second)
+    const b0 = this.buf[0], b1 = this.buf[1], grains = this.grains, in0 = inp[0], in1 = inp[1] || in0, o0 = out[0], o1 = out[1];
+    const reachBack = size * Math.max(1, rate), spray = p.spray[0] * sampleRate, dry = 1 - mix, wet = mix * 0.95;
+    let w = this.w, count = this.count, h0 = this.held[0], h1 = this.held[1], next = this.next;
     for (let i = 0; i < len; i++) {
-      let l = inp[0] ? inp[0][i] : 0, r = inp[1] ? inp[1][i] : l;
+      let l = in0 ? in0[i] : 0, r = in0 ? in1[i] : 0;
       if (crush) {
-        if (++this.count >= down) { this.count = 0; this.held[0] = Math.round(l / q) * q; this.held[1] = Math.round(r / q) * q; }
-        l = this.held[0]; r = this.held[1];
+        if (++count >= down) { count = 0; h0 = Math.round(l / q) * q; h1 = Math.round(r / q) * q; }
+        l = h0; r = h1;
       }
-      this.buf[0][this.w] = l; this.buf[1][this.w] = r;
-      if (mix > 0 && --this.next <= 0) {
+      b0[w] = l; b1[w] = r;
+      if (mix > 0 && --next <= 0) {
         // a new grain: a short piece of what was just played, from a little way back, sounded again
-        this.next = size / 3;
-        const back = size * Math.max(1, rate) + Math.random() * p.spray[0] * sampleRate;
-        this.grains.push({ pos: (this.w - back + n * 4) % n, i: 0, len: size, pan: Math.random() });
+        // (its swell and fall is a turning wheel: c and s go once round while it sounds)
+        next = size / 3;
+        const pan = Math.random(), turn = (2 * Math.PI) / size;
+        grains.push({ pos: (w - reachBack - Math.random() * spray + n * 4) % n, i: 0, len: size, l: 1.3 - pan * 0.6, r: 0.7 + pan * 0.6, c: 1, s: 0, ct: Math.cos(turn), st: Math.sin(turn) });
       }
       let gl = 0, gr = 0;
-      for (let k = this.grains.length - 1; k >= 0; k--) {
-        const g = this.grains[k], win = 0.5 - 0.5 * Math.cos((2 * Math.PI * g.i) / g.len), at = Math.floor(g.pos) % n;
-        gl += this.buf[0][at] * win * (1.3 - g.pan * 0.6); gr += this.buf[1][at] * win * (0.7 + g.pan * 0.6);
-        g.pos = (g.pos + rate) % n;
-        if (++g.i >= g.len) this.grains.splice(k, 1);
+      for (let k = grains.length - 1; k >= 0; k--) {
+        const g = grains[k], win = 0.5 - 0.5 * g.c, at = g.pos | 0, c = g.c * g.ct - g.s * g.st;
+        gl += b0[at] * win * g.l; gr += b1[at] * win * g.r;
+        g.s = g.s * g.ct + g.c * g.st; g.c = c;
+        g.pos += rate; if (g.pos >= n) g.pos -= n;
+        if (++g.i >= g.len) grains.splice(k, 1);
       }
-      out[0][i] = l * (1 - mix) + gl * mix * 0.95;
-      if (out[1]) out[1][i] = r * (1 - mix) + gr * mix * 0.95;
-      this.w = (this.w + 1) % n;
+      o0[i] = l * dry + gl * wet;
+      if (o1) o1[i] = r * dry + gr * wet;
+      if (++w >= n) w = 0;
     }
+    this.w = w; this.count = count; this.held[0] = h0; this.held[1] = h1; this.next = next;
     if (radio) this.radio(out, len, hiss, crackle, whine, band, drift, squelch);
     return true;
   }
@@ -292,6 +299,40 @@ function room(ctx: BaseAudioContext, r: Room): AudioBuffer {
   for (let i = 0; i < n; i++) { const f = (i > n - tail ? (n - i) / tail : 1) * to; L[i] *= f; R[i] *= f; }
   return buf;
 }
+/**
+ * A room, ready to be played into. A long room is by far the heaviest thing here for the machine, and the work grows
+ * with its length: so only the start of a long one is kept whole (the first echoes, the swell, and the first second
+ * and a half of the wash), and the rest of its dying away is that last stretch of the wash heard again and again,
+ * each time as much quieter and duller as the room itself would have become by then.
+ */
+const HELD = 1.4; // seconds of the wash that are heard again
+export function hall(ctx: BaseAudioContext, r: Room, out: AudioNode, whole = false): { input: AudioNode; off: () => void } {
+  const buf = room(ctx, r), sr = ctx.sampleRate, shape = roomShape(r), spread = shape.taps[shape.taps.length - 1].t;
+  const conv = (b: AudioBuffer) => { const c = ctx.createConvolver(); c.normalize = false; c.buffer = b; c.connect(out); return c; }; // (the room is brought to strength where it is made: see room)
+  const head = Math.floor(sr * (spread + shape.rise * 4 + 0.02)), held = Math.floor(sr * HELD);
+  if (whole || buf.length < head + held + sr * 0.5) { const c = conv(buf); return { input: c, off: () => c.disconnect() }; }
+  const part = (from: number, n: number) => { const b = ctx.createBuffer(2, n, sr); for (let c = 0; c < 2; c++) b.getChannelData(c).set(buf.getChannelData(c).subarray(from, from + n)); return b; };
+  const input = ctx.createGain(), first = conv(part(0, head)), wash = conv(part(head, held));
+  const wait = ctx.createDelay(1), again = ctx.createDelay(HELD + 0.1), less = ctx.createGain(), sum = ctx.createGain();
+  wait.delayTime.value = head / sr; again.delayTime.value = held / sr;
+  less.gain.value = Math.pow(10, (-3 * HELD) / shape.decay);
+  input.connect(first); input.connect(wait); wait.connect(sum); sum.connect(wash);
+  sum.connect(again); again.connect(less);
+  let last: AudioNode = less;
+  if (clamp(r.damp, 0, 1) > 0.004) {
+    // The room loses its high sounds as it dies: above a height that sinks all the while, so many dB a second more.
+    // Here that is a shelf, of the dB lost in one turn, placed where the room loses half as much while it can be heard.
+    const fc = (t: number) => shape.bright * Math.pow(shape.dull, t / shape.decay), loss = (f: number, t: number) => -10 * Math.log10(1 + (f / fc(t)) ** 2);
+    const t1 = head / sr + HELD / 2, t2 = t1 + shape.decay / 2, dB = (20 * Math.log10(shape.dull) * HELD) / shape.decay;
+    let lo = Math.log(20), hi = Math.log(20000);
+    for (let i = 0; i < 30; i++) { const f = Math.exp((lo + hi) / 2); if ((loss(f, t2) - loss(f, t1)) / ((t2 - t1) / HELD) > dB / 2) lo = Math.log(f); else hi = Math.log(f); }
+    const shelf = ctx.createBiquadFilter();
+    shelf.type = 'highshelf'; shelf.frequency.value = Math.exp(lo); shelf.gain.value = dB;
+    less.connect(shelf); last = shelf;
+  }
+  last.connect(sum);
+  return { input, off: () => { first.disconnect(); wash.disconnect(); last.disconnect(); input.disconnect(); } };
+}
 function driveCurve(drive: number): Float32Array<ArrayBuffer> | null {
   if (drive <= 0) return null;
   // (the harder it is driven the more it is turned down after, so that the knob changes the sound more than the loudness)
@@ -300,6 +341,22 @@ function driveCurve(drive: number): Float32Array<ArrayBuffer> | null {
   return c;
 }
 
+/**
+ * How many seconds of notes to keep scheduled, for a page that is not being looked at: call it every time the page
+ * gets a turn to schedule. Notes that wait their turn cost the sound thread (three seconds of a busy piece, half as
+ * much again as the piece itself), so it is no more than is needed: a second and a half, and more only where the
+ * page turns out to be kept waiting longer than that between two turns (some browsers let a page in the background
+ * run only now and then). What it has learnt it forgets again over a few minutes.
+ */
+export function patience(least = 1.5, most = 5) {
+  let last = 0, worst = 0;
+  return (): number => {
+    const t = performance.now() / 1000, gap = last ? t - last : 0;
+    last = t;
+    worst = Math.max(gap, worst * Math.exp(-gap / 90));
+    return clamp(worst * 1.5 + 0.4, least, most);
+  };
+}
 /**
  * Play a song. `live` is for the studio: every track gets a level meter, and the music keeps note of where it is.
  */
@@ -318,26 +375,21 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
   // the reverb: every track has a room of its own, but tracks whose rooms are the same share the one (a room is the
   // heaviest thing here for the machine). A room nobody is in any more is left to ring out, and then taken away
   // (no more than two at a time: when a knob is turned in many small steps, the rooms before the last are cut short).
-  const rooms = new Map<string, { node: ConvolverNode; users: number }>(), ringing: ConvolverNode[] = [];
-  function enter(m: Room): ConvolverNode {
+  const rooms = new Map<string, { hall: ReturnType<typeof hall>; users: number }>(), ringing: ReturnType<typeof hall>[] = [];
+  function enter(m: Room): AudioNode {
     const key = roomKey(m);
     let r = rooms.get(key);
-    if (!r) {
-      const node = ctx.createConvolver();
-      node.normalize = false; // (the room is brought to strength where it is made: see room)
-      node.buffer = room(ctx, m); node.connect(master);
-      rooms.set(key, r = { node, users: 0 });
-    }
+    if (!r) rooms.set(key, r = { hall: hall(ctx, m, master), users: 0 });
     r.users++;
-    return r.node;
+    return r.hall.input;
   }
   function leave(key: string) {
     const r = rooms.get(key);
     if (!r || --r.users > 0) return;
     rooms.delete(key);
-    ringing.push(r.node);
-    while (ringing.length > 2) ringing.shift()!.disconnect();
-    setTimeout(() => { const i = ringing.indexOf(r.node); if (i >= 0) { ringing.splice(i, 1); r.node.disconnect(); } }, 15000);
+    ringing.push(r.hall);
+    while (ringing.length > 2) ringing.shift()!.off();
+    setTimeout(() => { const i = ringing.indexOf(r.hall); if (i >= 0) { ringing.splice(i, 1); r.hall.off(); } }, 15000);
   }
   // the echo: each note comes back a little later, duller every time
   const delay = ctx.createDelay(4), back = ctx.createGain(), dull = ctx.createBiquadFilter(), echo = ctx.createGain();
@@ -358,10 +410,16 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
     input.channelCount = 2; input.channelCountMode = 'explicit';
     const lfo = (rate: number, depth: number, to: AudioParam) => {
       const o = ctx.createOscillator(), by = ctx.createGain();
-      o.frequency.value = rate; by.gain.value = depth; o.connect(by); by.connect(to); o.start(); running.push(o);
-      return { o, by, rate };
+      o.frequency.value = rate; by.gain.value = depth; o.connect(by); if (depth) by.connect(to); o.start(); running.push(o);
+      return { o, by, rate, to, on: depth !== 0 };
     };
     type Lfo = ReturnType<typeof lfo>;
+    // (A knob with something wired to it is worked out for every sample, which for a filter is five times the work:
+    // so what moves a knob is wired to it only while it moves it at all.)
+    const swing = (l: Lfo, depth: number, now: number, first: boolean) => {
+      if ((depth !== 0) !== l.on) { l.on = depth !== 0; if (l.on) l.by.connect(l.to); else l.by.disconnect(); }
+      set(l.by.gain, depth, now, first);
+    };
     let f1: BiquadFilterNode | null = null, f2: BiquadFilterNode | null = null, sweep: Lfo | null = null;
     let shaper: WaveShaperNode | null = null, fx: AudioWorkletNode | null = null, noFx = false;
     let tape: DelayNode | null = null, reels: Lfo[] = [];
@@ -411,7 +469,7 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
           f1.type = lp ? m.fType as BiquadFilterType : 'allpass';
           set(f1.frequency, lp ? m.cut : 1000, now, first); set(f1.Q, lp ? m.q : 0.7, now, first);
         }
-        if (sweep) { set(sweep.by.gain, lp ? m.sweep : 0, now, first); set(sweep.o.frequency, m.rate, now, first); }
+        if (sweep) { swing(sweep, lp ? m.sweep : 0, now, first); set(sweep.o.frequency, m.rate, now, first); }
         if (f2) {
           const two = lp && m.smooth > 0;
           f2.type = two ? 'lowpass' : 'allpass';
@@ -422,12 +480,12 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
         if (tape) {
           // (so many cents of wobble is this much swing of a delay line)
           const depths = [m.wow * 0.625, m.wow * 0.375, m.flutter].map((cents, i) => (Math.pow(2, cents / 1200) - 1) / (2 * Math.PI * reels[i].rate));
-          reels.forEach((r, i) => set(r.by.gain, depths[i], now, first));
+          reels.forEach((r, i) => swing(r, depths[i], now, first));
           set(tape.delayTime, depths[0] + depths[1] + depths[2] + (m.wow || m.flutter ? 0.001 : 0), now, first);
         }
         if (chorus) set(chorus.g.gain, m.chorus, now, first);
         if (pan) set(pan.pan, clamp(m.pan, -1, 1), now, first);
-        if (spin) { set(spin.by.gain, m.spin, now, first); set(spin.o.frequency, m.spinRate, now, first); }
+        if (spin) { swing(spin, m.spin, now, first); set(spin.o.frequency, m.spinRate, now, first); }
         set(fader.gain, loud ? m.vol : 0, now, first);
         set(dry.gain, m.dry, now, first); set(toEcho.gain, m.echo, now, first); set(toReverb.gain, m.reverb, now, first);
         let newRv = first;
@@ -607,7 +665,7 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
     }
   }
 
-  let section = 0, step = 0, nextT = 0;
+  let section = 0, step = 0, nextT = 0, late = 0, behind = 0;
   const scratch = new Float32Array(512);
   const marks: { t: number; section: number; step: number }[] = []; // (studio: what was scheduled for when, to show where the music is)
   let notes: { t: number; node: AudioNode }[] = [], stepT = -1; // (studio: the notes that are scheduled, by the time of their step, so that they can be taken back: see trim)
@@ -638,6 +696,7 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
         else restAt = Math.min(restAt, now + 3);
       }
       if (!on) { if (wired && now > restAt) { comp.disconnect(); wired = false; } return; }
+      if (nextT < now) { late++; behind = Math.max(behind, now - nextT); } // (the page did not get to run in time: a gap was heard)
       if (nextT < now - 0.3) { if (step) { step = 0; section++; } nextT = now + 0.1; } // the page was asleep for a while
       while (nextT < now + ahead) { playStep(nextT); nextT += song.step; }
     },
@@ -670,6 +729,8 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
       for (let t = 0; t < seconds; t += song.step) playStep(t);
     },
     /** where the music has got to (studio only): the part of the round, the chord, and the step in it; null before the first note */
+    /** for checking it by machine: how often the notes were not scheduled in time, and by how much at worst */
+    health: () => ({ late, behind, ahead: nextT - ctx.currentTime }),
     where(lag = 0) {
       const now = ctx.currentTime - lag;
       let m = null;

@@ -1,16 +1,18 @@
 // The studio (studio.html): a synthesizer and mixer for changing the game's music. Every song is plain data (see
 // synth.ts): this page shows all of it as knobs, sliders, switches and grids, plays the song while it is changed,
 // and keeps the result in the browser, where the game and the jukebox find it (see allSongs in songs.ts).
-import { makeMusic, prepare, roomShape, type Song, type Track, type Wave, type FType, type Mode, type Note, type Group } from './core/synth';
+import { makeMusic, prepare, roomShape, hall, patience, type Song, type Track, type Wave, type FType, type Mode, type Note, type Group } from './core/synth';
 import { SONGS, SOUNDS, allSongs, builtIn, saveSong, forgetSong, savedSongs, tidy, voice, rule, strip } from './core/songs';
 
 // Seconds of notes kept scheduled. While the page is being worked in: little enough that a change to a rule is soon
-// heard, enough that a busy page does not make the music stumble. A page in the background may get to run only now
-// and then, so there the music is scheduled further ahead: but not far, because every note that waits its turn
-// costs the sound thread a little (twelve seconds of them cost three times the music itself). When the page is in
-// front again, what was scheduled beyond the next moment is taken back (see trim in synth.ts).
-const NEAR = 0.7, UNWATCHED = 1.5, AWAY = 2.5;
-let AHEAD = NEAR, forced = 0;
+// heard, enough that a busy page does not make the music stumble. A page that is not being looked at (in the
+// background, or behind another window) schedules further ahead, in case it is held up: but only as far as it has
+// to (see patience in synth.ts), because every note that waits its turn costs the sound thread, and music left
+// playing behind other work is where that is least to spare. When the page is in front again, what was scheduled
+// beyond the next moment is taken back (see trim in synth.ts).
+const NEAR = 0.7;
+const waited = patience();
+let AHEAD = NEAR, forced = 0, far = 1.5;
 const KEY = 'pxldrifters-studio';
 const SLOT = Math.max(4, +(new URLSearchParams(location.search).get('slot') ?? 300)); // seconds to a song when playing them all ...
 const FADE = Math.min(8, SLOT / 3); // ... the last of which it spends dying away
@@ -105,6 +107,8 @@ function swap(keepPlace: boolean) {
   if (playing) cur.frame(ctx.currentTime, true, AHEAD);
 }
 function tick() {
+  far = waited();
+  if (!forced && AHEAD !== NEAR) AHEAD = far;
   if (!playing || !ctx || !cur) return;
   if (ctx.state !== 'running') { void ctx.resume().catch(() => {}); return; }
   const now = ctx.currentTime;
@@ -173,7 +177,7 @@ const typed = new Map<string, number>(); // the computer's keys that are down, a
 /** the page went into the background, or came back in front: how far ahead the music is scheduled follows */
 function attend() {
   const was = AHEAD;
-  AHEAD = forced > 0 ? forced : document.hidden ? AWAY : document.hasFocus() ? NEAR : UNWATCHED;
+  AHEAD = forced > 0 ? forced : !document.hidden && document.hasFocus() ? NEAR : far;
   if (AHEAD < was && playing && ctx && cur && !fading) cur.trim(ctx.currentTime, AHEAD);
   tick();
 }
@@ -1084,7 +1088,7 @@ attend();
 drawAll();
 requestAnimationFrame(frame);
 (window as unknown as Record<string, unknown>).__studio = {
-  state: () => ({ ahead: AHEAD, song: song.name, tracks: song.tracks.length, sel, dirty, playing, all, fading, at: ctx ? ctx.currentTime - startAt : 0, ctx: ctx?.state, where: cur?.where() ?? null, past: past.length }),
+  state: () => ({ ahead: AHEAD, song: song.name, tracks: song.tracks.length, sel, dirty, playing, all, fading, at: ctx ? ctx.currentTime - startAt : 0, ctx: ctx?.state, where: cur?.where() ?? null, past: past.length, health: cur?.health() ?? null, hidden: document.hidden, focus: document.hasFocus() }),
   song: () => song,
   level: () => { if (!scope) return 0; const d = new Float32Array(1024); scope.getFloatTimeDomainData(d); return Math.sqrt(d.reduce((a, v) => a + v * v, 0) / d.length); },
   levels: () => song.tracks.map((t) => cur?.level(t) ?? 0),
@@ -1098,5 +1102,23 @@ requestAnimationFrame(frame);
     makeMusic(c, c.destination, s).scheduleAll(seconds);
     const b = await c.startRendering();
     return [b.getChannelData(0), b.getChannelData(1)];
+  },
+  /** (for measuring) a room answering one clap: as it is played, or (whole) worked out in full */
+  clap: async (r: Parameters<typeof hall>[1], seconds: number, whole = false) => {
+    const c = new OfflineAudioContext(2, 44100 * seconds, 44100), b = c.createBuffer(2, 8, 44100), src = c.createBufferSource();
+    b.getChannelData(0)[0] = 1; b.getChannelData(1)[0] = 1; src.buffer = b;
+    src.connect(hall(c, r, c.destination, whole).input); src.start();
+    const o = await c.startRendering();
+    return [o.getChannelData(0), o.getChannelData(1)];
+  },
+  /** (for measuring) the machine's work for a song played as it is here, note by note as its time comes: milliseconds for every second of music */
+  cost: async (s: Song, seconds: number, ahead = NEAR) => {
+    const c = new OfflineAudioContext(2, 44100 * seconds, 44100);
+    await prepare(c);
+    const m = makeMusic(c, c.destination, s, true);
+    for (let t = 0; t < seconds - 0.05; t += 0.1) void c.suspend(t).then(() => { m.frame(t, true, ahead); void c.resume(); });
+    const t0 = performance.now();
+    await c.startRendering();
+    return (performance.now() - t0) / seconds;
   },
 };
