@@ -525,26 +525,59 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
       s.apply(tr.mix, !tr.mute && (!solo || tr.solo), now, fresh);
     }
     for (const [tr, s] of strips) if (!song.tracks.includes(tr)) { s.stop(); strips.delete(tr); }
+    if (live) watch(now);
   }
 
   // ---- one note of a voice
   // (`held`: the note is held until it is let go, see press: what comes back is then the way to let it go)
-  function sound(v: Voice, to: AudioNode, f: number, t: number, hold: number, vel: number, side: number | null, slide: number, held = false): ((now: number) => void) | null {
-    const g = ctx.createGain(), a = Math.max(0.001, v.a), srcs: AudioScheduledSourceNode[] = [];
+  // A line of values over time on a knob: each point is a time, a value, and how it is reached (0: at once,
+  // 1: in a straight line from the point before, 2: in a curve). A note that is made again while it sounds
+  // (`from` inside the line) gets the value it would have had by then, and what is still to come: so a note can be
+  // taken away and put back in the middle, as another sound, without starting again (`swell`: it comes in over
+  // so many seconds, as the one before it goes).
+  type Pt = [t: number, v: number, kind: 0 | 1 | 2];
+  function line(p: AudioParam, pts: Pt[], from: number, swell = 0) {
+    let i = 0;
+    if (from > pts[0][0]) {
+      let v = pts[0][1];
+      for (i = 1; i < pts.length && pts[i][0] <= from; i++) v = pts[i][1];
+      if (i < pts.length && pts[i][2]) {
+        const t1 = pts[i - 1][0], x = (from - t1) / Math.max(1e-6, pts[i][0] - t1), v2 = pts[i][1];
+        v = pts[i][2] === 1 || v <= 0 || v2 <= 0 ? v + (v2 - v) * x : v * Math.pow(v2 / v, x);
+      }
+      if (swell > 0) {
+        p.value = 0; p.setValueAtTime(0, from); p.linearRampToValueAtTime(v, from + swell);
+        while (i < pts.length && pts[i][0] <= from + swell) i++;
+      } else { p.value = v; p.setValueAtTime(v, from); }
+    }
+    for (; i < pts.length; i++) {
+      const [t, v, k] = pts[i];
+      if (k === 0) p.setValueAtTime(v, t); else if (k === 1) p.linearRampToValueAtTime(v, t); else p.exponentialRampToValueAtTime(Math.max(v, 1e-5), t); // (a curve cannot end at nothing)
+    }
+  }
+  /**
+   * One note. What comes back can take it away again (`kill`: at once if it has not begun, in a few thousandths of
+   * a second if it sounds) and, for a note that is held, let it go (`release`). With `from` later than its start
+   * the note is made in the middle: what is left of it, from then (nothing, if it would be over).
+   */
+  function sound(v: Voice, to: AudioNode, f: number, t: number, hold: number, vel: number, side: number | null, slide: number, held = false, from = 0) {
+    const a = Math.max(0.001, v.a), srcs: AudioScheduledSourceNode[] = [], mid = from > t, t0 = mid ? from : t;
     let end: number, off = t;
-    g.gain.value = 0; // (shut until the note begins: left open, the very first sample of a note can slip through at full strength, a click)
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(vel, t + a);
+    const env: Pt[] = [[t, 0, 0], [t + a, vel, 1]];
     if (v.s <= 0.001) { // a struck note: it dies away in its own time, however long it is held
       end = t + Math.max(a + 0.01, v.d);
-      g.gain.exponentialRampToValueAtTime(0.0001, end);
+      env.push([end, 0.0001, 2]);
     } else {
       off = t + Math.max(a, hold);
-      if (v.s < 0.999 && off > t + a + 0.005) g.gain.exponentialRampToValueAtTime(vel * v.s, Math.min(off, t + a + Math.max(0.005, v.d)));
-      g.gain.setValueAtTime(vel * Math.min(1, v.s), off);
-      g.gain.linearRampToValueAtTime(0, off + Math.max(0.005, v.r));
+      if (v.s < 0.999 && off > t + a + 0.005) env.push([Math.min(off, t + a + Math.max(0.005, v.d)), vel * v.s, 2]);
+      env.push([off, vel * Math.min(1, v.s), 0]);
       end = off + Math.max(0.005, v.r);
+      env.push([end, 0, 1]);
     }
+    if (mid && end <= from + 0.03) return null; // (it would be over)
+    const g = ctx.createGain();
+    g.gain.value = 0; // (shut until the note begins: left open, the very first sample of a note can slip through at full strength, a click)
+    line(g.gain, env, from, 0.012);
     const stop = end + 0.05;
     let pre: AudioNode = g;
     if (v.fType !== 'none') {
@@ -552,21 +585,22 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
       lp.type = v.fType; lp.Q.value = v.q; lp.frequency.value = v.cut;
       if (v.fEnv !== 1) {
         const settle = v.fDec > 0 ? v.fDec : Math.max(0.02, (held ? t + a + 0.6 : end) - t - v.fAtk);
-        if (v.fAtk > 0) { lp.frequency.setValueAtTime(v.cut * 0.5, t); lp.frequency.linearRampToValueAtTime(v.cut * v.fEnv, t + v.fAtk); } else lp.frequency.setValueAtTime(v.cut * v.fEnv, t);
-        lp.frequency.exponentialRampToValueAtTime(v.cut, t + v.fAtk + settle);
+        const pts: Pt[] = v.fAtk > 0 ? [[t, v.cut * 0.5, 0], [t + v.fAtk, v.cut * v.fEnv, 1]] : [[t, v.cut * v.fEnv, 0]];
+        pts.push([t + v.fAtk + settle, v.cut, 2]);
+        line(lp.frequency, pts, from);
       }
       lp.connect(g); pre = lp;
     }
     // (the bend, the slide and the waver all move every oscillator together)
-    let from = v.pFrom, toR = v.pTo;
-    if (v.pFlip > 0 && Math.random() < v.pFlip) { from = 1 / from; toR = 1 / toR; }
-    const bend = from !== 1 || toR !== 1;
+    let bendFrom = v.pFrom, toR = v.pTo;
+    if (v.pFlip > 0 && Math.random() < v.pFlip) { bendFrom = 1 / bendFrom; toR = 1 / toR; }
+    const bend = bendFrom !== 1 || toR !== 1;
     const lfo = v.vib > 0 || v.trem > 0 ? ctx.createOscillator() : null, vibBy = v.vib > 0 ? ctx.createGain() : null;
     let ender: AudioScheduledSourceNode | null = null; // (one of the note's sources: when it has finished, so has the note)
-    if (lfo) { lfo.frequency.value = v.lfoRate; lfo.start(t); lfo.stop(stop); srcs.push(lfo); }
+    if (lfo) { lfo.frequency.value = v.lfoRate; lfo.start(t0); lfo.stop(stop); srcs.push(lfo); }
     if (lfo && vibBy) {
       const cents = 1200 * Math.log2(1 + v.vib);
-      if (v.lfoDelay > 0) { vibBy.gain.setValueAtTime(0, t); vibBy.gain.setValueAtTime(0, t + v.lfoDelay); vibBy.gain.linearRampToValueAtTime(cents, t + v.lfoDelay + 0.35); } else vibBy.gain.value = cents;
+      if (v.lfoDelay > 0) line(vibBy.gain, [[t, 0, 0], [t + v.lfoDelay, 0, 0], [t + v.lfoDelay + 0.35, cents, 1]], from); else vibBy.gain.value = cents;
       lfo.connect(vibBy);
     }
     for (const o of v.oscs) {
@@ -574,13 +608,15 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
       const fo = f * Math.pow(2, o.semi / 12);
       let dest: AudioNode = pre;
       if (o.level !== 1) { const lv = ctx.createGain(); lv.gain.value = o.level; lv.connect(pre); dest = lv; }
+      const pitch: Pt[] = [];
+      if (bend) pitch.push([t, fo * bendFrom, 0], [t + Math.max(0.005, v.pTime), fo * toR, 2]);
+      if (slide) pitch.push([t + (off - t) * 0.45, fo * toR, 0], [off + (end - off) * 0.55, fo * toR * Math.pow(2, slide / 12), 2]);
       for (const cents of v.spread > 0 ? [o.cents - v.spread, o.cents + v.spread - 1] : [o.cents]) {
         const n = ctx.createOscillator();
         n.type = o.wave; n.frequency.value = fo; n.detune.value = cents;
-        if (bend) { n.frequency.setValueAtTime(fo * from, t); n.frequency.exponentialRampToValueAtTime(fo * toR, t + Math.max(0.005, v.pTime)); }
-        if (slide) { n.frequency.setValueAtTime(fo * toR, t + (off - t) * 0.45); n.frequency.exponentialRampToValueAtTime(fo * toR * Math.pow(2, slide / 12), off + (end - off) * 0.55); }
+        if (pitch.length) line(n.frequency, pitch, from);
         if (vibBy) vibBy.connect(n.detune);
-        n.connect(dest); n.start(t); n.stop(stop); ender = n; srcs.push(n);
+        n.connect(dest); n.start(t0); n.stop(stop); ender = n; srcs.push(n);
       }
     }
     if (v.noise > 0) {
@@ -591,7 +627,7 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
         nf.type = v.nType; nf.frequency.value = clamp(v.nTrack ? f * v.nFreq : v.nFreq, 20, 18000); nf.Q.value = v.nQ;
         s.connect(nf); nf.connect(lv);
       } else s.connect(lv);
-      lv.connect(g); s.start(t, Math.random() * 3); s.stop(stop); ender = s; srcs.push(s);
+      lv.connect(g); s.start(t0, Math.random() * 3); s.stop(stop); ender = s; srcs.push(s);
     }
     let last: AudioNode = g;
     if (lfo && v.trem > 0) {
@@ -607,37 +643,72 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
     // memory: seldom, for a page in the background, so that there they pile up until the sound breaks up.
     const done = last;
     ender.onended = () => done.disconnect();
-    if (live && stepT >= 0) notes.push({ t: stepT, node: last });
-    if (!held || v.s <= 0.001) return null; // (a struck note dies away by itself: there is nothing to let go)
-    return (now: number) => {
-      // let go: not before the note has come in, then away over its release
-      const at = Math.max(now, t + a), r = Math.max(0.005, v.r);
-      if (g.gain.cancelAndHoldAtTime) g.gain.cancelAndHoldAtTime(at); else g.gain.cancelScheduledValues(at);
-      g.gain.setTargetAtTime(0, at, r / 4);
-      for (const n of srcs) n.stop(at + r * 1.5 + 0.05);
+    const hush = (at: number) => { if (g.gain.cancelAndHoldAtTime) g.gain.cancelAndHoldAtTime(at); else g.gain.cancelScheduledValues(at); };
+    return {
+      end,
+      kill(now: number) {
+        if (now < t0) { done.disconnect(); for (const n of srcs) n.stop(); return; }
+        hush(now); g.gain.setTargetAtTime(0, now, 0.004);
+        for (const n of srcs) n.stop(now + 0.04);
+      },
+      // (a struck note dies away by itself: there is nothing to let go)
+      release: !held || v.s <= 0.001 ? null : (now: number) => {
+        // let go: not before the note has come in, then away over its release
+        const at = Math.max(now, t + a), r = Math.max(0.005, v.r);
+        hush(at); g.gain.setTargetAtTime(0, at, r / 4);
+        for (const n of srcs) n.stop(at + r * 1.5 + 0.05);
+      },
     };
   }
 
   // ---- a track's rule, for one step
-  function playTrack(tr: Track, ch: Chord, idx: number, step: number, t: number) {
-    const r = tr.rule, strip = strips.get(tr);
-    if (!strip) return;
-    const chordSteps = song.steps - step;
-    const play = (m: number, hit: number, level: number, heldSteps: number) => {
-      const steps = heldSteps > 0 ? heldSteps : chordSteps, hold = steps * song.step * r.gate;
-      const fade = r.fadeSteps > 0 ? Math.min(1, r.fadeFrom + step / r.fadeSteps) : 1, vel = r.vel * level * fade;
-      const when = t + (r.loose > 0 ? Math.random() * r.loose * song.step : 0);
-      const side = r.pan === 'alt' ? (hit % 2 ? r.width : -r.width) : r.pan === 'random' ? (Math.random() * 2 - 1) * r.width : r.pan === 'wave' ? Math.sin(step * r.panRate) * r.width : null;
-      const slide = r.slide.length ? r.slide[any(r.slide.length)] : 0;
+  // Every note a rule makes is kept as a record of how it was arrived at (which hit of the rhythm, which note of the
+  // chord, what the dice said), not of what came out. So when the sound, the rule or the chord is changed while
+  // the note sounds, the same note can be made again from what they say now, there and then (see refresh).
+  interface Rec {
+    tr: Track; mark: number; sec: number; step: number; // the track, and the step that made it: its time, its chord's turn, its number
+    hit: number; loud: boolean; len: number | null; pick: (c: Chord, r: Rule) => number; // which hit, an 'x' or an 'o', a written length, and the way to its note
+    k: number; b: number; again: boolean; // which of the notes stacked, which of a burst, the second note after the first
+    lag: number; pan: number; slideAt: number; jit: number; // what the dice said
+    note: ReturnType<typeof sound>; end: number;
+  }
+  let recs: Rec[] = [];
+  const plays = (tr: Track, sec: number, arr = tr.arr) => at([...arr], sec % Math.max(1, song.sections), '.') === 'x';
+  /** the note of a record, made (or made again, from `from` on) out of what the rule, the sound and the chord say now */
+  function make(rec: Rec, from: number) {
+    const tr = rec.tr, r = tr.rule, strip = strips.get(tr), ch = song.chords[rec.sec % Math.max(1, song.chords.length)];
+    rec.note = null; rec.end = 0;
+    if (!strip || !ch) return;
+    const held = rec.len ?? at(r.len, rec.hit, 1), steps = held > 0 ? held : song.steps - rec.step, hold = steps * song.step * r.gate;
+    const fade = r.fadeSteps > 0 ? Math.min(1, r.fadeFrom + rec.step / r.fadeSteps) : 1, vel = r.vel * (rec.loud ? r.hi : r.lo) * fade;
+    const when = rec.mark + (r.loose > 0 ? rec.lag * r.loose * song.step : 0);
+    const side = r.pan === 'alt' ? (rec.hit % 2 ? r.width : -r.width) : r.pan === 'random' ? rec.pan * r.width : r.pan === 'wave' ? Math.sin(rec.step * r.panRate) * r.width : null;
+    const slide = r.slide.length ? r.slide[Math.min(r.slide.length - 1, Math.floor(rec.slideAt * r.slide.length))] : 0;
+    const base = hz(rec.pick(ch, r) + r.shift + at(r.offs, rec.hit, 0) + (r.stack.length ? at(r.stack, rec.k, 0) : 0));
+    rec.note = rec.again
+      ? sound(tr.voice, strip.input, base * Math.pow(2, r.againShift / 12), when + r.againAfter * song.step, hold, vel * r.againLevel, side === null ? null : -side, slide, false, from)
+      : sound(tr.voice, strip.input, base * (r.burstJitter ? Math.pow(2, (rec.jit * r.burstJitter) / 12) : 1), when + rec.b * r.burstGap, hold, vel, side, slide, false, from);
+    rec.end = rec.note ? rec.note.end : 0;
+  }
+  /** what a track's rule plays on one step (`from`: only what of it would still be sounding then) */
+  function playTrack(tr: Track, sec: number, step: number, t: number, from = 0) {
+    const r = tr.rule, n = Math.max(1, song.chords.length), idx = sec % n, ch = song.chords[idx];
+    if (!ch || !strips.get(tr)) return;
+    const play = (pick: Rec['pick'], hit: number, loud: boolean, len: number | null) => {
+      const lag = Math.random(), pan = Math.random() * 2 - 1, slideAt = Math.random();
       const count = Math.max(1, Math.round(r.burst[0] + Math.random() * (r.burst[1] - r.burst[0])));
-      for (const up of r.stack.length ? r.stack : [0]) {
-        const base = hz(m + r.shift + at(r.offs, hit, 0) + up);
-        for (let b = 0; b < count; b++) sound(tr.voice, strip.input, base * (r.burstJitter ? Math.pow(2, ((Math.random() * 2 - 1) * r.burstJitter) / 12) : 1), when + b * r.burstGap, hold, vel, side, slide);
-        if (r.again > 0 && Math.random() < r.again) sound(tr.voice, strip.input, base * Math.pow(2, r.againShift / 12), when + r.againAfter * song.step, hold, vel * r.againLevel, side === null ? null : -side, slide);
+      const add = (k: number, b: number, again: boolean) => {
+        const rec: Rec = { tr, mark: t, sec, step, hit, loud, len, pick, k, b, again, lag, pan, slideAt, jit: Math.random() * 2 - 1, note: null, end: 0 };
+        make(rec, from);
+        if (live && rec.note) recs.push(rec);
+      };
+      for (let k = 0; k < Math.max(1, r.stack.length); k++) {
+        for (let b = 0; b < count; b++) add(k, b, false);
+        if (r.again > 0 && Math.random() < r.again) add(k, 0, true);
       }
     };
     if (r.mode === 'tune') {
-      for (const n of at(r.tunes, idx, [] as Note[])) if (n[0] === step && Math.random() < r.chance) play(n[1] < 24 ? at(ch.tones, n[1], 60) : n[1], 0, r.hi, n[2]);
+      for (const nt of at(r.tunes, idx, [] as Note[])) if (nt[0] === step && Math.random() < r.chance) { const p = nt[1]; play((c) => (p < 24 ? at(c.tones, p, 60) : p), 0, true, nt[2]); }
       return;
     }
     const L = Math.max(1, r.pat.length), c = r.pat[step % L];
@@ -646,39 +717,115 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
     // (which hit of the chord this is, counting only the steps the rhythm sounds)
     let inCycle = 0, perCycle = 0;
     for (let i = 0; i < L; i++) if (r.pat[i] === 'x' || r.pat[i] === 'o') { perCycle++; if (i < step % L) inCycle++; }
-    const cycle = Math.floor(step / L), hit = inCycle + perCycle * cycle, level = c === 'x' ? r.hi : r.lo, held = at(r.len, hit, 1);
+    const cycle = Math.floor(step / L), hit = inCycle + perCycle * cycle, loud = c === 'x';
     const lo = clamp(Math.round(r.from), 0, ch.tones.length - 1), hi = clamp(Math.round(r.to), lo, ch.tones.length - 1);
     switch (r.mode) {
-      case 'chord': for (const m of r.seq.length ? r.seq.map((i) => at(ch.pad, i, 60)) : ch.pad) play(m, hit, level, held); break;
-      case 'bass': play(ch.bass, hit, level, held); break;
-      case 'seq': play(at(ch.tones, at(r.seq, hit, 0) + r.climb * (cycle + section), 60), hit, level, held); break;
-      case 'random': play(ch.tones[lo + any(hi - lo + 1)], hit, level, held); break;
+      case 'chord':
+        if (r.seq.length) for (const i of r.seq) play((k) => at(k.pad, i, 60), hit, loud, null);
+        else ch.pad.forEach((_, j) => play((k) => at(k.pad, j, 60), hit, loud, null));
+        break;
+      case 'bass': play((k) => k.bass, hit, loud, null); break;
+      case 'seq': play((k, q) => at(k.tones, at(q.seq, hit, 0) + q.climb * (cycle + sec), 60), hit, loud, null); break;
+      case 'random': { const i = lo + any(hi - lo + 1); play((k) => at(k.tones, i, 60), hit, loud, null); break; }
       case 'walk': {
         let w = walks.get(tr) ?? 2;
         if (hit === 0 && r.home.length) w = Math.round(r.home[0] + Math.random() * ((r.home[1] ?? r.home[0]) - r.home[0]));
         else w += at(r.walk, any(Math.max(1, r.walk.length)), 0);
         w = clamp(w, lo, hi); walks.set(tr, w);
-        play(ch.tones[w], hit, level, held); break;
+        const i = w;
+        play((k) => at(k.tones, i, 60), hit, loud, null); break;
       }
-      case 'note': play(r.note, hit, level, held); break;
-      case 'free': play(r.from + Math.random() * (r.to - r.from), hit, level, held); break;
+      case 'note': play((_, q) => q.note, hit, loud, null); break;
+      case 'free': { const x = Math.random(); play((_, q) => q.from + x * (q.to - q.from), hit, loud, null); break; }
     }
   }
 
   let section = 0, step = 0, nextT = 0, late = 0, behind = 0;
   const scratch = new Float32Array(512);
   const marks: { t: number; section: number; step: number }[] = []; // (studio: what was scheduled for when, to show where the music is)
-  let notes: { t: number; node: AudioNode }[] = [], stepT = -1; // (studio: the notes that are scheduled, by the time of their step, so that they can be taken back: see trim)
+  let paused = false, pausedAt = 0, reach = 0.6;
   function playStep(t: number) {
     if (live) {
       marks.push({ t, section, step }); if (marks.length > 600) marks.splice(0, 200);
-      if (notes.length > 300) { const now = ctx.currentTime; notes = notes.filter((n) => n.t > now); }
-      stepT = t;
+      if (recs.length > 300) { const now = ctx.currentTime; recs = recs.filter((r) => r.end > now); }
     }
-    const n = Math.max(1, song.chords.length), ch = song.chords[section % n];
-    if (ch) for (const tr of song.tracks) if (at([...tr.arr], section % Math.max(1, song.sections), '.') === 'x') playTrack(tr, ch, section % n, step, t);
+    for (const tr of song.tracks) if (plays(tr, section)) playTrack(tr, section, step, t);
     if (++step >= song.steps) { step = 0; section++; }
-    stepT = -1;
+  }
+  /** (studio) the steps from this time on are taken back, with their notes: the music is to carry on from the first of them */
+  function takeBack(after: number, now: number) {
+    const i = marks.findIndex((m) => m.t > after);
+    if (i < 0) return;
+    const cut = marks[i];
+    for (const r of recs) if (r.mark >= cut.t) r.note?.kill(now);
+    recs = recs.filter((r) => r.mark < cut.t);
+    section = cut.section; step = cut.step; nextT = cut.t;
+    marks.length = i;
+  }
+
+  // ---- (studio) a change is heard at once
+  // What a knob of the mixer does is heard as it turns. A note, though, is made all at once when its step comes: so
+  // a change to a track's sound or rule, or to the chords, would be heard only in the notes made after it (and a held
+  // chord can last many seconds). Here every change is looked for, and then: the notes of the track that sound are
+  // made again in the middle, as they are now (the same notes: the dice are not thrown again); the steps already
+  // scheduled are scheduled again; and where the rule is another kind of rule now, or the track was only just
+  // switched into this part, its part of this chord is played again as far as it would still be sounding.
+  const seen = new Map<Track, { voice: string; rule: string; shape: string; arr: string }>();
+  let seenSong = '', seenChords = '', flushed = -1, timer: ReturnType<typeof setTimeout> | null = null;
+  const todo = { resound: new Set<Track>(), restart: new Set<Track>(), arr: new Map<Track, string>(), all: false, retime: false };
+  const shapeOf = (r: Rule) => JSON.stringify([r.mode, r.pat, r.seq, r.stack.length, r.tunes, r.burst, r.len, r.from, r.to, r.walk, r.home, r.climb]);
+  const forget = () => { todo.resound.clear(); todo.restart.clear(); todo.arr.clear(); todo.all = todo.retime = false; };
+  function watch(now: number) {
+    const songSig = [song.step, song.steps, song.sections].join(), chordSig = JSON.stringify(song.chords), first = !seenSong;
+    if (!first && songSig !== seenSong) todo.retime = true;
+    if (!first && chordSig !== seenChords) todo.all = true;
+    seenSong = songSig; seenChords = chordSig;
+    for (const tr of song.tracks) {
+      const is = { voice: JSON.stringify(tr.voice), rule: JSON.stringify(tr.rule), shape: shapeOf(tr.rule), arr: tr.arr }, was = seen.get(tr);
+      if (!was) { if (!first) todo.restart.add(tr); }
+      else {
+        if (is.shape !== was.shape) todo.restart.add(tr); else if (is.voice !== was.voice || is.rule !== was.rule) todo.resound.add(tr);
+        if (is.arr !== was.arr && !todo.arr.has(tr)) todo.arr.set(tr, was.arr);
+      }
+      seen.set(tr, is);
+    }
+    for (const tr of [...seen.keys()]) if (!song.tracks.includes(tr)) { // (a track that is gone: its notes with it)
+      seen.delete(tr);
+      for (const r of recs) if (r.tr === tr) r.note?.kill(now);
+      recs = recs.filter((r) => r.tr !== tr);
+    }
+    if (!todo.all && !todo.retime && !todo.resound.size && !todo.restart.size && !todo.arr.size) return;
+    if (!on) { forget(); return; } // (nothing is playing: the next notes will be made from what is there then)
+    // (while a knob is being turned this comes many times a second: the notes are made again a dozen times a second at most)
+    const wait = flushed + 0.085 - now;
+    if (wait <= 0) refresh(); else if (!timer) timer = setTimeout(() => { timer = null; refresh(); }, wait * 1000);
+  }
+  function refresh() {
+    const now = ctx.currentTime, soon = now + 0.02;
+    flushed = now;
+    if (!on) { forget(); return; }
+    const all = todo.all || todo.retime, changed = (tr: Track) => all || todo.resound.has(tr) || todo.restart.has(tr);
+    const i = marks.findIndex((m) => m.t > soon), ahead = i < 0 ? [] : marks.slice(i), here = marks[(i < 0 ? marks.length : i) - 1];
+    if (todo.retime) takeBack(soon, now);
+    const keep: Rec[] = [];
+    for (const rec of recs) {
+      if (rec.end <= now) continue;
+      const tr = rec.tr, arr = todo.arr.has(tr);
+      if (!changed(tr) && !arr) { keep.push(rec); continue; }
+      // (what has not begun is scheduled again below; what sounds in a part the track is no longer in, or by a rule that is another now, goes)
+      if (rec.mark > soon || todo.restart.has(tr) || !plays(tr, rec.sec)) { rec.note?.kill(now); continue; }
+      if (changed(tr)) { rec.note?.kill(now); make(rec, now); }
+      if (rec.note) keep.push(rec);
+    }
+    recs = keep;
+    if (here) for (const tr of song.tracks) {
+      const was = todo.arr.get(tr);
+      if (!plays(tr, here.section) || !(todo.restart.has(tr) || (was !== undefined && !plays(tr, here.section, was)))) continue;
+      for (const m of marks) if (m.section === here.section && m.t <= soon) playTrack(tr, m.section, m.step, m.t, now);
+    }
+    if (todo.retime) { while (nextT < now + reach) { playStep(nextT); nextT += song.step; } }
+    else for (const m of ahead) for (const tr of song.tracks) if ((changed(tr) || todo.arr.has(tr)) && plays(tr, m.section)) playTrack(tr, m.section, m.step, m.t);
+    forget();
   }
   apply();
   return {
@@ -688,12 +835,27 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
      * page that may be left in the background, where it gets to run only now and then, asks for more).
      */
     frame(now: number, want: boolean, ahead = 0.6) {
+      reach = ahead;
+      if (!want) paused = false;
       if (want !== on) {
         on = want;
         master.gain.cancelScheduledValues(now);
-        master.gain.setTargetAtTime(want ? VOL * song.gain : 0, now, want ? 1 : 0.4);
-        if (want) { wake(); if (step) { step = 0; section++; } nextT = now + 0.1; } // (it comes back in at the start of a chord)
-        else restAt = Math.min(restAt, now + 3);
+        if (want && paused) {
+          // it was only held: everything is moved on by the time it was held, and the notes that were sounding are
+          // made again from where they had got to
+          const d = now - pausedAt;
+          wake(); master.gain.setTargetAtTime(VOL * song.gain, now, 0.02);
+          for (const m of marks) m.t += d;
+          nextT += d;
+          for (const r of recs) { r.mark += d; make(r, now); }
+          recs = recs.filter((r) => r.note);
+        }
+        else {
+          master.gain.setTargetAtTime(want ? VOL * song.gain : 0, now, want ? 1 : 0.4);
+          if (want) { wake(); if (step) { step = 0; section++; } nextT = now + 0.1; } // (it comes back in at the start of a chord)
+          else restAt = Math.min(restAt, now + 3);
+        }
+        paused = false;
       }
       if (!on) { if (wired && now > restAt) { comp.disconnect(); wired = false; } return; }
       if (nextT < now) { late++; behind = Math.max(behind, now - nextT); } // (the page did not get to run in time: a gap was heard)
@@ -704,14 +866,21 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
      * (studio) Takes back the notes scheduled for later than `keep` seconds from now, and carries on from there. A
      * page in the background schedules far ahead, to play on unbroken; back in front, a change is to be heard at once.
      */
-    trim(now: number, keep = 0.3) {
-      const i = marks.findIndex((m) => m.t > now + keep);
-      if (!on || i < 0) return;
-      const cut = marks[i];
-      for (const n of notes) if (n.t >= cut.t) n.node.disconnect();
-      notes = notes.filter((n) => n.t < cut.t);
-      section = cut.section; step = cut.step; nextT = cut.t;
-      marks.length = i;
+    trim(now: number, keep = 0.3) { if (on) takeBack(now + keep, now); },
+    /**
+     * (studio) Held where it is: what sounds is hushed, what was to come is taken back, and frame(…, true) carries
+     * on from that very moment: the next step comes when it was due, and a note that was sounding sounds on from
+     * where it had got to (and not, as after a stop, from the next chord).
+     */
+    pause(now: number) {
+      if (!on) return;
+      takeBack(now, now);
+      recs = recs.filter((r) => r.end > now);
+      for (const r of recs) r.note?.kill(now);
+      on = false; paused = true; pausedAt = now;
+      master.gain.cancelScheduledValues(now);
+      master.gain.setTargetAtTime(0, now, 0.015);
+      restAt = Math.min(restAt, now + 3);
     },
     /** Another piece is to play: this one goes on while it dies away (over about three times `fade` seconds), and is then put away. */
     end(now: number, fade = 0.25) {
@@ -735,26 +904,21 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
       const now = ctx.currentTime - lag;
       let m = null;
       for (const k of marks) { if (k.t > now) break; m = k; }
-      return m && on ? { section: m.section, step: m.step, chord: m.section % Math.max(1, song.chords.length), part: m.section % Math.max(1, song.sections) } : null;
+      return m && (on || paused) ? { section: m.section, step: m.step, chord: m.section % Math.max(1, song.chords.length), part: m.section % Math.max(1, song.sections) } : null;
     },
     /** go to the start of a part of the round (the first, unless told otherwise) */
-    rewind(to = 0) { section = Math.max(0, to); step = 0; marks.length = 0; nextT = Math.min(nextT, ctx.currentTime + 0.1); },
+    rewind(to = 0) { section = Math.max(0, to); step = 0; marks.length = 0; nextT = Math.min(nextT, ctx.currentTime + 0.1); if (paused) { pausedAt = ctx.currentTime; recs = []; } },
     /**
      * (studio) The same at once, while it plays: what is sounding is hushed, what was scheduled is taken back, and
      * the part starts a moment later. (What rings on in the echo and the reverb is left to ring.)
      */
     jump(now: number, to: number) {
-      const sounding = notes.filter((n) => n.t <= now);
-      for (const n of notes) if (n.t > now) n.node.disconnect();
-      notes = [];
-      if (on && sounding.length) {
-        master.gain.cancelScheduledValues(now);
-        master.gain.setTargetAtTime(0, now, 0.01);
-        master.gain.setTargetAtTime(VOL * song.gain, now + 0.06, 0.02);
-        setTimeout(() => { for (const n of sounding) n.node.disconnect(); }, 50);
-      } else for (const n of sounding) n.node.disconnect();
+      const sounding = recs.some((r) => r.mark <= now && r.end > now);
+      for (const r of recs) r.note?.kill(now);
+      recs = [];
+      if (paused) pausedAt = now; // (held: it will go on from here, whenever that is)
       section = Math.max(0, to); step = 0; marks.length = 0; walks.clear();
-      nextT = now + (on && sounding.length ? 0.08 : 0.02);
+      nextT = now + (on && sounding ? 0.06 : 0.02);
     },
     /** how loud a track is just now, 0 to 1 (studio only) */
     level(tr: Track) {
@@ -790,7 +954,7 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
         if (let_go) return;
         let_go = true; down--;
         const t = ctx.currentTime;
-        off?.(t);
+        off?.release?.(t);
         if (!on && down <= 0) { master.gain.cancelScheduledValues(t); master.gain.setTargetAtTime(0, t + 15, 1); restAt = t + 20; } // (the way out closes when the last key has rung out)
       };
     },

@@ -4,8 +4,9 @@
 import { makeMusic, prepare, roomShape, hall, patience, type Song, type Track, type Wave, type FType, type Mode, type Note, type Group } from './core/synth';
 import { SONGS, SOUNDS, allSongs, builtIn, saveSong, forgetSong, savedSongs, tidy, voice, rule, strip } from './core/songs';
 
-// Seconds of notes kept scheduled. While the page is being worked in: little enough that a change to a rule is soon
-// heard, enough that a busy page does not make the music stumble. A page that is not being looked at (in the
+// Seconds of notes kept scheduled. While the page is being worked in: little, so that little has to be made again
+// when something is changed (a change is heard at once: see watch in synth.ts), but enough that a busy page does
+// not make the music stumble. A page that is not being looked at (in the
 // background, or behind another window) schedules further ahead, in case it is held up: but only as far as it has
 // to (see patience in synth.ts), because every note that waits its turn costs the sound thread, and music left
 // playing behind other work is where that is least to spare. When the page is in front again, what was scheduled
@@ -64,6 +65,7 @@ const track = (): Track | undefined => song.tracks[sel];
 let ctx: AudioContext | null = null, out: GainNode | null = null, scope: AnalyserNode | null = null;
 let cur: ReturnType<typeof makeMusic> | null = null;
 let playing = false, needApply = false, starting: Promise<void> | null = null;
+let paused = false, pausedAt = 0; // held where it is (PAUSE), and since when
 let startAt = 0, fading = false; // playing them all: when this song's time began, and whether it is dying away to make room for the next
 let noWorklet = false; // this browser will not run the bit crusher and the grains
 /** the sound output and the player for the song (made at the first click: a browser will not make sound before one) */
@@ -86,12 +88,23 @@ function ensure(): Promise<void> {
 function setVolume() { if (out && ctx) out.gain.setTargetAtTime((volume / 100) * 3, ctx.currentTime, 0.05); }
 async function play() {
   await ensure();
-  playing = true; startAt = ctx!.currentTime;
+  playing = true;
+  if (paused) startAt += ctx!.currentTime - pausedAt; else startAt = ctx!.currentTime; // (playing them all: the time it was held does not count)
+  paused = false;
   cur!.frame(ctx!.currentTime, true, AHEAD);
   drawDeck();
 }
+/** held where it is: PAUSE again, or PLAY, carries on with the very next step */
+function pause() {
+  if (paused) { void play(); return; }
+  if (!playing || !ctx || !cur) return;
+  if (fading) swap(true);
+  cur.pause(ctx.currentTime);
+  playing = false; paused = true; pausedAt = ctx.currentTime;
+  drawDeck();
+}
 function stop() {
-  playing = false;
+  playing = false; paused = false;
   if (fading) swap(true); // (it was dying away to make room for the next song: here it is again, for the next PLAY)
   if (ctx && cur) cur.frame(ctx.currentTime, false);
   drawDeck();
@@ -200,6 +213,7 @@ function touched(done = true) {
   drawStatus();
 }
 function load(s: Song, fresh: boolean) {
+  paused = false;
   song = s; sel = clamp(sel, 0, Math.max(0, song.tracks.length - 1));
   if (fresh) { past = [JSON.stringify(song)]; future = []; dirty = false; sel = 0; if (ctx) startAt = ctx.currentTime; }
   swap(!fresh);
@@ -376,8 +390,11 @@ let mine = new Set(Object.keys(savedSongs())); // the names of the songs saved i
 
 // ---------------------------------------------------------------- the top bar
 function drawDeck() {
-  $('play').textContent = playing ? 'Stop' : 'Play';
+  $('play').textContent = playing || paused ? 'Stop' : 'Play';
   $('play').classList.toggle('on', playing);
+  $('pause').classList.toggle('on', paused);
+  $('pause').setAttribute('aria-pressed', String(paused));
+  ($('pause') as HTMLButtonElement).disabled = !playing && !paused;
   $('all').classList.toggle('on', all);
   $('all').setAttribute('aria-pressed', String(all));
   $('all').title = 'Plays every song in turn, ' + (SLOT % 60 ? SLOT + ' seconds' : SLOT / 60 + ' minutes') + ' each, round and round. A song with changes that are not saved is held until they are saved.';
@@ -970,7 +987,7 @@ function frame(t: number) {
   requestAnimationFrame(frame);
   if (needApply) { needApply = false; cur?.apply(); if (keysPlayer) keysFollow(); }
   if (playing) quietAt = t + 2500; // (after STOP the meters are watched a little longer, while the sound dies away)
-  const w = playing && ctx ? cur?.where(ctx.outputLatency || 0) ?? null : null;
+  const w = (playing || paused) && ctx ? cur?.where(paused ? 0 : ctx.outputLatency || 0) ?? null : null;
   const text = w ? 'PART ' + (w.part + 1) + '  CHORD ' + (w.chord + 1) + '  STEP ' + String(w.step + 1).padStart(2, ' ') : '';
   if (text !== posText) $('pos').textContent = posText = text;
   // (playing them all: how far into its time the song is, and what comes after it)
@@ -1004,7 +1021,8 @@ function frame(t: number) {
 const scopeData = new Float32Array(1024);
 
 // ---------------------------------------------------------------- buttons and keys
-$('play').onclick = () => (playing ? stop() : void play());
+$('play').onclick = () => (playing || paused ? stop() : void play());
+$('pause').onclick = pause;
 $('all').onclick = () => {
   all = !all; remember(); drawDeck();
   if (all && !playing) void play(); // (turning it on is also the button that starts it)
@@ -1108,7 +1126,7 @@ attend();
 drawAll();
 requestAnimationFrame(frame);
 (window as unknown as Record<string, unknown>).__studio = {
-  state: () => ({ ahead: AHEAD, song: song.name, tracks: song.tracks.length, sel, dirty, playing, all, fading, at: ctx ? ctx.currentTime - startAt : 0, ctx: ctx?.state, where: cur?.where() ?? null, past: past.length, health: cur?.health() ?? null, hidden: document.hidden, focus: document.hasFocus() }),
+  state: () => ({ ahead: AHEAD, song: song.name, tracks: song.tracks.length, sel, dirty, playing, paused, all, fading, at: ctx ? ctx.currentTime - startAt : 0, ctx: ctx?.state, where: cur?.where() ?? null, past: past.length, health: cur?.health() ?? null, hidden: document.hidden, focus: document.hasFocus() }),
   song: () => song,
   level: () => { if (!scope) return 0; const d = new Float32Array(1024); scope.getFloatTimeDomainData(d); return Math.sqrt(d.reduce((a, v) => a + v * v, 0) / d.length); },
   levels: () => song.tracks.map((t) => cur?.level(t) ?? 0),
@@ -1130,6 +1148,19 @@ requestAnimationFrame(frame);
     src.connect(hall(c, r, c.destination, whole).input); src.start();
     const o = await c.startRendering();
     return [o.getChannelData(0), o.getChannelData(1)];
+  },
+  /**
+   * (for measuring) a song played off line, with things done to it on the way: `at(player, song, time)` is called at
+   * each of `times` (tenths of a second), and what it gives back says whether the song is to play on (false: held)
+   */
+  live: async (s: Song, seconds: number, times: number[], at: (m: ReturnType<typeof makeMusic>, s: Song, t: number) => boolean | void) => {
+    const c = new OfflineAudioContext(2, 44100 * seconds, 44100);
+    await prepare(c);
+    const m = makeMusic(c, c.destination, s, true), todo = new Set(times.map((t) => Math.round(t * 10)));
+    let go = true;
+    for (let k = 0; k < seconds * 10 - 1; k++) void c.suspend(k / 10).then(() => { if (todo.has(k)) go = at(m, s, c.currentTime) !== false; if (go) m.frame(c.currentTime, true, NEAR); void c.resume(); });
+    const b = await c.startRendering();
+    return [b.getChannelData(0), b.getChannelData(1)];
   },
   /** (for measuring) the machine's work for a song played as it is here, note by note as its time comes: milliseconds for every second of music */
   cost: async (s: Song, seconds: number, ahead = NEAR) => {

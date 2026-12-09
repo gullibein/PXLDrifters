@@ -112,7 +112,7 @@ prices, a battle bar on two rows.
   first echoes and the first second and a half of the wash are worked out, and the rest of its dying away is that
   wash heard again and again, each time as much quieter and duller as the room would have become); the song's tempo, echo and chords. SAVE keeps the song in the browser (the game
   and the jukebox on the same site then play that version), EXPORT and IMPORT move songs as files (EXPORT ALL writes every song into one file as it is now, and IMPORT of that file takes them all in), BACK TO
-  ORIGINAL throws the changes to the open song away, UNDO and REDO (also Ctrl+Z, Ctrl+Shift+Z) take a change back
+  ORIGINAL throws the changes to the open song away, PAUSE holds the music at the very moment (the next step comes when it was due, and a note that was sounding sounds on from where it had got to; STOP lets it go, and PLAY then begins with the next chord), UNDO and REDO (also Ctrl+Z, Ctrl+Shift+Z) take a change back
   or bring it again while the music plays on from where it is, as if the knob had been turned back by hand, and GAME'S MUSIC throws away every kept version of the
   game's songs at once, so that the studio (and the game and jukebox in that browser) has the music as the game
   plays it now; songs made under a name of one's own stay. A song saved under a new name is added to the jukebox's list.
@@ -132,6 +132,15 @@ prices, a battle bar on two rows.
   (`patience` in `synth.ts`: more only where the browser turns out to keep the page waiting longer), because notes
   that wait their turn cost the sound thread, and three seconds of a busy piece cost half as much again as the piece. There is no choosing a piece
   in the game (the jukebox and the studio are for listening); MUSIC on the pause screen turns it on and off.
+  **Every change is heard at once.** A mixer knob moves a part of the sound that is always there, but a note is made
+  all at once when its step comes, so a change to a track's sound or rule, or to a chord, would be heard only in
+  the notes made after it (and a held chord can last many seconds). The player therefore keeps, for every note, a
+  record of how it was arrived at (which hit of the rhythm, which note of the chord, what the dice said) and not of
+  what came out; on a change the notes of the track that are sounding are made again in the middle from what the
+  sound, the rule and the chord say now (the same notes: the dice are not thrown again), a dozen times a second at
+  most while a knob turns, and the steps already scheduled are scheduled again. Where the rule has become another
+  kind of rule, or a track was only just switched into the part, its part of the chord is played again as far as
+  it would still be sounding. A change of tempo takes back everything that has not begun.
 - `jukebox.html`, `src/jukebox.ts` — **the jukebox**: a page of its own (built to `dist/jukebox.html`, one file,
   and published beside the game at `/jukebox.html`) that plays any of the pieces and keeps playing while
   its tab or window is in the background (its clock is a worker, and notes are scheduled a second and a half ahead, or as far as the page is kept waiting).
