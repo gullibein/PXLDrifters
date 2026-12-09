@@ -263,7 +263,7 @@ export const MORE: Song[] = (() => {
     const VOID = room(1, 6.5, 0.45, 0.05, 120, 0.1);
     list.push(piece({
       name: 'DEAD SIGNAL', group: 'dark', about: 'A dead world, and a radio that still picks something up: a tune breaking apart in the static, numbers being sent to nobody, the ground groaning.',
-      step: 0.5, steps: 32, gain: 1.08, echo: [3, 0.55],
+      step: 0.5, steps: 32, gain: 1.15, echo: [3, 0.55],
       plan: ['s', 'sh', 'st', 'shtg', 'nm', 'shtn', 'stgm', 'hg'],
       chords: [
         C(37, [37, 44, 49, 51, 52], [49, 51, 52, 56, 59, 61]), // C sharp minor with a 9th
@@ -275,7 +275,7 @@ export const MORE: Song[] = (() => {
         T('DRONE', '*', S.pad('sawtooth', 14), wholeChord(32, { mode: 'chord', seq: [], vel: 0.04 }), pad(520, 200, { smooth: 0, reverb: 0.35, ...VOID, drive: 0.25, wow: 10 })),
         T('BASS', '*', S.bass(), wholeChord(32, { mode: 'bass', vel: 0.04, gate: 0.92 })),
         // the open channel: static that swells and sinks, crackle, a whistle that will not settle
-        T('STATIC', 's', S.wind(), carrier(32), strip({ dry: 0.8, reverb: 0.15, ...VOID, band: 0.6, hiss: 0.42, crackle: 0.4, whine: 0.35, drift: 1, squelch: 1, spin: 0.3, spinRate: 0.05 })),
+        T('STATIC', 's', S.wind(), carrier(32), strip({ dry: 0.8, reverb: 0.15, ...VOID, band: 0.6, hiss: 0.5, crackle: 0.4, whine: 0.35, drift: 1, squelch: 1, spin: 0.3, spinRate: 0.05 })),
         // (what is left of a tune: notes go missing, and the station keeps slipping away)
         T('BROKEN TUNE', 't', S.lead(), rule({ mode: 'tune', chance: 0.8, shift: 12, gate: 0.9, vel: 0.05, tunes: [[[0, 3, 6], [8, 2, 4], [12, 1, 8], [24, 2, 6]], [[2, 3, 6], [10, 4, 4], [14, 2, 10]], [[0, 4, 4], [4, 3, 4], [8, 2, 8], [20, 1, 8]], [[4, 2, 6], [12, 3, 6], [20, 4, 10]]] }), strip({ pan: -0.2, echo: 0.6, reverb: 0.3, ...VOID, band: 1, hiss: 0.3, crackle: 0.35, whine: 0.2, drift: 0.9, squelch: 1 })),
         T('NUMBERS', 'n', beep(), rule({ pat: 'x.x.xx..x...xx.x....x.x.x...xx..', chance: 0.85, seq: [5], gate: 0.4, vel: 0.045 }), strip({ pan: 0.35, echo: 0.4, reverb: 0.2, ...VOID, band: 1, hiss: 0.2, crackle: 0.2, squelch: 1 })),

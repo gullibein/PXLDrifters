@@ -74,7 +74,7 @@ prices, a battle bar on two rows.
   envelopes, filter, pitch bend, waver), a **rule** (a rhythm, chances, and a way of picking notes from the chord)
   and a **mixer strip** (filter with a slow sweep, drive, bit crusher, tape wow and flutter, chorus, grains, a
   radio, pan and auto-pan, level, and how much goes to the song's echo and reverb). The **radio** makes a track
-  sound as an old receiver picks it up: STATIC (a rushing noise that is never even), CRACKLE (pops and clicks),
+  sound as an old receiver picks it up: STATIC (a rushing noise that is never even; right up, about as loud as a note of a tune), CRACKLE (pops and clicks),
   WHISTLE (the thin, wandering tone of a set a little off the station), SPEAKER (the narrow sound of a small
   loudspeaker), FADING (the station comes and goes, and the noise swells as it does) and SQUELCH (at 0 the noise
   never stops; turned up it is hushed while the track itself is silent, so a track that plays nothing audible can
@@ -119,8 +119,12 @@ prices, a battle bar on two rows.
   map, stations) takes a space piece, a fight a battle piece, a gentle world a planet piece, a lava, toxic,
   barren or airless world a dark piece, and on any world a danger piece takes over while the explorer is badly
   hurt, nearly out of air or has a giant worm closing in (it stays for 20 seconds after the danger is over).
-  After five minutes of a piece another of its group takes its place. The calm piece waits while another scene
-  plays and goes on from where it was, so a short fight does not start it again. There is no choosing a piece
+  After five minutes of a piece another of its group takes its place (after a few seconds of quiet, so that the
+  machine never has two pieces to work out for long). The calm piece waits while another scene plays and goes on
+  from where it was, so a short fight does not start it again; a piece that is waiting or stopped is taken out of
+  the sound output and costs the machine nothing, and the effects worklet does nothing for a track that is
+  silent. The music is driven by the game's frames and, when the page gets none (a tab in the background), by a
+  timer in a worker, so it plays on. There is no choosing a piece
   in the game (the jukebox and the studio are for listening); MUSIC on the pause screen turns it on and off.
 - `jukebox.html`, `src/jukebox.ts` — **the jukebox**: a page of its own (built to `dist/jukebox.html`, one file,
   and published beside the game at `/jukebox.html`) that plays any of the pieces and keeps playing while

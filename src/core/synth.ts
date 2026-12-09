@@ -113,6 +113,7 @@ class TrackFx extends AudioWorkletProcessor {
     this.env = 0; this.open = 0; this.nh = 0; this.nl = 0; this.rough = 0; this.pop = 0; this.pops = 0; this.popWait = 0;
     this.fade = 0; this.fadeTo = 0; this.fadeWait = 0; this.tone = 1800; this.toneTo = 1800; this.toneWait = 0; this.ph = 0; this.ph2 = 0;
     this.sp = [[0, 0, 0, 0], [0, 0, 0, 0]];
+    this.still = 0; this.gap = 0; // samples for which nothing has come in; samples that were skipped
   }
   process(inputs, outputs, p) {
     const inp = inputs[0], out = outputs[0], bits = p.bits[0], down = Math.round(p.down[0]), mix = p.grain[0];
@@ -124,6 +125,21 @@ class TrackFx extends AudioWorkletProcessor {
       return true;
     }
     const q = 0.5 / Math.pow(2, bits), size = Math.max(64, p.size[0] * sampleRate), rate = Math.pow(2, p.pitch[0] / 12);
+    // A track is silent most of the time, and then there is nothing to do: once nothing has come in for longer than
+    // the grains reach back, and the radio's noise is shut off (or there is none), the block is left empty.
+    let live = false;
+    if (inp[0]) for (let c = 0; c < inp.length && !live; c++) { const x = inp[c]; for (let i = 0; i < len; i++) if (x[i] !== 0) { live = true; break; } }
+    this.still = live ? 0 : this.still + len;
+    const reach = mix > 0 ? size * (1 + 2 * Math.max(1, rate)) + p.spray[0] * sampleRate : 0;
+    const noisy = (hiss > 0 || crackle > 0 || whine > 0) && !(squelch > 0.999 && this.open < 0.001);
+    if (this.still > reach + 2048 && !noisy) {
+      this.grains.length = 0; this.held[0] = this.held[1] = 0; this.env = 0; this.gap += len;
+      return true;
+    }
+    if (this.gap) { // (what was skipped is silence in the memory the grains are taken from)
+      if (this.gap >= n) { this.buf[0].fill(0); this.buf[1].fill(0); } else for (let k = 0; k < this.gap; k++) { this.buf[0][this.w] = 0; this.buf[1][this.w] = 0; this.w = (this.w + 1) % n; }
+      this.gap = 0;
+    }
     for (let i = 0; i < len; i++) {
       let l = inp[0] ? inp[0][i] : 0, r = inp[1] ? inp[1][i] : l;
       if (crush) {
@@ -169,18 +185,18 @@ class TrackFx extends AudioWorkletProcessor {
       // the station comes and goes
       if (--this.fadeWait <= 0) { this.fadeWait = (0.4 + Math.random() * 2.6) * sr; const f = Math.random(); this.fadeTo = f * f; }
       this.fade += kFade * (this.fadeTo - this.fade);
-      const lost = drift * this.fade, sig = 1 - 0.92 * lost, more = 1 + 2.2 * lost;
+      const lost = drift * this.fade, sig = 1 - 0.92 * lost, more = 1 + lost;
       let noise = 0;
       if (hiss > 0) {
         const w = Math.random() * 2 - 1;
         this.nh += kh * (w - this.nh); this.nl += kl * (w - this.nh - this.nl);
         this.rough += kRough * (Math.random() - this.rough); // (the static is never even: it shivers)
-        noise += this.nl * hiss * hiss * 0.5 * (0.35 + 1.3 * this.rough);
+        noise += this.nl * hiss * hiss * 0.18 * (0.35 + 1.3 * this.rough);
       }
       if (crackle > 0) {
         if (this.pops > 0 && --this.popWait <= 0) { this.pops--; this.popWait = (0.001 + Math.random() * 0.012) * sr; this.pop += (Math.random() < 0.5 ? -1 : 1) * (0.2 + Math.random() * 0.5); }
         if (Math.random() < rate) { const v = Math.random(); this.pop += (Math.random() < 0.5 ? -1 : 1) * (0.25 + v * v * v); if (Math.random() < 0.25) { this.pops = 2 + Math.floor(Math.random() * 6); this.popWait = 0.002 * sr; } }
-        noise += this.pop * crackle * 0.5;
+        noise += this.pop * crackle * 0.2;
         this.pop *= popFall;
       }
       if (whine > 0) {
@@ -188,7 +204,7 @@ class TrackFx extends AudioWorkletProcessor {
         this.tone += kTone * (this.toneTo - this.tone);
         this.ph += this.tone / sr; this.ph2 += (this.tone * 1.93 + 40) / sr;
         if (this.ph > 1) this.ph -= 1; if (this.ph2 > 1) this.ph2 -= 1;
-        noise += (Math.sin(6.2832 * this.ph) + 0.3 * Math.sin(6.2832 * this.ph2)) * whine * whine * 0.1 * (0.5 + 0.5 * this.rough + lost);
+        noise += (Math.sin(6.2832 * this.ph) + 0.3 * Math.sin(6.2832 * this.ph2)) * whine * whine * 0.04 * (0.5 + 0.5 * this.rough + lost);
       }
       noise *= heard * more;
       l = l * sig + noise; r = r * sig + noise;
@@ -294,6 +310,10 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
   const comp = ctx.createDynamicsCompressor();
   comp.threshold.value = -18; comp.ratio.value = 3; comp.attack.value = 0.05; comp.release.value = 0.5;
   master.connect(comp); comp.connect(out);
+  // A player that has been off for a moment is taken out of the sound output, and then costs the machine nothing
+  // (its rooms, its effects and what is left of its notes are no longer worked out); it is put back when it plays.
+  let wired = true, restAt = Infinity;
+  const wake = () => { restAt = Infinity; if (!wired) { comp.connect(out); wired = true; } };
 
   // the reverb: every track has a room of its own, but tracks whose rooms are the same share the one (a room is the
   // heaviest thing here for the machine). A room nobody is in any more is left to ring out, and then taken away
@@ -614,9 +634,10 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
         on = want;
         master.gain.cancelScheduledValues(now);
         master.gain.setTargetAtTime(want ? VOL * song.gain : 0, now, want ? 1 : 0.4);
-        if (want) { if (step) { step = 0; section++; } nextT = now + 0.1; } // (it comes back in at the start of a chord)
+        if (want) { wake(); if (step) { step = 0; section++; } nextT = now + 0.1; } // (it comes back in at the start of a chord)
+        else restAt = Math.min(restAt, now + 3);
       }
-      if (!on) return;
+      if (!on) { if (wired && now > restAt) { comp.disconnect(); wired = false; } return; }
       if (nextT < now - 0.3) { if (step) { step = 0; section++; } nextT = now + 0.1; } // the page was asleep for a while
       while (nextT < now + ahead) { playStep(nextT); nextT += song.step; }
     },
@@ -633,16 +654,18 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
       section = cut.section; step = cut.step; nextT = cut.t;
       marks.length = i;
     },
-    /** Another piece is to play: this one goes on while it dies away (over about four times `fade` seconds), and is then put away. */
+    /** Another piece is to play: this one goes on while it dies away (over about three times `fade` seconds), and is then put away. */
     end(now: number, fade = 0.25) {
       if (on) while (nextT < now + fade * 5) { playStep(nextT); nextT += song.step; }
       on = false;
       master.gain.cancelScheduledValues(now);
       master.gain.setTargetAtTime(0, now, fade);
-      setTimeout(() => { for (const s of strips.values()) s.stop(); comp.disconnect(); }, (fade * 6 + 1) * 1000);
+      master.gain.setTargetAtTime(0, now + fade * 3, 0.04); // (the last twentieth of it goes quickly, and then it is taken away)
+      setTimeout(() => { for (const s of strips.values()) s.stop(); comp.disconnect(); wired = false; }, (fade * 3 + 0.3) * 1000);
     },
     /** For checking it by machine: everything from the first note to `seconds`, at full volume. */
     scheduleAll(seconds: number) {
+      wake();
       master.gain.value = VOL * song.gain;
       for (let t = 0; t < seconds; t += song.step) playStep(t);
     },
@@ -688,14 +711,16 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
     audition(tr: Track, m: number) {
       const s = strips.get(tr), now = ctx.currentTime;
       if (!s) return;
+      wake();
       master.gain.cancelScheduledValues(now); master.gain.setTargetAtTime(VOL * song.gain, now, 0.01);
       sound(tr.voice, s.input, hz(m), now + 0.01, 0.6, tr.rule.vel, null, 0);
-      if (!on) master.gain.setTargetAtTime(0, now + 15, 1);
+      if (!on) { master.gain.setTargetAtTime(0, now + 15, 1); restAt = now + 20; }
     },
     /** A key goes down (the same, held): the note sounds until what this gives back is called. A struck sound dies away by itself. */
     press(tr: Track, m: number): () => void {
       const s = strips.get(tr), now = ctx.currentTime;
       if (!s) return () => {};
+      wake();
       master.gain.cancelScheduledValues(now); master.gain.setTargetAtTime(VOL * song.gain, now, 0.01);
       const off = sound(tr.voice, s.input, hz(m), now + 0.005, 600, tr.rule.vel, null, 0, true);
       down++;
@@ -705,7 +730,7 @@ export function makeMusic(ctx: BaseAudioContext, out: AudioNode, song: Song, liv
         let_go = true; down--;
         const t = ctx.currentTime;
         off?.(t);
-        if (!on && down <= 0) { master.gain.cancelScheduledValues(t); master.gain.setTargetAtTime(0, t + 15, 1); } // (the way out closes when the last key has rung out)
+        if (!on && down <= 0) { master.gain.cancelScheduledValues(t); master.gain.setTargetAtTime(0, t + 15, 1); restAt = t + 20; } // (the way out closes when the last key has rung out)
       };
     },
   };

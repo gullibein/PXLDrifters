@@ -15,12 +15,12 @@ import { SONGS, allSongs } from './songs';
 
 /** the scenes, and the group of pieces each picks from */
 const GROUPS: Record<string, Group> = { space: 'space', battle: 'battle', planet: 'planet', dark: 'dark', danger: 'danger' };
-let TURN = 300; const FADE = 1.5; // seconds of one piece before another of its group has a turn; seconds a piece takes to fade when its scene ends
+let TURN = 300; const FADE = 0.6, GAP = 4; // (GAP: seconds between a piece that has had its turn and the next: the one is all but gone before the other begins, so that the machine never has two to work out for long) // seconds of one piece before another of its group has a turn; seconds a piece takes to fade when its scene ends
 
 type Player = ReturnType<typeof makeMusic>;
 let calm: { name: string; music: Player; played: number } | null = null; // (played: seconds it has been heard, not counting the time it waited)
 let other: { scene: string; name: string; music: Player; since: number } | null = null;
-let before = 0;
+let before = 0, calmNot = 0, otherNot = 0, calmBack = 0; // (no new piece before this time; and the calm piece does not come back before the piece of the scene that is over has all but gone)
 const chosen: Record<string, string> = {}; // the piece a scene has picked and is waiting for
 const last: Record<string, string> = {}; // the piece each scene played last
 let effects: 'no' | 'loading' | 'tried' = 'no'; // (the bit crusher and the grains have to be loaded before a song that uses them)
@@ -52,28 +52,29 @@ function pick(ctx: AudioContext, scene: string): Song | null {
 }
 const more = (scene: string) => SONGS.filter((s) => s.group === GROUPS[scene]).length > 1;
 
-/** Once a frame. `scene` is the music the screen calls for (see the top of this file; anything else is silence). */
-export function musicFrame(scene: string | undefined) {
+/**
+ * Call often. `scene` is the music the screen calls for (see the top of this file; anything else is silence), and
+ * `ahead` how many seconds of notes are to be ready (more for a page in the background, which is seldom called).
+ */
+export function musicFrame(scene: string | undefined, ahead = 0.6) {
   const ctx = audioContext();
   if (!ctx || ctx.state !== 'running') return;
   const now = ctx.currentTime, want = audio.music && scene ? scene : '', dt = Math.max(0, now - before);
   before = now;
-  // ---- the calm piece: it waits while another scene plays, and has had its turn after five minutes of being heard
-  if (calm && want === 'space' && (calm.played += dt) > TURN) { if (more('space')) { calm.music.end(now, 4); calm = null; } else calm.played = 0; }
-  if (!calm && want === 'space') {
+  // ---- the calm piece: it waits while another scene plays (asleep: see makeMusic), and has had its turn after five minutes of being heard
+  if (calm && want === 'space' && (calm.played += dt) > TURN) { if (more('space')) { calm.music.end(now, 1.2); calm = null; calmNot = now + GAP; } else calm.played = 0; }
+  if (!calm && want === 'space' && now >= calmNot) {
     const song = pick(ctx, 'space');
     if (song) calm = { name: song.name, music: makeMusic(ctx, ctx.destination, song), played: 0 };
   }
-  calm?.music.frame(now, want === 'space');
+  calm?.music.frame(now, want === 'space' && now >= calmBack, ahead);
   // ---- a piece for a fight or a planet
   const mine = want !== 'space' && GROUPS[want] ? want : '';
-  if (other && (other.scene !== mine || now - other.since > TURN)) {
-    // (its scene is over, or it has had its turn and there is another to take its place)
-    if (other.scene !== mine || more(other.scene)) { other.music.end(now, other.scene !== mine ? FADE : 4); other = null; } else other.since = now;
-  }
-  if (!other && mine) {
+  if (other && other.scene !== mine) { other.music.end(now, FADE); other = null; otherNot = 0; calmBack = now + FADE * 3; } // its scene is over: the next begins at once
+  else if (other && now - other.since > TURN) { if (more(other.scene)) { other.music.end(now, 1.2); other = null; otherNot = now + GAP; } else other.since = now; }
+  if (!other && mine && now >= otherNot) {
     const song = pick(ctx, mine);
     if (song) other = { scene: mine, name: song.name, music: makeMusic(ctx, ctx.destination, song), since: now };
   }
-  other?.music.frame(now, true);
+  other?.music.frame(now, true, ahead);
 }

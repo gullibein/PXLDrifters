@@ -12,6 +12,7 @@ import { musicFrame, musicNow, musicTurn } from './core/music';
 game.dbg.music = musicNow; game.dbg.musicTurn = musicTurn;
 import { makeMusic, prepare, type Song } from './core/synth';
 import { SONGS } from './core/songs';
+let scene: string | undefined, frameAt = 0; // the music the screen called for last, and when the last frame was
 
 resize();
 window.addEventListener('resize', () => resize());
@@ -30,7 +31,7 @@ function frame(now: number) {
   if (pressed('Escape') && top.canPause?.()) push(pauseMode());
   else top.update(dt);
   // the music belongs to the topmost screen that names one (panels and dialogs leave it to the screen they cover)
-  { let i = game.stack.length - 1; while (i > 0 && game.stack[i].music === undefined) i--; musicFrame(game.stack[i].music); }
+  { let i = game.stack.length - 1; while (i > 0 && game.stack[i].music === undefined) i--; scene = game.stack[i].music; frameAt = performance.now(); musicFrame(scene); }
   // draw from the lowest mode still visible beneath the overlays
   let from = game.stack.length - 1;
   while (from > 0 && game.stack[from].overlay) from--;
@@ -74,6 +75,15 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+// A page that is not seen gets no frames, and the music would stop within a second. So when no frame has come for
+// a while, the music is kept going from a timer: one in a worker, which a browser does not slow down for a page in
+// the background as it does the page's own (that one is here in case the worker cannot be had).
+function unseen() { if (performance.now() - frameAt > 400) musicFrame(scene, 3); }
+try {
+  const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 250);'], { type: 'text/javascript' })));
+  w.onmessage = unseen;
+} catch { /* the page's own timer will have to do */ }
+setInterval(unseen, 500);
 
 // Handy for debugging and automated play-tests.
 game.dbg.ambush = ambush; // (play-tests: bring on a pirate of a given level)
