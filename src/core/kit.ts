@@ -15,7 +15,7 @@ export const rule = (r: Partial<Rule> = {}): Rule => ({
 });
 export const strip = (m: Partial<Strip> = {}): Strip => ({
   vol: 1, pan: 0, dry: 1, echo: 0, reverb: 0, room: 0.4, decay: 3, pre: 0, damp: 0.2, lowCut: 20, wide: 1, early: 0.3, fType: 'none', cut: 1000, q: 0.7, sweep: 0, rate: 0.027, smooth: 0,
-  drive: 0, bits: 16, down: 1, wow: 0, flutter: 0, chorus: 0, spin: 0, spinRate: 0.3, grain: 0, size: 0.12, spray: 0.3, pitch: 0, hiss: 0, crackle: 0, whine: 0, band: 0, drift: 0, squelch: 0, dust: 0, pops: 0, tickVol: 0.5, groove: 0, rumble: 0, lofi: 0, ...m,
+  drive: 0, bits: 16, down: 1, wow: 0, flutter: 0, chorus: 0, spin: 0, spinRate: 0.3, grain: 0, size: 0.12, spray: 0.3, pitch: 0, hiss: 0, crackle: 0, whine: 0, band: 0, drift: 0, squelch: 0, dust: 0, pops: 0, rumble: 0, lofi: 0, ...m,
 });
 
 // ---------------------------------------------------------------- the sounds

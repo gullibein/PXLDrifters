@@ -775,12 +775,10 @@ function effectsPanel(tr: Track): HTMLElement {
       )),
     group('RECORD',
       row(
-        knob('Crackle', m, 'dust', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'How much dust is in the groove: how many ticks, not how loud. Each speck comes round again with the turn of the record, every 1.8 seconds, two or three times before the needle is past it' }),
-        knob('Pops', m, 'pops', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'How many scratches there are. Each is a pop with a thump under it that comes round with the record four to eight times, the bigger the more, loudest in the middle' }),
-        knob('Volume', m, 'tickVol', { min: 0, max: 1, dp: 2, def: 0.5, show: PCT, hint: 'How loud the crackle and the pops are, together' }),
-        knob('Hiss', m, 'groove', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'The hiss of the groove' }),
+        knob('Crackle', m, 'dust', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'The fine crackle of a worn record, with a little hiss of the groove under it. It goes on while the track is silent, unless the radio\'s Squelch is turned up' }),
+        knob('Pops', m, 'pops', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'Louder clicks now and then, and scratches that come round again with every turn of the record' }),
         knob('Rumble', m, 'rumble', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'The low rumble of the turntable' }),
-        knob('Colour', m, 'lofi', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'Lo-fi colour: this track, and its record noise, as from a cheap old player. The top and the bottom are worn off, loud moments pressed down, left and right drawn together' }),
+        knob('Colour', m, 'lofi', { min: 0, max: 1, dp: 2, def: 0, show: PCT, hint: 'Lo-fi colour: what this track plays, as from a cheap old player. The top and the bottom are worn off, loud moments pressed down, left and right drawn together. The crackle, pops and rumble are left as they are' }),
       )),
     noWorklet && note('This browser will not run BITS, KEEP, GRAINS, RADIO and RECORD: they are left out here.'),
   );
