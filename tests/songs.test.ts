@@ -132,7 +132,7 @@ describe('the radio', () => {
 });
 
 describe('the record', () => {
-  const worn = (s: Song) => s.tracks.filter((t) => t.mix.dust > 0 || t.mix.pops > 0 || t.mix.rumble > 0);
+  const worn = (s: Song) => s.tracks.filter((t) => t.mix.dust > 0 || t.mix.pops > 0 || t.mix.groove > 0 || t.mix.rumble > 0);
   it('crackles under two pieces only, on one track of each, from the first chord to the last', () => {
     expect(SONGS.filter((s) => worn(s).length).map((s) => s.name)).toEqual(['NIGHT WATCH', 'STARDUST']);
     for (const s of SONGS) {

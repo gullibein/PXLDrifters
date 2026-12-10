@@ -81,11 +81,19 @@ prices, a battle bar on two rows.
   never stops; turned up it is hushed while the track itself is silent, so a track that plays nothing audible can
   bring static in and out with the arrangement). Static and whistle mark a whole piece as "heard over a radio", so
   they are on one track of a piece at most, and written into two pieces only (LONG WAVE and DEAD SIGNAL; DEEP FIELD has them on its wind, as it was tuned in the studio). The **record** makes a track
-  sound as played off worn vinyl: CRACKLE (the fine steady crackle of the groove, with a little hiss under it),
-  POPS (louder clicks now and then, and scratches that come round again with every turn of the record, once in
-  1.8 seconds) and RUMBLE (the low rumble of the turntable). Its ticks fall anywhere between left and right, it goes
-  on while the track is silent (unless the radio's squelch is turned up), and like the radio it is on one track of
-  a piece at most: NIGHT WATCH and STARDUST each have a RECORD track that plays nothing else. The bit crusher, the grains, the radio and the record run in an audio
+  sound as played off worn vinyl. The record turns once in 1.8 seconds (33 and a third turns a minute) and the
+  needle moves a groove nearer the middle with every turn, so what lies on the record is met again exactly a turn
+  later, and only for a few turns. CRACKLE is how much dust is in the groove (how many ticks, not how loud): each
+  speck is heard two or three turns running. POPS is how many scratches there are: each is a dull knock with a
+  thump at about 90 Hz under it, heard four to eight turns running, the bigger the more, faint as the needle
+  comes to it, loudest in the middle and faint again as it leaves; a scratch that does not point at the middle of
+  the record comes a little sooner or later each turn. VOLUME is how loud the crackle and the pops are together,
+  HISS is the hiss of the groove, RUMBLE the low rumble of the turntable (both swell and sink a little once a
+  turn), and COLOUR gives the track and its record noise the sound of a cheap old player: the top and the bottom
+  worn off, loud moments pressed down, left and right drawn together. Every tick keeps its place between left and
+  right each time round. The noise goes on while the track is silent (unless the radio's squelch is turned up),
+  and like the radio it is on one track of a piece at most: NIGHT WATCH and STARDUST each have a RECORD track that
+  plays nothing else. The bit crusher, the grains, the radio and the record run in an audio
   worklet (`prepare`). In the game and the jukebox a strip is built from only the effects its track uses.
 - `src/core/sounds.ts`, `src/core/audio.ts` — the sound effects. They are made with the synthesizer the music is
   made with, so that the two sound of a piece: each of the twelve (a shot, a hit, an explosion, the drill, a

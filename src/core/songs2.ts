@@ -15,8 +15,8 @@ const AIR = (n: number, level: number, r: Partial<Strip>) => T('WIND', '*', S.wi
 const beep = (): Voice => voice({ oscs: [o('sine')], a: 0.004, s: 1, r: 0.02 });
 /** a sound nobody hears for itself: it only opens the squelch of a radio, so that the radio's noise comes and goes with it */
 const carrier = (n: number, at: number[] = [0], len = 0) => wholeChord(n, { mode: 'note', pat: P(n, at), len: [len], vel: 0.004, gate: 0.9 });
-/** the record a piece is played off: nothing of its own to hear, only the crackle of the groove, its pops and its rumble, from the first chord to the last */
-const RECORD = (n: number, dust: number, pops: number, rumble: number, vol = 1) => T('RECORD', '*', beep(), wholeChord(n, { mode: 'note', note: 12, vel: 0.001 }), strip({ vol, dust, pops, rumble }));
+/** the record a piece is played off: nothing of its own to hear, only its dust and scratches coming round, the hiss of the groove and the rumble, from the first chord to the last */
+const RECORD = (n: number, m: Pick<Strip, 'dust' | 'pops' | 'tickVol' | 'groove' | 'rumble' | 'lofi'>) => T('RECORD', '*', beep(), wholeChord(n, { mode: 'note', note: 12, vel: 0.00002 }), strip(m));
 /** noise for short bursts: it is there at once */
 const key = (): Voice => voice({ oscs: [], noise: 1, a: 0.02, s: 1, r: 0.1 });
 
@@ -162,7 +162,7 @@ export const MORE: Song[] = (() => {
         T('FAR TUNE', 't', voice({ oscs: [o('sine'), o('triangle', 0.2)], a: 0.12, s: 1, r: 0.7, lfoRate: 5, lfoDelay: 0.3, vib: 0.008 }), rule({ mode: 'tune', tunes: NIGHT_WATCH_TUNE, shift: 12, vel: 0.036, gate: 0.95 }), strip({ dry: 0.5, echo: 0.7, reverb: 0.4, ...HALL, wow: 10 })),
         T('SPARKS', 's', S.pluck(), rule({ mode: 'random', pat: 'x..o..o.', chance: 0.35, chanceLo: 0.15, shift: 12, vel: 0.08, pan: 'random', width: 0.7, swing: SW }), strip({ dry: 0.6, echo: 0.9, reverb: 0.35, ...HALL })),
         T('SONAR', 'p', S.ping(), rule({ pat: P(32, [20]), seq: [2], shift: 12, vel: 0.06 }), strip({ dry: 0.25, echo: 0.8, reverb: 0.5, ...HALL })),
-        RECORD(32, 0.55, 0.3, 0.25, 1.5),
+        RECORD(32, { dust: 0.5, pops: 0.3, tickVol: 0.4, groove: 0.3, rumble: 0.25, lofi: 0.3 }),
       ],
     }));
   }
@@ -197,7 +197,7 @@ export const MORE: Song[] = (() => {
         T('BELLS', 'l', S.bell(), rule({ mode: 'walk', pat: P(32, [4, 20]), chance: 0.85, shift: 12, vel: 0.075, pan: 'alt', width: 0.6, again: 0.6, againShift: -12, againAfter: 6, againLevel: 0.6 }), strip({ echo: 0.7, reverb: 0.45, ...HALL })),
         T('SONAR', 'p', S.ping(), rule({ pat: P(32, [12]), seq: [2], shift: 12, vel: 0.05 }), strip({ dry: 0.25, echo: 0.8, reverb: 0.5, ...HALL })),
         T('FAR CALL', 'f', S.glide(6), rule({ mode: 'random', pat: P(32, [8]), from: 0, to: 2, slide: [5, 7, -2], len: [12], vel: 0.05 }), strip({ dry: 0, echo: 0.8, reverb: 0.45, ...HALL, wow: 20 })),
-        RECORD(32, 0.6, 0.35, 0.3, 1.5),
+        RECORD(32, { dust: 0.55, pops: 0.35, tickVol: 0.4, groove: 0.35, rumble: 0.3, lofi: 0.3 }),
       ],
     }));
   }
