@@ -370,6 +370,30 @@ function icon(rows: string[], color = COL.white): HTMLCanvasElement {
 }
 const PLUS = ['.........', '....#....', '....#....', '....#....', '.#######.', '....#....', '....#....', '....#....', '.........'];
 const TWO = ['...######', '...#....#', '######..#', '#....#..#', '#....#..#', '#....####', '#....#...', '######...', '.........'];
+const BIN = ['...###...', '.#######.', '.........', '..#####..', '..#.#.#..', '..#.#.#..', '..#.#.#..', '..#####..', '.........'];
+// the pictures of the buttons of the top bar
+const I_PLAY = ['.........', '.##......', '.####....', '.######..', '.#######.', '.######..', '.####....', '.##......', '.........'];
+const I_PAUSE = ['.........', '.###.###.', '.###.###.', '.###.###.', '.###.###.', '.###.###.', '.###.###.', '.###.###.', '.........'];
+const I_STOP = ['.........', '.#######.', '.#######.', '.#######.', '.#######.', '.#######.', '.#######.', '.#######.', '.........'];
+const I_PREV = ['.........', '.##....#.', '.##..###.', '.##.####.', '.#######.', '.##.####.', '.##..###.', '.##....#.', '.........'];
+const I_NEXT = I_PREV.map((r) => [...r].reverse().join(''));
+const I_FIRST = ['.........', '...#....#', '..##...##', '.###..###', '####.####', '.###..###', '..##...##', '...#....#', '.........'];
+const I_ALL = ['.....#...', '..#####..', '.#...#.#.', '.#.....#.', '.#.....#.', '.#.....#.', '.#.#...#.', '..#####..', '...#.....'];
+const I_SAVE = ['########.', '#.#..#.##', '#.#..#..#', '#.####..#', '#.......#', '#.#####.#', '#.#...#.#', '#.#...#.#', '#########'];
+const I_UNDO = ['.........', '...#.....', '..#......', '.######..', '..#....#.', '...#...#.', '.......#.', '...####..', '.........'];
+const I_REDO = I_UNDO.map((r) => [...r].reverse().join(''));
+const I_BACK = ['.........', '.#.###...', '.##...#..', '.###...#.', '.......#.', '.#.....#.', '..#...#..', '...###...', '.........'];
+const I_EXPORT = ['....#....', '....#....', '....#....', '..#.#.#..', '...###...', '....#....', '.#.....#.', '.#######.', '.........'];
+const I_EXPORTALL = ['..#...#..', '..#...#..', '#.#.#.#.#', '.###.###.', '..#...#..', '.........', '#.......#', '#########', '.........'];
+const I_IMPORT = ['....#....', '...###...', '..#.#.#..', '....#....', '....#....', '....#....', '.#.....#.', '.#######.', '.........'];
+const I_GAME = ['...######', '...#....#', '...######', '...#....#', '...#....#', '.###..###', '####.####', '.##...##.', '.........'];
+// the four waves, as they would look on a screen
+const WAVE_ICON: Record<Wave, string[]> = {
+  sine: ['.........', '..##.....', '.#..#....', '#....#..#', '.....#..#', '......##.', '.........'],
+  triangle: ['.........', '..#......', '.#.#.....', '#...#...#', '.....#.#.', '......#..', '.........'],
+  sawtooth: ['.........', '....#...#', '...##..##', '..#.#.#.#', '.#..##..#', '#...#...#', '.........'],
+  square: ['.........', '#####....', '#...#....', '#...#...#', '....#...#', '....#####', '.........'],
+};
 const GRIP = ['.....', '.#.#.', '.....', '.#.#.', '.....', '.#.#.', '.....', '.#.#.', '.....'];
 /** a box of controls with a heading (the heading may carry a control or two of its own) */
 const group = (title: Kid | Kid[], ...kids: Kid[]) => h('fieldset', { class: 'grp' }, h('legend', {}, ...(Array.isArray(title) ? title : [title])), ...kids);
@@ -390,25 +414,26 @@ let mine = new Set(Object.keys(savedSongs())); // the names of the songs saved i
 
 // ---------------------------------------------------------------- the top bar
 function drawDeck() {
-  $('play').textContent = playing || paused ? 'Stop' : 'Play';
   $('play').classList.toggle('on', playing);
+  ($('stop') as HTMLButtonElement).disabled = !playing && !paused;
   $('pause').classList.toggle('on', paused);
   $('pause').setAttribute('aria-pressed', String(paused));
   ($('pause') as HTMLButtonElement).disabled = !playing && !paused;
   $('all').classList.toggle('on', all);
   $('all').setAttribute('aria-pressed', String(all));
-  $('all').title = 'Plays every song in turn, ' + (SLOT % 60 ? SLOT + ' seconds' : SLOT / 60 + ' minutes') + ' each, round and round. A song with changes that are not saved is held until they are saved.';
+  $('all').title = 'Play all: plays every song in turn, ' + (SLOT % 60 ? SLOT + ' seconds' : SLOT / 60 + ' minutes') + ' each, round and round. A song with changes that are not saved is held until they are saved.';
 }
 function drawStatus() {
   const own = !SONGS.some((s) => s.name === song.name), kept = mine.has(song.name);
-  const st = $('status');
-  st.textContent = dirty ? 'Changed, not saved' : kept ? 'Saved in this browser: the game and the jukebox play this version' : 'As it comes with the game';
-  st.className = 'grow' + (dirty ? ' dirty' : kept ? ' saved' : '');
+  const sv = $('save');
+  sv.classList.toggle('dirty', dirty);
+  sv.title = (dirty ? 'CHANGED, NOT SAVED. ' : kept ? 'Saved in this browser: the game and the jukebox play this version. ' : 'As it comes with the game. ') + 'Save (Ctrl+S) keeps this song in this browser. The game and the jukebox on this site then play it your way.';
   ($('undo') as HTMLButtonElement).disabled = past.length < 2;
   ($('redo') as HTMLButtonElement).disabled = !future.length;
   const rv = $('revert') as HTMLButtonElement;
-  rv.textContent = own ? 'Delete song' : 'Back to original';
-  rv.title = own ? 'Remove this song of yours from this browser' : 'Throw away your version of this song and go back to the one that comes with the game';
+  if (rv.dataset.own !== String(own)) { rv.dataset.own = String(own); rv.replaceChildren(icon(own ? BIN : I_BACK)); }
+  rv.title = own ? 'Delete song: remove this song of yours from this browser' : 'Back to original: throw away your version of this song and go back to the one that comes with the game';
+  rv.setAttribute('aria-label', own ? 'Delete song' : 'Back to original');
   rv.disabled = own ? !kept : !kept && !dirty;
   ($('fresh') as HTMLButtonElement).disabled = !(dirty && !own) && ![...mine].some((n) => SONGS.some((x) => x.name === n));
   document.title = (dirty ? '* ' : '') + song.name + ' - PXLDrifters studio';
@@ -470,10 +495,16 @@ function drawSong() {
           knob('Level', song.echo, 'level', { min: 0, max: 1.5, dp: 2, def: 0.5 }),
         )),
       tryBox,
+      monitor,
     ),
   );
   drawTry();
 }
+/** the picture of the sound as it goes out, and under it how loud it is listened to (which changes nothing in the song) */
+const scopeView = h('canvas', { id: 'scope', width: 64, height: 24, 'aria-hidden': 'true' });
+const vol = h('input', { id: 'vol', type: 'range', min: 0, max: 100, value: String(volume), 'aria-label': 'Listening volume', title: 'Listening volume: how loud it plays here. The song itself is not changed' });
+vol.oninput = () => { volume = +vol.value; setVolume(); remember(); };
+const monitor = h('fieldset', { class: 'grp', id: 'monitor' }, h('legend', {}, 'LISTEN'), h('div', { class: 'screen' }, scopeView, vol));
 /** the keys for trying the sound of the chosen track */
 let tryBox: HTMLElement | null = null;
 function drawTry() {
@@ -573,7 +604,7 @@ function drawTracks() {
       sel = song.tracks.length - 1; touched(); drawTracks(); drawEditor();
     } }, icon(PLUS)),
     h('button', { class: 'ic', title: 'Duplicate the chosen track', 'aria-label': 'Duplicate track', onclick: () => { const t0 = track(); if (!t0) return; const c = copy(t0); c.name = (c.name + ' 2').slice(0, 28); c.solo = false; song.tracks.splice(sel + 1, 0, c); sel++; touched(); drawTracks(); drawEditor(); } }, icon(TWO)),
-    h('button', { class: 'warn', onclick: () => { if (song.tracks.length < 2) return; song.tracks.splice(sel, 1); sel = clamp(sel, 0, song.tracks.length - 1); touched(); drawTracks(); drawEditor(); }, title: 'Delete the chosen track', 'aria-label': 'Delete track' }, 'Del'),
+    h('button', { class: 'ic warn', onclick: () => { if (song.tracks.length < 2) return; song.tracks.splice(sel, 1); sel = clamp(sel, 0, song.tracks.length - 1); touched(); drawTracks(); drawEditor(); }, title: 'Delete the chosen track', 'aria-label': 'Delete track' }, icon(BIN)),
     ...(name ? [name] : []),
   );
 }
@@ -662,25 +693,37 @@ function soundPanel(tr: Track): HTMLElement {
   const ready = h('select', { class: 'small', 'aria-label': 'Ready-made sounds' }, h('option', { value: '' }, 'READY-MADE SOUNDS...'));
   SOUNDS.forEach(([name], i) => ready.append(h('option', { value: i }, name)));
   ready.onchange = () => { if (ready.value !== '') { tr.voice = SOUNDS[+ready.value][1](); touched(); drawEditor(); } };
-  const oscs = v.oscs.map((o, i) => h('div', { class: 'osc' },
-    choose('Wave ' + (i + 1), o, 'wave', WAVES, undefined, WAVE_HINT),
-    knob('Pitch', o, 'semi', { min: -24, max: 36, dp: 2, def: 0, unit: 'st', hint: 'Half steps above or below the note (12: an octave up)' }),
-    knob('Fine', o, 'cents', { min: -50, max: 50, dp: 0, def: 0, unit: 'ct', hint: 'Hundredths of a half step out of tune' }),
-    knob('Level', o, 'level', { min: 0, max: 1.5, dp: 2, def: 1 }),
-    h('button', { class: 'small warn', title: 'Remove this oscillator', onclick: () => { v.oscs.splice(i, 1); touched(); redo(); } }, 'X'),
-  ));
+  const more = () => { v.oscs.push({ wave: 'sine', semi: 0, cents: 0, level: 0.5 }); touched(); redo(); };
+  const oscs: Kid[] = v.oscs.map((o, i) => {
+    const waves = WAVES.map(([w, name]) => h('button', { class: 'wv' + (o.wave === w ? ' on' : ''), role: 'radio', 'aria-checked': o.wave === w, 'aria-label': 'Wave ' + (i + 1) + ': ' + name, title: name + '. ' + WAVE_HINT, onclick: () => {
+      o.wave = w; touched();
+      waves.forEach((b, k) => { b.classList.toggle('on', WAVES[k][0] === w); b.setAttribute('aria-checked', String(WAVES[k][0] === w)); });
+    } }, icon(WAVE_ICON[w])));
+    return h('div', { class: 'osc' },
+      h('div', { class: 'waves', role: 'radiogroup', 'aria-label': 'Wave of oscillator ' + (i + 1) },
+        h('b', {}, String(i + 1)), ...waves,
+        h('button', { class: 'small warn x', title: 'Remove this oscillator', 'aria-label': 'Remove oscillator ' + (i + 1), onclick: () => { v.oscs.splice(i, 1); touched(); redo(); } }, 'X')),
+      row(
+        knob('Pitch', o, 'semi', { min: -24, max: 36, dp: 2, def: 0, unit: 'st', hint: 'Half steps above or below the note (12: an octave up)' }),
+        knob('Fine', o, 'cents', { min: -50, max: 50, dp: 0, def: 0, unit: 'ct', hint: 'Hundredths of a half step out of tune' }),
+        knob('Level', o, 'level', { min: 0, max: 1.5, dp: 2, def: 1 })));
+  });
+  // (one more goes where there is room for it: in the empty place beside the last one, or else up in the heading)
+  const odd = v.oscs.length % 2 === 1 && v.oscs.length < 4;
+  if (odd) oscs.push(h('button', { class: 'add', title: 'One more oscillator', 'aria-label': 'Add an oscillator', onclick: more }, icon(PLUS, COL.soft), 'Oscillator'));
   envCanvas = h('canvas', { id: 'env', width: 60, height: 30, 'aria-hidden': 'true', title: 'The loudness of one note as time goes by' });
   return h('section', { class: 'panel p-sound' },
     h('div', { class: 'row head' }, h('h2', {}, 'SOUND', h('small', {}, tr.name)), ready),
-    group(['OSCILLATORS', v.oscs.length < 4 && h('button', { class: 'small', title: 'One more oscillator', onclick: () => { v.oscs.push({ wave: 'sine', semi: 0, cents: 0, level: 0.5 }); touched(); redo(); } }, '+ Add')],
-      ...oscs),
-    group(['NOISE',
-      choose('Noise filter', v, 'nType', FILTERS, undefined, FILTER_HINT),
-      h('button', { class: 'small' + (v.nTrack ? ' on' : ''), 'aria-pressed': v.nTrack, title: 'The noise filter follows the note that is played', onclick: () => { v.nTrack = !v.nTrack; v.nFreq = v.nTrack ? 2 : 2000; touched(); redo(); } }, 'Follows note')],
+    group(['OSCILLATORS', !odd && v.oscs.length < 4 && h('button', { class: 'small', title: 'One more oscillator', 'aria-label': 'Add an oscillator', onclick: more }, '+ Add')],
+      h('div', { class: 'oscs' }, ...oscs)),
+    group('NOISE',
       row(
         knob('Level', v, 'noise', { min: 0, max: 2, dp: 2, def: 0, hint: 'Hiss: breath, drums, wind, the sea' }),
         v.nTrack ? knob('At', v, 'nFreq', { min: 0.25, max: 8, log: true, dp: 2, def: 2, show: (x) => 'x ' + +x.toFixed(2), hint: 'Where the noise filter is set, as so many times the note' }) : knob('At', v, 'nFreq', { min: 40, max: 12000, log: true, dp: 0, def: 2000, show: HZ, hint: 'Where the noise filter is set' }),
         knob('Peak', v, 'nQ', { min: 0.1, max: 12, log: true, dp: 2, def: 0.7, hint: 'How sharp the noise filter is' }),
+        h('div', { class: 'stack side-stack' },
+          h('label', { class: 'field', title: FILTER_HINT }, 'Filter', choose('Noise filter', v, 'nType', FILTERS, undefined, FILTER_HINT)),
+          h('button', { class: 'small' + (v.nTrack ? ' on' : ''), 'aria-pressed': v.nTrack, title: 'The noise filter follows the note that is played', onclick: () => { v.nTrack = !v.nTrack; v.nFreq = v.nTrack ? 2 : 2000; touched(); redo(); } }, 'Follows note')),
       )),
     group('LOUDNESS OVER THE NOTE',
       row(
@@ -908,7 +951,7 @@ function drawEditor() {
   const named = () => [...ed.querySelectorAll<HTMLElement>('[aria-label]')];
   const act = document.activeElement instanceof HTMLElement && ed.contains(document.activeElement) ? document.activeElement : null;
   const label = act?.getAttribute('aria-label') ?? null, nth = act && label ? named().filter((e) => e.getAttribute('aria-label') === label).indexOf(act) : -1;
-  ed.replaceChildren(soundPanel(tr), effectsPanel(tr), rulePanel(tr), reverbPanel(tr));
+  ed.replaceChildren(soundPanel(tr), effectsPanel(tr), h('div', { class: 'side' }, rulePanel(tr), reverbPanel(tr)));
   drawEnv(); drawRoom(); drawTry();
   shown.step = -1;
   if (label && nth >= 0) named().filter((e) => e.getAttribute('aria-label') === label)[nth]?.focus({ preventScroll: true });
@@ -996,15 +1039,15 @@ function frame(t: number) {
   if (needApply) { needApply = false; cur?.apply(); if (keysPlayer) keysFollow(); }
   if (playing) quietAt = t + 2500; // (after STOP the meters are watched a little longer, while the sound dies away)
   const w = (playing || paused) && ctx ? cur?.where(paused ? 0 : ctx.outputLatency || 0) ?? null : null;
-  const text = w ? 'PART ' + (w.part + 1) + '  CHORD ' + (w.chord + 1) + '  STEP ' + String(w.step + 1).padStart(2, ' ') : '';
+  const text = w ? 'PART ' + (w.part + 1) + ' CHORD ' + (w.chord + 1) + ' STEP ' + String(w.step + 1).padStart(2, ' ') : '';
   if (text !== posText) $('pos').textContent = posText = text;
   // (playing them all: how far into its time the song is, and what comes after it)
   const held = all && playing && dirty;
-  const tt = !all || !playing || !ctx ? '' : held ? 'HELD: NOT SAVED' : clock(Math.min(SLOT, ctx.currentTime - startAt)) + ' / ' + clock(SLOT);
+  const tt = !all || !playing || !ctx ? '' : held ? 'HELD' : clock(Math.min(SLOT, ctx.currentTime - startAt));
   if (tt !== timeText) {
     const e = $('time');
     e.textContent = timeText = tt; e.classList.toggle('held', held);
-    e.title = held ? 'This song has changes that are not saved: it goes on playing until they are saved' : tt ? 'Then: ' + thenName : '';
+    e.title = held ? 'This song has changes that are not saved: it goes on playing until they are saved' : tt ? 'Of ' + clock(SLOT) + '. Then: ' + thenName : '';
   }
   const part = w ? w.part : -1, chord = w ? w.chord : -1, step = w ? w.step : -1;
   if (part !== shown.part) heads.forEach((e, i) => e.classList.toggle('now', i === part));
@@ -1018,19 +1061,31 @@ function frame(t: number) {
   if (++frames % 3 || t > quietAt + 200) return;
   const live = t < quietAt;
   if (cur) song.tracks.forEach((tr, i) => { const m = meters[i]; if (m) m.style.width = (live ? Math.min(100, Math.sqrt(cur!.level(tr)) * 160) : 0) + '%'; });
-  const sc = $('scope') as HTMLCanvasElement, g = sc.getContext('2d')!;
-  g.clearRect(0, 0, 64, 16);
+  const g = scopeView.getContext('2d')!;
+  g.clearRect(0, 0, 64, 24);
   g.fillStyle = COL.green;
   if (scope && live) {
     scope.getFloatTimeDomainData(scopeData);
-    for (let x = 0; x < 64; x++) g.fillRect(x, clamp(Math.round(8 - scopeData[x * 16] * 14), 0, 15), 1, 1);
-  } else g.fillRect(0, 8, 64, 1);
+    for (let x = 0; x < 64; x++) g.fillRect(x, clamp(Math.round(12 - scopeData[x * 16] * 21), 0, 23), 1, 1);
+  } else g.fillRect(0, 12, 64, 1);
 }
 const scopeData = new Float32Array(1024);
 
 // ---------------------------------------------------------------- buttons and keys
-$('play').onclick = () => (playing || paused ? stop() : void play());
+const PICTURES: Record<string, string[]> = { prev: I_PREV, play: I_PLAY, pause: I_PAUSE, stop: I_STOP, next: I_NEXT, rewind: I_FIRST, all: I_ALL, save: I_SAVE, undo: I_UNDO, redo: I_REDO, export: I_EXPORT, exportall: I_EXPORTALL, import: I_IMPORT, fresh: I_GAME };
+for (const id of Object.keys(PICTURES)) $(id).prepend(icon(PICTURES[id]));
+$('play').onclick = () => { if (!playing) void play(); };
 $('pause').onclick = pause;
+$('stop').onclick = stop;
+/** the song before this one in the list, or the one after it (asking first, where changes would be lost) */
+function stepSong(by: number) {
+  const l = inOrder(), i = l.findIndex((x) => x.name === song.name), next = l[i < 0 ? (by > 0 ? 0 : l.length - 1) : (i + by + l.length) % l.length];
+  if (!next || next.name === song.name) return;
+  if (dirty && !confirm('Open ' + next.name + '? The changes to ' + song.name + ' that are not saved will be lost.')) return;
+  load(next, true); remember();
+}
+$('prev').onclick = () => stepSong(-1);
+$('next').onclick = () => stepSong(1);
 $('all').onclick = () => {
   all = !all; remember(); drawDeck();
   if (all && !playing) void play(); // (turning it on is also the button that starts it)
@@ -1103,9 +1158,6 @@ $('import').onclick = () => ($('file') as HTMLInputElement).click();
   if (!next || (dirty && !confirm('Open ' + next.name + '? The changes to ' + song.name + ' that are not saved will be lost.'))) { s.value = song.name; return; }
   load(next, true); remember();
 };
-const vol = $('vol') as HTMLInputElement;
-vol.value = String(volume);
-vol.oninput = () => { volume = +vol.value; setVolume(); remember(); };
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); return; }
